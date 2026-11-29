@@ -24,9 +24,18 @@ public sealed class SchedulerRotationAndClaimTests : IDisposable
 {
     private readonly InMemoryDb _db = new();
     private readonly List<string> _tempFiles = new();
+    private readonly List<TranscodingService> _services = new();
+
+    /// <summary> Every service a test makes is disposed before the database goes, so no scheduler loop outlives it. </summary>
+    private TranscodingService Track(TranscodingService service)
+    {
+        _services.Add(service);
+        return service;
+    }
 
     public void Dispose()
     {
+        foreach (var service in _services) service.Dispose();
         _db.Dispose();
         foreach (var f in _tempFiles)
         {
@@ -36,8 +45,8 @@ public sealed class SchedulerRotationAndClaimTests : IDisposable
 
     private TranscodingService NewService(out SlotLedger ledger)
     {
-        var svc = new TranscodingService(
-            new FileService(), new FfprobeService(), new NullHubContext(), _db.CreateRepository());
+        var svc = Track(new TranscodingService(
+            new FileService(), new FfprobeService(), new NullHubContext(), _db.CreateRepository()));
         ledger = new SlotLedger((_, _) => 1, _ => { });
         svc.SetSlotLedger(ledger);
         return svc;
@@ -126,8 +135,8 @@ public sealed class SchedulerRotationAndClaimTests : IDisposable
         for (int i = 0; i < 60; i++)
             paths.Add(await SeedRowAsync(repo, bitrate: 100_000 - i * 1000));
 
-        var svc = new TranscodingService(
-            new FileService(), new FfprobeService(), new NullHubContext(), repo.Repo);
+        var svc = Track(new TranscodingService(
+            new FileService(), new FfprobeService(), new NullHubContext(), repo.Repo));
         var ledger = new SlotLedger((_, _) => 1, _ => { });
         svc.SetSlotLedger(ledger);
         svc.SetDetectedDevicesForTest(new List<HardwareDevice> { Gpu("nvidia", "h265") });
@@ -172,8 +181,8 @@ public sealed class SchedulerRotationAndClaimTests : IDisposable
         for (int i = 0; i < 55; i++)
             await SeedRowAsync(repo, bitrate: 100_000 - i * 1000);
 
-        var svc = new TranscodingService(
-            new FileService(), new FfprobeService(), new NullHubContext(), repo.Repo);
+        var svc = Track(new TranscodingService(
+            new FileService(), new FfprobeService(), new NullHubContext(), repo.Repo));
         svc.SetSlotLedger(new SlotLedger((_, _) => 1, _ => { }));
         // A device that supports no codec at all: eligibility passes nothing, no
         // reserve is ever attempted, so every deferral is a PERMANENT one.
@@ -198,8 +207,8 @@ public sealed class SchedulerRotationAndClaimTests : IDisposable
         var pathA = await SeedRowAsync(repo, bitrate: 9000);
         var pathB = await SeedRowAsync(repo, bitrate: 8000);
 
-        var svc = new TranscodingService(
-            new FileService(), new FfprobeService(), new NullHubContext(), repo.Repo);
+        var svc = Track(new TranscodingService(
+            new FileService(), new FfprobeService(), new NullHubContext(), repo.Repo));
         svc.MarkQueueWindowDirty();
         await svc.SyncQueueWindowAsync();
 
@@ -237,8 +246,8 @@ public sealed class SchedulerRotationAndClaimTests : IDisposable
         var videoPath = await SeedRowAsync(repo, bitrate: 9000);
         var musicPath = await SeedRowAsync(repo, bitrate: 320, kind: MediaKind.Music);
 
-        var svc = new TranscodingService(
-            new FileService(), new FfprobeService(), new NullHubContext(), repo.Repo);
+        var svc = Track(new TranscodingService(
+            new FileService(), new FfprobeService(), new NullHubContext(), repo.Repo));
         svc.MarkQueueWindowDirty();
         await svc.SyncQueueWindowAsync();
 
@@ -279,8 +288,8 @@ public sealed class SchedulerRotationAndClaimTests : IDisposable
         var repo = NewRepo();
         var lowPath = await SeedRowAsync(repo, bitrate: 1); // will fall out of any top-N reshuffle
 
-        var svc = new TranscodingService(
-            new FileService(), new FfprobeService(), new NullHubContext(), repo.Repo);
+        var svc = Track(new TranscodingService(
+            new FileService(), new FfprobeService(), new NullHubContext(), repo.Repo));
         svc.MarkQueueWindowDirty();
         await svc.SyncQueueWindowAsync();
 
@@ -310,7 +319,7 @@ public sealed class SchedulerRotationAndClaimTests : IDisposable
     {
         var repo = NewRepo();
         var path = await SeedRowAsync(repo, bitrate: 90_000);
-        var svc  = new TranscodingService(new FileService(), new FfprobeService(), new NullHubContext(), repo.Repo);
+        var svc  = Track(new TranscodingService(new FileService(), new FfprobeService(), new NullHubContext(), repo.Repo));
         var ledger = new SlotLedger((_, _) => 1, _ => { });
         svc.SetSlotLedger(ledger);
         svc.SetDetectedDevicesForTest(new List<HardwareDevice> { Gpu("nvidia", "h265") });
@@ -374,7 +383,7 @@ public sealed class SchedulerRotationAndClaimTests : IDisposable
         (await repo.Repo.GetByPathAsync(path))!.Status.Should().Be(MediaFileStatus.Queued);
 
         // The update installs and Snacks restarts: a new service over the same database, no hold.
-        var restarted = new TranscodingService(new FileService(), new FfprobeService(), new NullHubContext(), repo.Repo);
+        var restarted = Track(new TranscodingService(new FileService(), new FfprobeService(), new NullHubContext(), repo.Repo));
         restarted.SetSlotLedger(new SlotLedger((_, _) => 1, _ => { }));
         restarted.SetDetectedDevicesForTest(new List<HardwareDevice> { Gpu("nvidia", "h265") });
         using var run = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -390,7 +399,7 @@ public sealed class SchedulerRotationAndClaimTests : IDisposable
     {
         var repo = NewRepo();
         var path = await SeedRowAsync(repo, bitrate: 9000);
-        var svc  = new TranscodingService(new FileService(), new FfprobeService(), new NullHubContext(), repo.Repo);
+        var svc  = Track(new TranscodingService(new FileService(), new FfprobeService(), new NullHubContext(), repo.Repo));
         svc.MarkQueueWindowDirty();
         await svc.SyncQueueWindowAsync();
 

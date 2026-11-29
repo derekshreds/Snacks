@@ -89,7 +89,7 @@ public sealed class BatchPriorityHookTests : IDisposable
     private async Task<(byte[] Output, List<string> Log)> EncodeAsync(string label, IBatchProcessPriority? priority)
     {
         var hub = new LogHub();
-        var service = new TranscodingService(new FileService(), new FfprobeService(), hub, _db.CreateRepository(), batchPriority: priority);
+        using var service = new TranscodingService(new FileService(), new FfprobeService(), hub, _db.CreateRepository(), batchPriority: priority);
         var output = Path.Combine(_root, label + ".mp4");
         var args = new FfmpegArgumentList()
             .Add("-hide_banner").Add("-nostdin").Add("-y")

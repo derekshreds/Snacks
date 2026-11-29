@@ -32,7 +32,7 @@ public sealed class PlaybackSlotConsumerTests : IDisposable
     [Fact]
     public void The_local_orphan_reaper_never_reaps_a_playback_chunk_reservation()
     {
-        var svc = new TranscodingService(new FileService(), new FfprobeService(), new NullHubContext(), _db.CreateRepository());
+        using var svc = new TranscodingService(new FileService(), new FfprobeService(), new NullHubContext(), _db.CreateRepository());
         var ledger = new SlotLedger((_, _) => 1, (_, _) => 2, null, _ => { });
         svc.SetSlotLedger(ledger);
         ledger.TryReserve("master-local", "apple", Chunk, "chunk", SlotClass.Playback).Should().BeTrue();
@@ -106,7 +106,7 @@ public sealed class PlaybackSlotConsumerTests : IDisposable
     [Fact]
     public void The_capabilities_payload_carries_the_published_advertisement_and_omits_it_while_none_is_published()
     {
-        var svc = new TranscodingService(new FileService(), new FfprobeService(), new NullHubContext(), _db.CreateRepository());
+        using var svc = new TranscodingService(new FileService(), new FfprobeService(), new NullHubContext(), _db.CreateRepository());
         var advertisement = new Snacks.Services.Cluster.ClusterPlaybackAdvertisement();
         var discovery = new ClusterDiscoveryService(new ClusterConfig { Enabled = true, Role = "node" }, new NullHubContext(), new PlainHttpClientFactory(),
                                                     svc, new FfmpegCapabilityService(), new ConcurrentDictionary<string, ClusterNode>())

@@ -50,7 +50,7 @@ public sealed class ReplacementRescanWiringTests : IDisposable
         });
         integration.RescanQuietPeriod = TimeSpan.FromMilliseconds(50);
 
-        var svc = new TranscodingService(new FileService(), new FfprobeService(), new NullHubContext(),
+        using var svc = new TranscodingService(new FileService(), new FfprobeService(), new NullHubContext(),
                                          _db.CreateRepository(), integrationService: integration);
         return (svc, arrs);
     }

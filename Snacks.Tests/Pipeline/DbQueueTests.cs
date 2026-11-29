@@ -225,7 +225,7 @@ public sealed class DbQueueTests : IDisposable
             await repo.UpsertAsync(Row(realFile, 5000));
             await repo.UpsertAsync(Row("/definitely/missing/file.mkv", 9000));
 
-            var service = new TranscodingService(
+            using var service = new TranscodingService(
                 new FileService(), new FfprobeService(), new NullHubContext(), repo);
 
             service.MarkQueueWindowDirty();

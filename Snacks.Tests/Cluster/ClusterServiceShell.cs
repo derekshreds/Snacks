@@ -91,6 +91,7 @@ internal sealed class ClusterServiceShell : IDisposable
     /// <inheritdoc/>
     public void Dispose()
     {
+        Transcoding.Dispose();
         _db.Dispose();
         try { Directory.Delete(_dir, recursive: true); } catch { /* best effort */ }
     }

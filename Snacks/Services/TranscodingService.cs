@@ -18,8 +18,24 @@ namespace Snacks.Services;
 ///     handles hardware acceleration detection and calibration, and supports cluster integration
 ///     for distributed encoding across master and worker nodes.
 /// </summary>
-public class TranscodingService
+public class TranscodingService : IDisposable
 {
+    /// <summary>
+    ///     Cancelled when the service is disposed (the host's shutdown, or a test's end). Every scheduler loop honours it,
+    ///     including the fire-and-forget ones started by resume, settings and enqueue paths, so no loop outlives the
+    ///     service or the database it reads.
+    /// </summary>
+    private readonly CancellationTokenSource _lifetime = new();
+
+    /// <summary> Stops every scheduler loop at its next check. Running encodes are not killed here. </summary>
+    public void Dispose()
+    {
+        if (_lifetime.IsCancellationRequested) return;
+        _lifetime.Cancel();
+        WakeScheduler();
+        GC.SuppressFinalize(this);
+    }
+
     /// <summary>
     ///     In-memory work items keyed by ID: active jobs, the hydrated pending
     ///     window, and recently finished items. NOT the full queue — pending work
@@ -2799,6 +2815,10 @@ public class TranscodingService
             WakeScheduler();
             return;
         }
+
+        // The service's lifetime bounds every loop, whoever started it (see _lifetime).
+        using var lifetimeLink = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
+        cancellationToken = lifetimeLink.Token;
 
         _lastOptions = options;
 

@@ -548,7 +548,7 @@ public sealed partial class PlaybackSessionApiTests(PlaybackTestMedia media, Xun
             var output = Path.Combine(staging, Path.GetFileNameWithoutExtension(path) + " [snacks].mkv");
             File.WriteAllText(output, "encoded");
             var item = new WorkItem { FileName = Path.GetFileName(path), Path = path, Size = new FileInfo(path).Length, Kind = MediaKind.Video, Status = WorkItemStatus.Processing };
-            var service = new TranscodingService(new FileService(), new FfprobeService(), new NullHubContext(), db.CreateRepository(), playbackLeases: recorded);
+            using var service = new TranscodingService(new FileService(), new FfprobeService(), new NullHubContext(), db.CreateRepository(), playbackLeases: recorded);
             var watch = Stopwatch.StartNew();
             // The output is a stand-in text file ("encoded") and this test is about the lease wait, not
             // output validation: the duration check would rightly refuse it, so it is turned off here.

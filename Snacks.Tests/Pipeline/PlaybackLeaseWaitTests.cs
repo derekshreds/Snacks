@@ -54,7 +54,7 @@ public sealed class PlaybackLeaseWaitTests : IDisposable
     {
         var hub = new RecordingHub();
         var (item, output) = Stage(name);
-        var service = new TranscodingService(new FileService(), new FfprobeService(), hub, _db.CreateRepository(), playbackLeases: leases);
+        using var service = new TranscodingService(new FileService(), new FfprobeService(), hub, _db.CreateRepository(), playbackLeases: leases);
         var watch = Stopwatch.StartNew();
         await service.HandleRemoteCompletion(item, output, new EncoderOptions { DeleteOriginalFile = true }.WithStandInOutput());
         watch.Stop();

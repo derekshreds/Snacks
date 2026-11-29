@@ -304,7 +304,7 @@ public sealed class TranscoderEventRaiseTests : IDisposable
         // The encode is moved into place; then the cleanup ("Deleting original" step) throws.
         var events = new RecordingFileEvents();
         var (item, output) = Stage("Some Film (2001).mkv", ".mp4", MediaKind.Video);
-        var service = new TranscodingService(new FileService(), new FfprobeService(), new FailingLogHubContext("Deleting original"),
+        using var service = new TranscodingService(new FileService(), new FfprobeService(), new FailingLogHubContext("Deleting original"),
                                              _db.CreateRepository(), mediaFileEvents: events);
         try
         {

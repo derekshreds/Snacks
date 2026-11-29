@@ -25,12 +25,20 @@ public sealed class DispatchRecoveryTests : IDisposable
 {
     private readonly InMemoryDb _db = new();
 
-    public void Dispose() => _db.Dispose();
+    private readonly List<TranscodingService> _services = new();
+
+    /// <summary> The services a test made go before the database, so no scheduler loop outlives it. </summary>
+    public void Dispose()
+    {
+        foreach (var service in _services) service.Dispose();
+        _db.Dispose();
+    }
 
     private TranscodingService NewService(out SlotLedger ledger)
     {
         var svc = new TranscodingService(
             new FileService(), new FfprobeService(), new NullHubContext(), _db.CreateRepository());
+        _services.Add(svc);
         ledger = new SlotLedger((_, _) => 1, _ => { });
         svc.SetSlotLedger(ledger);
         return svc;
@@ -388,7 +396,7 @@ public sealed class DispatchRecoveryTests : IDisposable
                 Sonarr = new ArrIntegration { Enabled = true, BaseUrl = "http://sonarr.test:8989", ApiKey = "k" },
             });
 
-            var svc = new TranscodingService(
+            using var svc = new TranscodingService(
                 new FileService(), new FfprobeService(), new NullHubContext(), _db.CreateRepository(),
                 integrationService: integration);
 
