@@ -54,13 +54,32 @@ public sealed class ProviderRequestLimiter(TimeProvider? clock = null)
     /// <param name="maxConcurrent"> Requests in flight (1–8); fixed by the first caller of a key. </param>
     /// <param name="cancellationToken"> Cancels waiting and the request. </param>
     /// <exception cref="ProviderRateLimitException"> The provider is cooling down or its queue is full. </exception>
-    public async Task<HttpResponseMessage> SendAsync(HttpClient client, Func<HttpRequestMessage> requestFactory,
+    public Task<HttpResponseMessage> SendAsync(HttpClient client, Func<HttpRequestMessage> requestFactory,
         string providerKey, int requestsPerSecond, int maxConcurrent, CancellationToken cancellationToken = default)
+    {
+        if (requestsPerSecond is < 1 or > 20) throw new ArgumentOutOfRangeException(nameof(requestsPerSecond));
+        return SendAsync(client, requestFactory, providerKey, TimeSpan.FromSeconds(1d / requestsPerSecond), maxConcurrent, cancellationToken);
+    }
+
+    /// <summary>
+    ///     <see cref="SendAsync(HttpClient, Func{HttpRequestMessage}, string, int, int, CancellationToken)"/> paced by the
+    ///     time between request starts instead: for providers whose limit is under one request per second or needs a margin
+    ///     (MusicBrainz asks for at most one per second on average, so its bucket waits 1.1 s).
+    /// </summary>
+    /// <param name="client"> The HTTP client. </param>
+    /// <param name="requestFactory"> Creates a fresh request per attempt. </param>
+    /// <param name="providerKey"> Pacing bucket; never a client-controlled URL. </param>
+    /// <param name="minimumInterval"> Least time between two request starts (50 ms – 10 s). </param>
+    /// <param name="maxConcurrent"> Requests in flight (1–8); fixed by the first caller of a key. </param>
+    /// <param name="cancellationToken"> Cancels waiting and the request. </param>
+    /// <exception cref="ProviderRateLimitException"> The provider is cooling down or its queue is full. </exception>
+    public async Task<HttpResponseMessage> SendAsync(HttpClient client, Func<HttpRequestMessage> requestFactory,
+        string providerKey, TimeSpan minimumInterval, int maxConcurrent, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(client);
         ArgumentNullException.ThrowIfNull(requestFactory);
         ArgumentException.ThrowIfNullOrWhiteSpace(providerKey);
-        if (requestsPerSecond is < 1 or > 20) throw new ArgumentOutOfRangeException(nameof(requestsPerSecond));
+        if (minimumInterval < TimeSpan.FromMilliseconds(50) || minimumInterval > TimeSpan.FromSeconds(10)) throw new ArgumentOutOfRangeException(nameof(minimumInterval));
         if (maxConcurrent is < 1 or > 8) throw new ArgumentOutOfRangeException(nameof(maxConcurrent));
 
         var state = StateFor(providerKey, maxConcurrent);
@@ -79,7 +98,7 @@ public sealed class ProviderRequestLimiter(TimeProvider? clock = null)
             acquired = true;
             for (var attempt = 0; ; attempt++)
             {
-                await WaitForTurnAsync(state, requestsPerSecond, cancellationToken).ConfigureAwait(false);
+                await WaitForTurnAsync(state, minimumInterval, cancellationToken).ConfigureAwait(false);
                 using var request = requestFactory();
                 HttpResponseMessage response;
                 try
@@ -170,7 +189,7 @@ public sealed class ProviderRequestLimiter(TimeProvider? clock = null)
         }
     }
 
-    private async Task WaitForTurnAsync(ProviderState state, int rate, CancellationToken token)
+    private async Task WaitForTurnAsync(ProviderState state, TimeSpan interval, CancellationToken token)
     {
         while (true)
         {
@@ -184,7 +203,7 @@ public sealed class ProviderRequestLimiter(TimeProvider? clock = null)
                 wait = ready - now;
                 if (wait <= TimeSpan.Zero)
                 {
-                    state.NextRequest = now.AddSeconds(1d / rate);
+                    state.NextRequest = now + interval;
                     return;
                 }
             }

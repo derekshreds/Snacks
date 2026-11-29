@@ -237,7 +237,8 @@ public static class ItemSummaries
             ? new Dictionary<int, ItemRefView>()
             : (await loadRefs(refIds)).ToDictionary(row => row.Id, row => RefOf(row, tokens));
 
-        var genreHolders = rows.Where(row => row.Type is CatalogItemType.Movie or CatalogItemType.Show).Select(row => row.Id).ToArray();
+        var genreHolders = rows.Where(row => row.Type is CatalogItemType.Movie or CatalogItemType.Show or CatalogItemType.Artist or CatalogItemType.Album)
+                               .Select(row => row.Id).ToArray();
         var genres = genreHolders.Length == 0
             ? new Dictionary<int, List<string>>()
             : (await (from link in db.ItemGenres.AsNoTracking()

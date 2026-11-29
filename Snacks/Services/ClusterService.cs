@@ -271,23 +271,33 @@ public sealed class ClusterService : IHostedService, IDisposable
             if (device == null) return 0;
             if (!IsDeviceEnabled(node, deviceId)) return 0;
             return EffectiveDeviceCapacity(node, device);
-        }, PlaybackDeviceCapacity, PlaybackSessionLimit);
+        }, PlaybackDeviceCapacity, PlaybackSessionLimit, null,
+           (nodeId, deviceId) => ClusterCapacityPolicy.MasterMaxEncodes(GetNodeSettings(nodeId), deviceId));
+        _streamPreemption = new Snacks.Services.Slots.StreamPreemption(this, _transcodingService);
     }
 
     /// <summary>
-    ///     The playback cap (<c>PlaybackMaxConcurrency</c>) of (node, device) — this instance's own devices from its
+    ///     The playback cap (<c>PlaybackMaxConcurrency</c>, "Streams") of (node, device) — the master's own setting for it
+    ///     when set (a remote node's never above what it advertises), else this instance's own devices from its
     ///     <c>cluster.json</c> (defaults 3 hardware / 1 cpu), a remote node's from what it advertises (0 when it advertises
-    ///     nothing: an older node, or its playback gate is closed). 0 for unknown nodes and devices.
+    ///     nothing: an older node, or its playback gate is closed); never above Max encodes. 0 for unknown nodes and devices.
     /// </summary>
     private int PlaybackDeviceCapacity(string nodeId, string deviceId)
     {
         if (!_nodes.TryGetValue(nodeId, out var node)) return 0;
         var device = node.Capabilities?.Devices?.FirstOrDefault(d => d.DeviceId == deviceId);
         if (device == null) return 0;
-        return nodeId == _config.NodeId
+        var self = nodeId == _config.NodeId;
+        var own = self
             ? ClusterCapacityPolicy.PlaybackDeviceCapacity(device, _config.PlaybackDevices, _playbackAdvertisement?.LocalPlaybackCapacity?.Invoke())
             : ClusterCapacityPolicy.AdvertisedPlaybackCapacity(node.Capabilities?.Playback, deviceId);
+        return ClusterCapacityPolicy.MasterPlaybackCapacity(GetNodeSettings(nodeId), deviceId, own, remote: !self);
     }
+
+    private readonly Snacks.Services.Slots.StreamPreemption _streamPreemption;
+
+    /// <summary> Streams first: stops library jobs for streams that find every GPU full (the media server's placement). </summary>
+    internal Snacks.Services.Slots.IStreamPreemption StreamPreemption => _streamPreemption;
 
     /// <summary> The hardware session limit of (node, device), if one is configured (own config, or the node's advert). </summary>
     private int? PlaybackSessionLimit(string nodeId, string deviceId)
@@ -509,6 +519,87 @@ public sealed class ClusterService : IHostedService, IDisposable
     /// <summary> Returns the current cluster configuration. </summary>
     public ClusterConfig GetConfig() => _config;
 
+    /// <summary> The last <see cref="GetPlaybackConfig"/> and what it was built from (one immutable object: read and replaced whole). </summary>
+    private sealed record PlaybackConfigCache(ClusterConfig Source, NodeSettings? Master, ClusterConfig Effective);
+
+    private PlaybackConfigCache? _playbackConfig;
+
+    /// <summary>
+    ///     The configuration playback chunks run under: on a node, its own <c>cluster.json</c> with the master's settings for
+    ///     it laid over (Accept playback chunks, per-device Streams and Max encodes — from the cluster state the node polls);
+    ///     elsewhere <see cref="GetConfig"/>. Read-only: never saved, so <c>cluster.json</c> keeps the node's own values.
+    /// </summary>
+    public ClusterConfig GetPlaybackConfig()
+    {
+        var config = _config;
+        if (config.Role != "node") return config;
+        var master = MasterSettingsForSelf();
+        var cached = Volatile.Read(ref _playbackConfig);
+        if (cached != null && ReferenceEquals(cached.Source, config) && ReferenceEquals(cached.Master, master)) return cached.Effective;
+        var effective = ClusterCapacityPolicy.OverlayMasterPlayback(config, master);
+        Volatile.Write(ref _playbackConfig, new PlaybackConfigCache(config, master, effective));
+        return effective;
+    }
+
+    /// <summary> This node's entry in the master's settings (the last cluster state polled), or null. </summary>
+    private NodeSettings? MasterSettingsForSelf()
+    {
+        lock (_masterCacheLock)
+            return _cachedMasterNodeSettings?.Nodes != null && _cachedMasterNodeSettings.Nodes.TryGetValue(_config.NodeId, out var mine) ? mine : null;
+    }
+
+    /// <summary> The playback fields of the master's settings for a node, as text (whether a poll changed them). </summary>
+    private string PlaybackSignature(NodeSettings? settings)
+    {
+        if (settings == null) return "";
+        var devices = (settings.DeviceSettings ?? new()).Where(d => d.Value != null)
+                                                        .OrderBy(d => d.Key, StringComparer.Ordinal)
+                                                        .Select(d => $"{d.Key}={d.Value.Streams}/{d.Value.MaxEncodes}");
+        return $"{settings.AcceptPlaybackChunks}|{string.Join(",", devices)}";
+    }
+
+    /// <summary>
+    ///     Raised on a node when the master changed its playback settings for it (<see cref="GetPlaybackConfig"/> changed): the
+    ///     node's playback runtime re-evaluates its gate and caps, as after <see cref="ConfigApplied"/>.
+    /// </summary>
+    public event Action? PlaybackConfigChanged;
+
+    /// <summary>
+    ///     What this node's own Cluster settings page shows while the master manages its playback chunks: who manages them, the
+    ///     effective switch and per-device numbers. Null unless this instance is a node.
+    /// </summary>
+    public object? GetManagedPlayback()
+    {
+        if (_config.Role != "node") return null;
+        var effective = GetPlaybackConfig();
+        var master = MasterSettingsForSelf();
+        string? masterName;
+        lock (_masterCacheLock) masterName = _cachedMasterNodes?.FirstOrDefault(n => n.Role == "master")?.Hostname;
+        var devices = _transcodingService.GetDetectedDevices()
+            .Where(d => d.DeviceId != "music")
+            .Select(d =>
+            {
+                var library  = ClusterCapacityPolicy.EffectiveDeviceCapacity(d, master, isMaster: false, null);
+                var streams  = ClusterCapacityPolicy.PlaybackDeviceCapacity(d, effective.PlaybackDevices);
+                var sessions = ClusterCapacityPolicy.PlaybackSessionLimit(effective.PlaybackDevices, d.DeviceId);
+                return new
+                {
+                    deviceId    = d.DeviceId,
+                    displayName = d.DisplayName,
+                    maxEncodes  = Snacks.Services.Slots.SlotLedger.TotalCapacity(library, streams, sessions),
+                    libraryJobs = library,
+                    streams,
+                };
+            })
+            .ToList();
+        return new
+        {
+            managedBy            = string.IsNullOrEmpty(masterName) ? "Managed by the master" : $"Managed by the master ({masterName})",
+            acceptPlaybackChunks = effective.AcceptPlaybackChunks,
+            devices,
+        };
+    }
+
     /// <summary>
     ///     Raised after the cluster configuration was loaded at startup and after every
     ///     <see cref="SaveConfigAndApplyAsync"/>, so role-dependent components (for example the
@@ -718,12 +809,21 @@ public sealed class ClusterService : IHostedService, IDisposable
 
         List<ClusterNode>?   prevNodes;
         NodeSettingsConfig?  prevSettings;
+        var playbackBefore = PlaybackSignature(MasterSettingsForSelf());
         lock (_masterCacheLock)
         {
             prevNodes    = _cachedMasterNodes;
             prevSettings = _cachedMasterNodeSettings;
             _cachedMasterNodes        = newNodes;
             _cachedMasterNodeSettings = newSettings;
+        }
+
+        // The master changed this node's playback settings: the playback runtime re-reads its gate and caps now.
+        if (PlaybackSignature(MasterSettingsForSelf()) != playbackBefore)
+        {
+            Log.Information("Cluster: the master changed this node's playback settings");
+            try { PlaybackConfigChanged?.Invoke(); }
+            catch (Exception ex) { Log.Warning(ex, "Cluster: a PlaybackConfigChanged handler failed"); }
         }
 
         // First successful refresh after startup — populate cache silently.
@@ -2163,6 +2263,10 @@ public sealed class ClusterService : IHostedService, IDisposable
             return;
         }
 
+        // A new dispatch attempt of this job: cleanup still retrying for an earlier one (same job id) stops, so it never
+        // cancels or deletes this run on the node.
+        BeginDispatchAttempt(workItem.Id);
+
         // Pre-dispatch check: ask the node what it's doing before committing.
         // The master's in-memory state can drift from reality (e.g., node is still
         // retrying a failed encode that the master already re-queued). The node is
@@ -2796,11 +2900,19 @@ public sealed class ClusterService : IHostedService, IDisposable
         // 5s, 15s, 45s — total ~65s before giving up. Most transient TCP / DNS / 502
         // hiccups clear inside the first hop; the second is for a heartbeat-window
         // outage; the third is to survive a brief worker restart.
-        TimeSpan[] delays = { TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(45) };
+        var delays = _cleanupRetryDelays ?? DefaultCleanupRetryDelays;
         var url = $"{nodeBaseUrl}/api/cluster/{resource}/{jobId}";
+        // The cleanup belongs to the dispatch it was issued for: once the job is dispatched again (same id), a retry would
+        // cancel or delete the new run instead — it stops there.
+        var dispatch = DispatchAttempt(jobId);
 
         for (int attempt = 0; attempt < delays.Length + 1; attempt++)
         {
+            if (DispatchAttempt(jobId) != dispatch)
+            {
+                Log.Information($"Cluster: Cleanup DELETE for {jobId} on {nodeBaseUrl} dropped — the job was dispatched again since.");
+                return false;
+            }
             try
             {
                 var response = await _discovery.CreateAuthenticatedClient().DeleteAsync(url);
@@ -2820,6 +2932,24 @@ public sealed class ClusterService : IHostedService, IDisposable
 
         Log.Information($"Cluster: Cleanup DELETE giving up for {jobId} on {nodeBaseUrl} — worker will be auto-reset on next dispatch.");
         return false;
+    }
+
+    private static readonly TimeSpan[] DefaultCleanupRetryDelays = [TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(45)];
+
+    /// <summary> Cleanup DELETE retry delays (tests); null = 5 s, 15 s, 45 s. </summary>
+    private TimeSpan[]? _cleanupRetryDelays = null;
+
+    /// <summary> Dispatch attempts per job id (a re-dispatch under the same id is a new attempt). </summary>
+    private readonly ConcurrentDictionary<string, long> _dispatchAttempts = new(StringComparer.Ordinal);
+
+    /// <summary> The current dispatch attempt of <paramref name="jobId"/> (0 before its first). </summary>
+    private long DispatchAttempt(string jobId) => _dispatchAttempts?.GetValueOrDefault(jobId) ?? 0;
+
+    /// <summary> Starts a new dispatch attempt of <paramref name="jobId"/>: cleanup issued for earlier ones stops retrying. </summary>
+    private void BeginDispatchAttempt(string jobId)
+    {
+        if (_dispatchAttempts.Count >= 100_000) _dispatchAttempts.Clear();      // bounded; a cleared entry only re-allows a stale retry
+        _dispatchAttempts.AddOrUpdate(jobId, 1, (_, n) => n + 1);
     }
 
     /// <summary>
@@ -3281,6 +3411,13 @@ public sealed class ClusterService : IHostedService, IDisposable
     /// </summary>
     public async Task HandleRemoteFailureAsync(string jobId, string? errorMessage)
     {
+        // A job stopped for a stream: its node reports the cancelled encode as failed. That is the confirmation the
+        // master waits for before requeueing it, never a failure.
+        if (_preemptingRemote.TryGetValue(jobId, out var stopped))
+        {
+            stopped.TrySetResult();
+            return;
+        }
         if (!_remoteJobs.TryGetValue(jobId, out var workItem)) return;
 
         Log.Warning($"Cluster: Remote job {workItem.FileName} failed: {errorMessage}");
@@ -3314,7 +3451,13 @@ public sealed class ClusterService : IHostedService, IDisposable
     /// <summary>
     ///     Cancels a remote job on a worker node — called when the user cancels a work item.
     /// </summary>
-    public async Task CancelRemoteJobOnNodeAsync(string jobId, string nodeId)
+    public Task CancelRemoteJobOnNodeAsync(string jobId, string nodeId) => CancelRemoteJobCoreAsync(jobId, nodeId, null);
+
+    /// <summary>
+    ///     <see cref="CancelRemoteJobOnNodeAsync"/>, handing the node cleanup requests (DELETE job and files) to
+    ///     <paramref name="cleanup"/> so a caller that runs the job again can wait for them first.
+    /// </summary>
+    private async Task CancelRemoteJobCoreAsync(string jobId, string nodeId, List<Task<bool>>? cleanup)
     {
         // Release the slot ledger reservation BEFORE _remoteJobs.TryRemove —
         // heartbeat reconcile only walks _remoteJobs, so a leaked reservation
@@ -3344,12 +3487,75 @@ public sealed class ClusterService : IHostedService, IDisposable
         if (_nodes.TryGetValue(nodeId, out var node))
         {
             var baseUrl = NodeBaseUrl(node);
-            _ = DeleteWorkerResourceWithRetryAsync(baseUrl, jobId, "jobs");
-            _ = DeleteWorkerResourceWithRetryAsync(baseUrl, jobId, "files");
+            var jobs  = DeleteWorkerResourceWithRetryAsync(baseUrl, jobId, "jobs");
+            var files = DeleteWorkerResourceWithRetryAsync(baseUrl, jobId, "files");
+            cleanup?.AddRange([jobs, files]);
             Log.Information($"Cluster: Sent cancel for job {jobId} to {node.Hostname}");
 
             UpdateNodeStatus(nodeId, NodeStatus.Online);
         }
+    }
+
+    /// <summary>
+    ///     Remote jobs being stopped for a stream (each once), completed when their node reports the cancelled encode
+    ///     (<see cref="HandleRemoteFailureAsync"/> takes that report as the confirmation, never as a failure).
+    /// </summary>
+    private readonly ConcurrentDictionary<string, TaskCompletionSource> _preemptingRemote = new(StringComparer.Ordinal);
+
+    /// <summary> How long the master waits for a stopped remote job's node to confirm before requeueing it anyway. </summary>
+    internal static TimeSpan PreemptedRemoteConfirmWait { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    ///     Whether the remote job of <paramref name="row"/> may be stopped for a stream, and its progress: a video encode the
+    ///     node is encoding now — not its source upload, its output download or placement, not a mux-only pass, not already
+    ///     stopping. In-memory only (called under the playback scheduler's lock).
+    /// </summary>
+    /// <param name="row"> Its batch reservation. </param>
+    /// <param name="progress"> Its encode progress (0–100). </param>
+    internal bool DescribePreemptableRemoteJob(Snacks.Services.Slots.SlotReservation row, out int progress)
+    {
+        progress = row.Progress;
+        if (row.Phase != Snacks.Services.Slots.SlotPhase.Encoding || _preemptingRemote.ContainsKey(row.JobId)) return false;
+        if (!_remoteJobs.TryGetValue(row.JobId, out var item) || item.Kind != MediaKind.Video || TranscodingService.IsVideoCopyPass(item)) return false;
+        if (_activeUploads.ContainsKey(row.JobId) || _activeDownloads.ContainsKey(row.JobId)) return false;
+        if (item.RemoteJobPhase is { } phase && !string.Equals(phase, "Encoding", StringComparison.OrdinalIgnoreCase)) return false;
+        progress = Math.Max(row.Progress, item.Progress);
+        return true;
+    }
+
+    /// <summary>
+    ///     Stops a remote job for a stream: the existing cancel path (its slot released, the node told to cancel); once the node
+    ///     reports the cancelled encode (or after <see cref="PreemptedRemoteConfirmWait"/>) the master requeues it as pending —
+    ///     no failure, no retry count, and no late report of the old run counted against the job once it runs again under the
+    ///     same id. Returns at once.
+    /// </summary>
+    /// <param name="jobId"> The job id. </param>
+    /// <param name="nodeId"> Its node. </param>
+    internal bool PreemptRemoteJob(string jobId, string nodeId)
+    {
+        var confirmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!_remoteJobs.TryGetValue(jobId, out var item) || !_preemptingRemote.TryAdd(jobId, confirmed)) return false;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var cleanup = new List<Task<bool>>();
+                await CancelRemoteJobCoreAsync(jobId, nodeId, cleanup);
+                // Requeued once the node confirmed and its cleanup requests were answered, so none of them reaches the
+                // job's next run (a DELETE retried later is dropped by its dispatch attempt; see DeleteWorkerResourceWithRetryAsync).
+                await Task.WhenAny(Task.WhenAll(confirmed.Task, Task.WhenAll(cleanup)), Task.Delay(PreemptedRemoteConfirmWait));
+                await _transcodingService.RequeuePreemptedRemoteAsync(item);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning($"Streams first: stopping {item.FileName} on its node failed: {ex.Message}");
+            }
+            finally
+            {
+                _preemptingRemote.TryRemove(jobId, out _);
+            }
+        });
+        return true;
     }
 
     /// <summary>
@@ -4587,7 +4793,7 @@ public sealed class ClusterService : IHostedService, IDisposable
 
     /// <summary> Returns settings for a specific node, or null if none configured. </summary>
     public NodeSettings? GetNodeSettings(string nodeId) =>
-        _nodeSettingsConfig.Nodes.TryGetValue(nodeId, out var s) ? s : null;
+        _nodeSettingsConfig?.Nodes != null && _nodeSettingsConfig.Nodes.TryGetValue(nodeId, out var s) ? s : null;
 
     /// <summary> Saves settings for a single node and persists to disk. </summary>
     public void SaveNodeSettings(NodeSettings settings)

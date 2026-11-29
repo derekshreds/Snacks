@@ -880,6 +880,19 @@ public sealed record EpisodeDetailView : ItemSummaryView
     public IReadOnlyList<ChapterView> Chapters { get; init; } = [];
 }
 
+/// <summary> Where fetched text or a picture came from, and the credit its licence asks for. </summary>
+/// <param name="Source"> <c>Wikipedia</c>, <c>Wikimedia Commons</c>, <c>fanart.tv</c>. </param>
+/// <param name="Url"> The page to link (article, file page). </param>
+/// <param name="License"> Licence short name (<c>CC BY-SA 4.0</c>), when one applies. </param>
+/// <param name="Author"> The creator to name (Commons photos). </param>
+public sealed record CreditView(string Source, string? Url, string? License, string? Author)
+{
+    /// <summary> The credits stored in <c>CatalogItem.CreditsJson</c>. </summary>
+    /// <param name="json"> The stored value. </param>
+    public static IReadOnlyDictionary<string, CreditView> From(string? json)
+        => Snacks.MediaServer.Catalog.Music.MusicCredits.Parse(json).ToDictionary(c => c.Key, c => new CreditView(c.Value.Source, c.Value.Url, c.Value.License, c.Value.Author));
+}
+
 /// <summary> <c>GET /items/{id}</c> of an artist. </summary>
 public sealed record ArtistDetailView : ItemSummaryView
 {
@@ -887,6 +900,17 @@ public sealed record ArtistDetailView : ItemSummaryView
     /// <param name="summary"> The summary. </param>
     [System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
     public ArtistDetailView(ItemSummaryView summary) : base(summary) { }
+
+    /// <summary> Biography (Wikipedia's lead section, fetched online); credit it with <see cref="Credits"/>'s <c>overview</c>. </summary>
+    [JsonPropertyOrder(1)]
+    public string? Overview { get; init; }
+
+    /// <summary>
+    ///     Credits for fetched text and pictures by slot (<c>overview</c>, <c>poster</c>, <c>backdrop</c>, <c>logo</c>): show
+    ///     the source, author and licence next to the biography or photo, as their licences ask. Empty when none applies.
+    /// </summary>
+    [JsonPropertyOrder(1)]
+    public IReadOnlyDictionary<string, CreditView> Credits { get; init; } = new Dictionary<string, CreditView>();
 
     /// <summary> Albums by the artist, newest first. </summary>
     [JsonPropertyOrder(1)]
@@ -908,6 +932,14 @@ public sealed record AlbumDetailView : ItemSummaryView
     /// <param name="summary"> The summary. </param>
     [System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
     public AlbumDetailView(ItemSummaryView summary) : base(summary) { }
+
+    /// <summary> Notes about the album, when known; credit them with <see cref="Credits"/>'s <c>overview</c>. </summary>
+    [JsonPropertyOrder(1)]
+    public string? Overview { get; init; }
+
+    /// <summary> Credits for fetched text and pictures by slot (see <see cref="ArtistDetailView.Credits"/>). </summary>
+    [JsonPropertyOrder(1)]
+    public IReadOnlyDictionary<string, CreditView> Credits { get; init; } = new Dictionary<string, CreditView>();
 
     /// <summary> The album artist. </summary>
     [JsonPropertyOrder(1)]

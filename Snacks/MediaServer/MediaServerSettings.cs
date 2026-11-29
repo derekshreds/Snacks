@@ -192,6 +192,24 @@ public sealed partial class MediaServerSettings
     public string MetadataLanguage { get; set; } = DefaultMetadataLanguage;
 
     /// <summary>
+    ///     Whether titles are matched with TMDB and their titles, descriptions, cast and artwork fetched from it
+    ///     (with the key under Settings → Connections → TMDb, or Snacks' built-in key). On by default, also for a
+    ///     <c>mediaserver.json</c> written before the setting existed. Off keeps everything local: nothing is sent to
+    ///     TMDB, titles use their folder and file names, and what was already fetched stays. Turning it back on
+    ///     queues unmatched titles at once.
+    /// </summary>
+    public bool FetchTmdbMetadata { get; set; } = true;
+
+    /// <summary>
+    ///     Whether music is matched with MusicBrainz and artist photos, biographies, genres and missing album covers are
+    ///     fetched online (MusicBrainz, Cover Art Archive, Wikipedia, Wikimedia Commons and fanart.tv, with Snacks'
+    ///     built-in fanart.tv key plus the user's optional personal key under Settings → Connections). On by default, also for a <c>mediaserver.json</c> written before the setting
+    ///     existed. Off keeps music local: nothing is sent, names and covers come from the files, artists show a mosaic
+    ///     of their covers, and what was already fetched stays. Turning it back on queues music at once.
+    /// </summary>
+    public bool FetchMusicMetadata { get; set; } = true;
+
+    /// <summary>
     ///     Country whose content ratings (certifications) feed parental controls: one of
     ///     <see cref="SupportedRatingCountries"/>. Titles without a certification for this country use the
     ///     US one.

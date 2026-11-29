@@ -33,12 +33,18 @@ namespace Snacks.MediaServer.Catalog.Artwork;
 ///         available albums' covers, newest first (year, then date added): a 2×2 mosaic from four covers, else the newest
 ///         cover. It is recomputed whenever one of its albums is (re)bound and on every sweep; an unchanged cover set is
 ///         a memo hit. An artist's <c>NormalizedTitle</c> is never touched.</item>
+///         <item><b>Online art</b> (<c>MusicMatcher</c>, marked <see cref="ArtworkMeta.PosterOnline"/>). A cover fetched
+///         online gives way to any local picture — folder image or embedded — as soon as one is found (also by the sweep);
+///         an artist photo fetched online is never replaced by the mosaic.</item>
 ///     </list>
 /// </summary>
 public sealed class MusicCoverService : IMusicAlbumArtwork
 {
     private static readonly TimeSpan FailedSourceRetry = TimeSpan.FromDays(7);
     private const int SweepAlbumLimit = 2000;
+
+    /// <summary> How <see cref="ArtworkMeta.ToJson"/> marks a poster fetched online (searched for by the sweep). </summary>
+    private const string OnlinePosterMarker = "\"posterOnline\":true";
 
     private readonly IDbContextFactory<MediaServerDbContext> _contextFactory;
     private readonly LibraryMutationGate _gate;
@@ -78,14 +84,15 @@ public sealed class MusicCoverService : IMusicAlbumArtwork
         var distinct = albums.GroupBy(a => a.AlbumId).Select(g => g.First()).ToList();
         if (distinct.Count == 0) return;
 
-        Dictionary<int, (string? PosterKey, bool Locked, int? ArtistId)> current;
+        Dictionary<int, (string? PosterKey, bool Locked, int? ArtistId, bool Online)> current;
         await using (var db = await _contextFactory.CreateDbContextAsync(cancellationToken))
         {
             var ids = distinct.Select(a => a.AlbumId).ToList();
-            current = await db.CatalogItems.AsNoTracking()
-                              .Where(i => ids.Contains(i.Id) && i.Type == CatalogItemType.Album)
-                              .Select(i => new { i.Id, i.PosterKey, i.MatchLocked, i.ParentId })
-                              .ToDictionaryAsync(i => i.Id, i => (i.PosterKey, i.MatchLocked, i.ParentId), cancellationToken);
+            current = (await db.CatalogItems.AsNoTracking()
+                               .Where(i => ids.Contains(i.Id) && i.Type == CatalogItemType.Album)
+                               .Select(i => new { i.Id, i.PosterKey, i.MatchLocked, i.ParentId, i.ArtworkMetaJson })
+                               .ToListAsync(cancellationToken))
+                      .ToDictionary(i => i.Id, i => (i.PosterKey, i.MatchLocked, i.ParentId, ArtworkMeta.Parse(i.ArtworkMetaJson).PosterOnline));
         }
 
         // Outside the gate: read, extract, validate, ingest.
@@ -94,7 +101,7 @@ public sealed class MusicCoverService : IMusicAlbumArtwork
         {
             if (!current.TryGetValue(album.AlbumId, out var state)) continue;
             if (state.Locked && state.PosterKey != null) continue;
-            var cover = await ResolveCoverAsync(album.Album.CoverCandidates, state.PosterKey, cancellationToken);
+            var cover = await ResolveCoverAsync(album.Album.CoverCandidates, state.PosterKey, state.Online, cancellationToken);
             if (cover != null) updates[album.AlbumId] = cover;
         }
 
@@ -110,13 +117,15 @@ public sealed class MusicCoverService : IMusicAlbumArtwork
 
     /// <summary>
     ///     The cover to store for an album, or <see langword="null"/> when nothing changes (unchanged, no usable candidate,
-    ///     or only an embedded picture while the album already has a cover).
+    ///     or only an embedded picture while the album already has a cover from its files). A cover fetched online
+    ///     (<paramref name="currentOnline"/>) gives way to any local picture: the files' art always wins.
     /// </summary>
-    private async Task<ArtworkIngestResult?> ResolveCoverAsync(IReadOnlyList<CoverArtCandidate> candidates, string? currentKey, CancellationToken cancellationToken)
+    private async Task<ArtworkIngestResult?> ResolveCoverAsync(IReadOnlyList<CoverArtCandidate> candidates, string? currentKey, bool currentOnline,
+                                                              CancellationToken cancellationToken)
     {
         foreach (var candidate in candidates.OrderBy(c => c.Rank))
         {
-            if (candidate.Source == CoverArtSource.EmbeddedPicture && currentKey != null) return null;
+            if (candidate.Source == CoverArtSource.EmbeddedPicture && currentKey != null && !currentOnline) return null;
             var stat = LibraryEnumerator.Stat(candidate.Path);
             if (stat == null) continue;
             // An empty or oversized folder image is never opened: a FIFO or device named cover.jpg reports size 0, and
@@ -196,10 +205,13 @@ public sealed class MusicCoverService : IMusicAlbumArtwork
             await using (var db = await _contextFactory.CreateDbContextAsync(cancellationToken))
             {
                 var ids = chunk.ToList();
-                artists = await db.CatalogItems.AsNoTracking()
-                                  .Where(i => ids.Contains(i.Id) && i.Type == CatalogItemType.Artist)
-                                  .Select(i => new { i.Id, i.PosterKey, i.MatchLocked })
-                                  .ToDictionaryAsync(i => i.Id, i => (i.PosterKey, i.MatchLocked), cancellationToken);
+                // An artist photo fetched online is never replaced by the mosaic.
+                artists = (await db.CatalogItems.AsNoTracking()
+                                   .Where(i => ids.Contains(i.Id) && i.Type == CatalogItemType.Artist)
+                                   .Select(i => new { i.Id, i.PosterKey, i.MatchLocked, i.ArtworkMetaJson })
+                                   .ToListAsync(cancellationToken))
+                          .Where(i => !(i.PosterKey != null && ArtworkMeta.Parse(i.ArtworkMetaJson).PosterOnline))
+                          .ToDictionary(i => i.Id, i => (i.PosterKey, i.MatchLocked));
                 var albums = (await db.CatalogItems.AsNoTracking()
                                       .Where(i => i.Type == CatalogItemType.Album && i.IsAvailable
                                                   && i.ParentId != null && ids.Contains(i.ParentId.Value))
@@ -256,8 +268,10 @@ public sealed class MusicCoverService : IMusicAlbumArtwork
         {
             // At most SweepAlbumLimit per pass, continuing where the last pass stopped, so no album waits behind others for ever.
             var cursor = _sweepCursor;
+            // Albums without a cover, and albums whose cover was fetched online (a folder image added later replaces it).
             var batch = await db.CatalogItems.AsNoTracking()
-                                .Where(i => i.Type == CatalogItemType.Album && i.IsAvailable && i.PosterKey == null && i.Id > cursor)
+                                .Where(i => i.Type == CatalogItemType.Album && i.IsAvailable && i.Id > cursor
+                                            && (i.PosterKey == null || (i.ArtworkMetaJson != null && i.ArtworkMetaJson.Contains(OnlinePosterMarker))))
                                 .OrderBy(i => i.Id).Select(i => i.Id).Take(SweepAlbumLimit).ToListAsync(cancellationToken);
             _sweepCursor = batch.Count < SweepAlbumLimit ? 0 : batch[^1];
             coverless.UnionWith(batch);
@@ -362,9 +376,11 @@ public sealed class MusicCoverService : IMusicAlbumArtwork
             {
                 var image = updates[row.Id];
                 if (row.MatchLocked && row.PosterKey != null) continue;
-                var size = ArtworkSize.Of(image.Width, image.Height);
                 var meta = ArtworkMeta.Parse(row.ArtworkMetaJson);
-                var metaJson = (meta with { Poster = size, Thumb = size }).ToJson();
+                // The music matcher may have stored an artist photo since the mosaic was composed: the photo stays.
+                if (row.Type == CatalogItemType.Artist && row.PosterKey != null && meta.PosterOnline) continue;
+                var size = ArtworkSize.Of(image.Width, image.Height);
+                var metaJson = (meta with { Poster = size, Thumb = size, PosterOnline = false }).ToJson();
                 if (row.PosterKey == image.Key && row.ThumbKey == image.Key && row.ColorsJson == image.ColorsJson && row.ArtworkMetaJson == metaJson) continue;
                 row.PosterKey  = image.Key;
                 row.ThumbKey   = image.Key;

@@ -155,14 +155,23 @@ public sealed class FixtureMetadataProviderTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false, "", TmdbAvailability.Disabled, MetadataProviderState.Disabled)]
-    [InlineData(true, "", TmdbAvailability.NotConfigured, MetadataProviderState.NotConfigured)]
-    [InlineData(true, TmdbHarness.V3Key, TmdbAvailability.Ready, MetadataProviderState.Ready)]
-    public void Without_demo_mode_TMDB_is_selected_only_when_enabled_with_a_key(bool enabled, string key, TmdbAvailability availability, MetadataProviderState state)
+    [InlineData(true, "", true, TmdbAvailability.Ready, MetadataProviderState.Ready)]
+    [InlineData(true, TmdbHarness.V3Key, true, TmdbAvailability.Ready, MetadataProviderState.Ready)]
+    [InlineData(true, TmdbHarness.V3Key, false, TmdbAvailability.Ready, MetadataProviderState.Ready)]
+    [InlineData(true, "two words", true, TmdbAvailability.NotConfigured, MetadataProviderState.NotConfigured)]
+    [InlineData(false, "", true, TmdbAvailability.Disabled, MetadataProviderState.Disabled)]
+    [InlineData(false, TmdbHarness.V3Key, true, TmdbAvailability.Disabled, MetadataProviderState.Disabled)]
+    public void Without_demo_mode_TMDB_is_selected_unless_turned_off_or_the_entered_key_is_unusable(
+        bool fetch, string key, bool lookupSwitch, TmdbAvailability availability, MetadataProviderState state)
     {
         Environment.SetEnvironmentVariable(DemoMode.ModeVariable, null);
         using var tmdb = new TmdbHarness(TmdbRoutes.Standard);
-        tmdb.Integrations.Tmdb = new TmdbIntegration { Enabled = enabled, ApiKey = key };
+        tmdb.Provider.BuiltInToken = TmdbHarness.BuiltInToken;
+        // The transcoder's original-language lookup switch does not gate the media server.
+        tmdb.Integrations.Tmdb = new TmdbIntegration { Enabled = lookupSwitch, ApiKey = key };
+        var settings = tmdb.Settings.Current.Clone();
+        settings.FetchTmdbMetadata = fetch;
+        tmdb.Settings.Save(settings);
 
         var selection = new MetadataProviderSelector(tmdb.Provider, tmdb.Settings).Select();
 
@@ -171,7 +180,11 @@ public sealed class FixtureMetadataProviderTests : IDisposable
         selection.DemoMode.Should().BeFalse();
         selection.CanMatch.Should().Be(state == MetadataProviderState.Ready);
         (selection.Provider == null).Should().Be(state != MetadataProviderState.Ready);
-        selection.Message.Should().NotContain(TmdbHarness.V3Key);
+        selection.Message.Should().NotContain(TmdbHarness.V3Key).And.NotContain(TmdbHarness.BuiltInToken);
+        if (state == MetadataProviderState.Disabled)
+            selection.Message.Should().Be("TMDB is turned off in the media server settings.");
+        selection.Message.Should().NotContainEquivalentOf("not configured");
+        tmdb.Handler.Count.Should().Be(0);
     }
 
     /******************************************************************

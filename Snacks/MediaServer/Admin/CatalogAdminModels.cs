@@ -12,6 +12,9 @@ public sealed class CatalogMatchRequest
 {
     /// <summary> The TMDB movie or show id to bind the title to. </summary>
     public int? TmdbId { get; set; }
+
+    /// <summary> Artists and albums: the MusicBrainz artist, release group or release (id or musicbrainz.org link) to bind it to. </summary>
+    public string? MusicBrainzId { get; set; }
 }
 
 /// <summary>
@@ -105,6 +108,9 @@ public sealed record CatalogEntryView
 
     /// <summary> TVDB id. </summary>
     public int? TvdbId { get; init; }
+
+    /// <summary> Artists and albums: the MusicBrainz artist id, or the album's release-group id (matched, or from the tags). </summary>
+    public string? MusicBrainzId { get; init; }
 
     /// <summary> Artwork key of the poster (album cover) for <c>/api/media-server/artwork/{key}?w=</c>. </summary>
     public string? PosterKey { get; init; }

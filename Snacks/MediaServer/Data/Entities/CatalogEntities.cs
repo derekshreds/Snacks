@@ -101,6 +101,13 @@ public sealed class CatalogItem
     /// <summary> MusicBrainz id (artist, release or recording). </summary>
     public string? MusicBrainzId { get; set; }
 
+    /// <summary>
+    ///     Artists and albums: the MusicBrainz id online music metadata is fetched by — the artist id of an artist, the
+    ///     release-group id of an album — from the tags or found by the music matcher. Never part of the identity: nothing
+    ///     is re-keyed or merged by it (<see cref="MusicBrainzId"/> is the tagged id that is).
+    /// </summary>
+    public string? MusicBrainzMatchId { get; set; }
+
     /// <summary> TMDB collection id (<c>belongs_to_collection</c>), stored for future collections UI. </summary>
     public int? CollectionTmdbId { get; set; }
 
@@ -139,6 +146,13 @@ public sealed class CatalogItem
     ///     so the rating is resolved again locally when the rating country changes. <see langword="null"/> elsewhere.
     /// </summary>
     public string? CertificationsJson { get; set; }
+
+    /// <summary>
+    ///     Artists and albums: where fetched text and pictures came from and the credit their licence asks for, as
+    ///     <c>{"overview":{"source","url","license"},"poster":{"source","url","license","author"}}</c>
+    ///     (<see cref="Catalog.Music.MusicCredits"/>); <see langword="null"/> when nothing needs a credit.
+    /// </summary>
+    public string? CreditsJson { get; set; }
 
     /// <summary> Movie/show roots: the language (<c>de-DE</c>) their text was last fetched in; a different setting makes them due. </summary>
     public string? MetadataLanguage { get; set; }

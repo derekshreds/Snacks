@@ -60,6 +60,8 @@ const FIELDS = {
     missingFileGuardPercent:    'mediaServerMissingFileGuardPercent',
     probeParallelism:           'mediaServerProbeParallelism',
     metadataLanguage:           'mediaServerMetadataLanguage',
+    fetchTmdbMetadata:          'mediaServerFetchTmdbMetadata',
+    fetchMusicMetadata:         'mediaServerFetchMusicMetadata',
     ratingCountry:              'mediaServerRatingCountry',
     homeMinGenreRowItems:       'mediaServerHomeMinGenreRowItems',
     previewsEnabled:            'mediaServerPreviewsEnabled',

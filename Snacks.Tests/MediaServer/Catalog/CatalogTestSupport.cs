@@ -168,6 +168,9 @@ internal sealed class TmdbHarness : IDisposable
     public const string V3Key = "0123456789abcdef0123456789abcdef";
     public const string V4Token = "eyJhbGciOiJIUzI1NiJ9.synthetic-read-access-token.signature";
 
+    /// <summary> Stands in for Snacks' built-in token (tests never send the real one). </summary>
+    public const string BuiltInToken = "eyJhbGciOiJIUzI1NiJ9.synthetic-built-in-token.signature";
+
     private readonly TempWorkDir _work = new();
 
     public TmdbHarness(Func<HttpRequestMessage, HttpResponseMessage> respond, string key = V3Key, string language = "en-US")

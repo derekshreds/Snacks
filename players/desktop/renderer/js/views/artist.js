@@ -1,13 +1,16 @@
-// #/artist/:id — artist page: hero from the server-generated artist
-// composite (a 2×2 mosaic of album covers) at its exact width, over its blurred, ambient-tinted copy; Play (top
-// songs) / Shuffle (every song from their albums); Top songs (5, expandable; one sliding row highlight); Albums;
+// #/artist/:id — artist page: hero from the artist's photo (fetched online) or the server-generated composite (a 2×2
+// mosaic of album covers) at its exact width, over its blurred, ambient-tinted copy; Play (top songs) / Shuffle
+// (every song from their albums); Top songs (5, expandable; one sliding row highlight); Albums; About (the biography
+// fetched online, four lines with More / Less right under the text, then the credits its licence asks for, each opening its source page);
 // Appears on. Route topbar 'overlay': the hero runs under the transparent top bar.
 //
-// Focus zones: `artist-actions` (entry Play) → `top-tracks` → the album shelves.
+// Focus zones: `artist-actions` (entry Play) → `top-tracks` → the album shelves (About's toggle and credits between them).
 
 import { html, nothing, vars } from '../core/render.js';
 import { store } from '../core/store.js';
 import { isAbortError } from '../core/api.js';
+import { shell } from '../core/shell.js';
+import { isTv } from '../core/ui-prefs.js';
 import { playIntent } from './playback.js';
 import { ambientVars, pickArtwork } from '../core/images.js';
 import { formatCount } from '../core/format.js';
@@ -71,6 +74,51 @@ function hero(artist) {
   </section>`;
 }
 
+/** A credit the biography's or photo's licence asks for: a button opening its source page (plain text on a TV). */
+function credit(label, url, focusKey) {
+  if (!url || isTv()) return html`<span class="music-about-credit">${label}</span>`;
+  return html`<button class="btn btn-ghost btn-sm music-about-credit" data-look="platter" data-focus-key=${focusKey}
+      @click=${() => shell.openCredit(url).catch(() => {})}><span>${label}</span>${icon('external')}</button>`;
+}
+
+/**
+ * About: the biography (four lines; More / Less under its last line when it runs longer), then "From Wikipedia · CC BY-SA 4.0" and, for a
+ * Wikimedia Commons photo, "Photo: <author>, <licence>". Nothing without a biography.
+ */
+function about(ctx, artist) {
+  const text = artist.overview?.trim();
+  if (!text) return nothing;
+  const source = artist.credits?.overview;
+  const photo = artist.credits?.poster?.source === 'Wikimedia Commons' ? artist.credits.poster : null;
+  const open = Boolean(ctx.state.aboutOpen);
+  const toggle = open || Boolean(ctx.state.aboutClamped);
+  return html`<section class="music-section music-about" data-focus-section aria-labelledby="artist-about">
+    <header class="section-header"><h2 class="section-title" id="artist-about">About</h2></header>
+    <p class="music-about-text" id="artist-about-text" ?data-open=${open}>${text}</p>
+    ${toggle ? html`<div class="music-about-toggle" data-focus-zone="row" data-focus-zone-key="artist-about-toggle">
+      <button class="btn btn-ghost btn-sm" data-look="platter" data-focus-key="artist:about-toggle" aria-expanded=${open ? 'true' : 'false'}
+          aria-controls="artist-about-text" @click=${() => { ctx.state.aboutOpen = !open; ctx.redraw(); }}>${open ? 'Less' : 'More'}</button>
+    </div>` : nothing}
+    ${source || photo ? html`<div class="music-about-credits" data-focus-zone="row" data-focus-zone-key="artist-about-credits">
+      ${source ? credit(`From ${source.source}${source.license ? ` · ${source.license}` : ''}`, source.url, 'artist:about-source') : nothing}
+      ${photo ? credit(`Photo: ${[photo.author, photo.license].filter(Boolean).join(', ')}`, photo.url, 'artist:about-photo') : nothing}
+    </div>` : nothing}
+  </section>`;
+}
+
+/** Whether the biography runs past its four lines (the toggle shows only then); measured after each draw. */
+function measureAbout(ctx) {
+  requestAnimationFrame(() => {
+    if (ctx.signal?.aborted) return; // the page was left meanwhile
+    const text = ctx.root?.querySelector('#artist-about-text');
+    if (!text || ctx.state.aboutOpen) return;
+    const clamped = text.scrollHeight - text.clientHeight > 1;
+    if (clamped === Boolean(ctx.state.aboutClamped)) return;
+    ctx.state.aboutClamped = clamped;
+    ctx.redraw();
+  });
+}
+
 function page(ctx, artist) {
   const top = artist.topTracks ?? [];
   const expanded = Boolean(ctx.state.expanded);
@@ -88,6 +136,7 @@ function page(ctx, artist) {
           .focusPrefix=${'top'} .zoneKey=${'top-tracks'}></snacks-track-list>
     </section>` : nothing}
     ${artist.albums?.length ? albumShelf('albums', 'Albums', artist.albums, (item) => (item.year ? String(item.year) : '')) : nothing}
+    ${about(ctx, artist)}
     ${artist.appearsOn?.length ? albumShelf('appears-on', 'Appears on', artist.appearsOn, (item) => item.parent?.title ?? '') : nothing}
   </div>`;
 }
@@ -96,14 +145,14 @@ export default {
   title: (ctx) => store.item(Number(ctx.params.id)).peek()?.title ?? 'Artist',
 
   snapshot(ctx) {
-    return { expanded: Boolean(ctx.state?.expanded) };
+    return { expanded: Boolean(ctx.state?.expanded), aboutOpen: Boolean(ctx.state?.aboutOpen) };
   },
 
   async mount(ctx) {
     ctx.onCleanup(playIntent({ video: false })); // the audio path, warmed for its first track
     const id = Number(ctx.params.id);
     const resource = store.item(id);
-    ctx.state = { expanded: Boolean(ctx.restored?.expanded) };
+    ctx.state = { expanded: Boolean(ctx.restored?.expanded), aboutOpen: Boolean(ctx.restored?.aboutOpen), aboutClamped: false };
     const draw = (artist) => {
       if (!artist) {
         ctx.render(html`<div class="music-detail artist-page">${heroSkeleton()}</div>`);
@@ -111,6 +160,7 @@ export default {
       }
       ctx.setTitle(artist.title);
       ctx.render(page(ctx, artist));
+      if (artist.overview) measureAbout(ctx);
     };
     ctx.redraw = () => draw(resource.peek());
     draw(resource.peek());

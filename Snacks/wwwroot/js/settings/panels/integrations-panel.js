@@ -83,6 +83,9 @@ function buildConfig() {
             enabled: chk('tmdbEnabled'),
             apiKey:  val('tmdbApiKey'),
         },
+        fanartTv: {
+            personalKey: val('fanartPersonalKey'),
+        },
         luna: {
             enabled:             chk('lunaEnabled'),
             baseUrl:             lunaServiceUrl,
@@ -129,6 +132,14 @@ async function load() {
 
         setVal('tmdbEnabled',     cfg.tmdb?.enabled);
         setVal('tmdbApiKey',      cfg.tmdb?.apiKey);
+        // A saved key of the user's own: open the section so they can see it is set.
+        const tmdbOwnKey = document.getElementById('tmdbOwnKey');
+        if (tmdbOwnKey && (cfg.tmdb?.apiKey ?? '').trim()) tmdbOwnKey.open = true;
+
+        setVal('fanartPersonalKey', cfg.fanartTv?.personalKey);
+        // A saved personal key: open the section so they can see it is set.
+        const fanartOwnKey = document.getElementById('fanartOwnKey');
+        if (fanartOwnKey && (cfg.fanartTv?.personalKey ?? '').trim()) fanartOwnKey.open = true;
 
         const officialLunaUrl = cfg._lunaOfficialBaseUrl || 'https://veryluna.com';
         const customLunaUrlAllowed = cfg._lunaCustomUrlAllowed === true;

@@ -165,12 +165,13 @@ public sealed class BrowseContractTests
         e["cast"]!.AsArray().Should().NotBeEmpty("episodes carry the show's cast");
 
         var ar = await h.JsonAsync(h.Adult, $"items/{artist}");
-        ShouldBeSummary(ar, Stage.Item, "albums", "appearsOn", "topTracks");
+        ShouldBeSummary(ar, Stage.Item, "overview", "credits", "albums", "appearsOn", "topTracks");
+        ar["credits"]!.AsObject().Count.Should().Be(0, "nothing was fetched online for this artist");
         ar["albums"]!.AsArray().Should().NotBeEmpty();
         ar["topTracks"]!.AsArray().Count.Should().BeLessThanOrEqualTo(10);
 
         var al = await h.JsonAsync(h.Adult, $"items/{album}");
-        ShouldBeSummary(al, Stage.Item, "artist", "tracks", "totalDurationSeconds");
+        ShouldBeSummary(al, Stage.Item, "overview", "credits", "artist", "tracks", "totalDurationSeconds");
         al["tracks"]!.AsArray().Select(t => t!["index"]!.GetValue<int>()).Should().BeInAscendingOrder();
         al["totalDurationSeconds"]!.GetValue<double>().Should().Be(al["tracks"]!.AsArray().Sum(t => t!["durationSeconds"]!.GetValue<double>()));
         al["artwork"]!["poster"]!.GetValue<string>().Should().Be(al["artwork"]!["thumb"]!.GetValue<string>(), "album poster == thumb");

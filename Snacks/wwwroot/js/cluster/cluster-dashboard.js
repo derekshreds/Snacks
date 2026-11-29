@@ -292,6 +292,8 @@ export class ClusterDashboard {
             for (const node of (status.nodes || [])) {
                 this._workers.set(node.nodeId, node);
             }
+            // Each other node's web UI (built by the server); absent for this machine and unknown addresses.
+            this._nodeLinks = status.nodeLinks || {};
 
             this._playbackSlots = Array.isArray(status.playbackSlots)
                 ? new Map(status.playbackSlots.map(u => [u.nodeId, u]))
@@ -589,7 +591,7 @@ export class ClusterDashboard {
                     ${devicesHtml}
                     <div class="d-flex align-items-center mb-1 cluster-card-title" style="min-width:0;">
                         <span class="flex-shrink-0" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${statusColor};margin-right:6px;"></span>
-                        <strong style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(node.hostname)}</strong>
+                        <strong style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${this._nodeTitle(node)}</strong>
                     </div>
                     <div class="text-muted small">
                         <div>${escapeHtml(node.role)}${osInfo ? ` &bull; ${escapeHtml(osInfo)}` : ''}</div>
@@ -608,6 +610,21 @@ export class ClusterDashboard {
                     </div>
                 </div>
             </div>`;
+    }
+
+    /**
+     * A remote card's name: a link that opens the node's own web UI in a new
+     * tab when the server knows its address, else plain text.
+     *
+     * @param {object} node
+     * @returns {string}
+     */
+    _nodeTitle(node) {
+        const name = escapeHtml(node.hostname);
+        const url  = this._nodeLinks?.[node.nodeId];
+        if (!url || node.nodeId === this._nodeId) return name;
+        return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="cluster-node-link link-body-emphasis link-underline link-underline-opacity-0 link-underline-opacity-75-hover"`
+             + ` title="Open ${name}'s Snacks in a new tab">${name}</a>`;
     }
 
     /**

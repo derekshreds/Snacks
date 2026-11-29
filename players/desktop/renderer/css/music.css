@@ -408,6 +408,31 @@ html[data-tv] .track-list--top .track-main { grid-template-columns: var(--track-
 .music-top { margin-top: var(--space-2); }
 .music-top .section-header { margin-bottom: var(--space-2); }
 .music-detail snacks-shelf { position: relative; }
+/* About: the artist's biography (four lines until More) and its credits, in the movie overview's reading type. */
+.music-about { margin-top: var(--section-gap); }
+.music-about .section-header { margin-bottom: var(--space-2); }
+.music-about-text {
+  max-width: 44rem;
+  font-size: calc(17rem / 17);
+  line-height: 1.53;
+  letter-spacing: -0.005em;
+  color: rgb(240 242 247 / 0.86);
+  text-wrap: pretty;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.music-about-text[data-open] { display: block; -webkit-line-clamp: unset; overflow: visible; }
+/* More / Less sits right under the text's last line, its label on the text's left edge (the ghost button's padding hangs out). */
+.music-about-toggle { margin-top: var(--space-2); margin-left: calc(-1 * var(--space-4)); }
+.music-about-toggle .btn { --btn-ink: var(--c-text); font-weight: var(--fw-semibold); }
+.music-about-credits { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-3); margin-left: calc(-1 * var(--space-4)); }
+.music-about-toggle + .music-about-credits { margin-top: var(--space-1); }
+.music-about-credit { color: var(--c-text-3); font-size: var(--fs-caption); }
+.btn.music-about-credit { --btn-ink: var(--c-text-3); }
+span.music-about-credit { margin-left: var(--space-4); }
+.music-about-credit .icon { width: 0.875rem; height: 0.875rem; }
 
 @media (max-width: 760px) {
   .music-hero-inner { flex-direction: column; align-items: flex-start; }

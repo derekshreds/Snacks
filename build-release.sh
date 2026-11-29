@@ -63,7 +63,9 @@ need_gb() {
     esac
 }
 
-free_gb() { df -g "$ROOT" | awk 'NR==2 {print $4}'; }
+# Free space in whole GB. `df -Pk` (POSIX, 1024-byte blocks) works with both macOS's df and GNU coreutils' df, which
+# Homebrew can put first on PATH and which has no -g; prints nothing if df cannot be read.
+free_gb() { df -Pk "$ROOT" 2>/dev/null | awk 'NR==2 {printf "%d", $4 / 1048576}'; }
 UNSIGNED=()
 NOTES=()
 
@@ -89,8 +91,17 @@ if wants linux || wants docker; then
 fi
 wants tarballs && need openssl "OpenSSL (signs the server tarballs)"
 if wants firetv; then
-    need java "JDK 17"
-    if command -v java >/dev/null 2>&1 && ! java -version 2>&1 | grep -q 'version "17'; then echo "  JDK 17 is required for the Fire TV build"; problems=$((problems + 1)); fi
+    # The Fire TV build uses JDK 17. It need not be the `java` on PATH (macOS's /usr/bin/java is only a stub when no JDK
+    # is registered): JAVA_HOME if it is a 17, else a registered 17 (java_home -v 17), else Homebrew's openjdk@17.
+    JDK17=""
+    for candidate in "${JAVA_HOME:-}" "$(/usr/libexec/java_home -v 17 2>/dev/null || true)" \
+                     /opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home /usr/local/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home; do
+        if [[ -n "$candidate" && -x "$candidate/bin/java" ]] && "$candidate/bin/java" -version 2>&1 | grep -q 'version "17'; then
+            JDK17="$candidate"; break
+        fi
+    done
+    if [[ -n "$JDK17" ]]; then echo "  JDK 17: $JDK17"
+    else echo "  JDK 17 is required for the Fire TV build (set JAVA_HOME to it, or: brew install openjdk@17)"; problems=$((problems + 1)); fi
     if [[ -z "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}" ]] && ! grep -q '^sdk.dir=' players/firetv/local.properties 2>/dev/null; then
         echo "  The Android SDK is required (ANDROID_HOME, or sdk.dir in players/firetv/local.properties)"; problems=$((problems + 1))
     fi
@@ -103,9 +114,14 @@ for s in "${STEPS[@]:-}"; do
     (( n == 0 )) && unmeasured+=("$s")
 done
 free="$(free_gb)"
-echo "  Disk: ${free} GB free; the largest measured step needs ${total_need} GB${unmeasured:+ (not measured yet: ${unmeasured[*]})}."
+if [[ -z "$free" ]]; then
+    echo "  ERROR: could not read the free disk space (df -Pk \"$ROOT\" gave nothing)."; problems=$((problems + 1)); free=0
+fi
+disk_ok=OK; (( free < total_need + 2 )) && disk_ok="NOT ENOUGH"
+echo "  Disk: ${free} GB free, ${disk_ok} (the largest measured step needs ${total_need} GB plus 2 GB of margin${unmeasured:+; not measured yet: ${unmeasured[*]}})."
 if wants docker; then
-    echo "  The Docker step builds amd64 and arm64: on a Mac it needs at least about 10 GB free ($(need_gb docker) GB is a lower bound, measured for arm64 alone)."
+    docker_ok=OK; (( free < 10 )) && docker_ok="LOW: free some space first"
+    echo "  Docker step (amd64 + arm64): about 10 GB free needed on a Mac, ${docker_ok}."
 fi
 if (( free < total_need + 2 )); then
     echo "  Not enough disk: need $(( total_need + 2 )) GB free (the largest step plus 2 GB of margin), have ${free} GB."
@@ -123,7 +139,11 @@ if wants mac; then
     fi
 fi
 if wants tarballs; then
-    if [[ -n "${SNACKS_RELEASE_SIGNING_KEY:-}" || -n "${SNACKS_RELEASE_SIGNING_KEY_FILE:-}" ]]; then
+    # The owner's release key lives in ~/.snacks-release/ (docs/BUILDING.md): used when no variable names another.
+    if [[ -z "${SNACKS_RELEASE_SIGNING_KEY:-}" && -z "${SNACKS_RELEASE_SIGNING_KEY_FILE:-}" && -f "$HOME/.snacks-release/snacks-release.key" ]]; then
+        export SNACKS_RELEASE_SIGNING_KEY_FILE="$HOME/.snacks-release/snacks-release.key"
+        echo "  Release key: ~/.snacks-release/snacks-release.key"
+    elif [[ -n "${SNACKS_RELEASE_SIGNING_KEY:-}" || -n "${SNACKS_RELEASE_SIGNING_KEY_FILE:-}" ]]; then
         echo "  Release key: present."
     else
         echo "  Release key: MISSING (SNACKS_RELEASE_SIGNING_KEY or SNACKS_RELEASE_SIGNING_KEY_FILE)."
@@ -195,7 +215,7 @@ step_firetv() {
     # sideloaded, no updater reads it). Only a signed build is collected: an unsigned APK cannot be installed.
     local opts="-Djava.awt.headless=true -Dapple.awt.UIElement=true"
     local apk="players/firetv/app/build/outputs/apk/release/app-release.apk"
-    ( cd players/firetv && GRADLE_OPTS="$opts" JAVA_TOOL_OPTIONS="$opts" ./gradlew --no-daemon assembleRelease )
+    ( cd players/firetv && JAVA_HOME="$JDK17" GRADLE_OPTS="$opts" JAVA_TOOL_OPTIONS="$opts" ./gradlew --no-daemon assembleRelease )
     if [[ -f "$apk" ]]; then
         cp -f "$apk" "$OUT/Snacks-FireTV-${FIRETV_VERSION:?no versionName in players/firetv/app/build.gradle.kts}.apk"
     else

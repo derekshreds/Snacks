@@ -98,4 +98,119 @@ public sealed class MetadataSettingsTests
         pane.Should().Contain("metadataLanguage:").And.Contain("'mediaServerMetadataLanguage'")
             .And.Contain("ratingCountry:").And.Contain("'mediaServerRatingCountry'");
     }
+
+
+    // ---------------------------------------------------------------------
+    //  FetchTmdbMetadata: on by default, also for files written before it.
+    // ---------------------------------------------------------------------
+
+    [Fact]
+    public void Fetching_from_TMDB_is_on_for_new_installs_and_for_settings_files_without_the_field()
+    {
+        new MediaServerSettings().FetchTmdbMetadata.Should().BeTrue();
+
+        using var work = new TempWorkDir();
+        Directory.CreateDirectory(work.ConfigDir);
+        File.WriteAllText(Path.Combine(work.ConfigDir, MediaServerSettingsStore.FileName), """{ "enabled": false, "metadataLanguage": "de-DE" }""");
+        var store = new MediaServerSettingsStore(new ConfigFileService(new FileService()));
+
+        store.Current.MetadataLanguage.Should().Be("de-DE", "the file was read");
+        store.Current.FetchTmdbMetadata.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Fetching_from_TMDB_saves_and_can_be_pinned_by_the_environment()
+    {
+        using var work = new TempWorkDir();
+        var store = new MediaServerSettingsStore(new ConfigFileService(new FileService()));
+        var off = store.Current.Clone();
+        off.FetchTmdbMetadata = false;
+        store.Save(off).FetchTmdbMetadata.Should().BeFalse();
+        store.ReloadForTests().FetchTmdbMetadata.Should().BeFalse();
+
+        try
+        {
+            EnvConfigOverrides.SetEnvironmentForTesting(new Dictionary<string, string> { ["SNACKS_MEDIA_FetchTmdbMetadata"] = "true" });
+            var pinned = new MediaServerSettingsStore(new ConfigFileService(new FileService()));
+            pinned.Current.FetchTmdbMetadata.Should().BeTrue();
+            pinned.EnvLockedPaths.Should().Contain("fetchTmdbMetadata");
+        }
+        finally
+        {
+            EnvConfigOverrides.SetEnvironmentForTesting(null);
+        }
+    }
+
+    [Fact]
+    public void The_settings_tab_offers_the_TMDB_switch_and_the_pane_saves_it()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "Snacks.sln"))) root = root.Parent;
+        var view = File.ReadAllText(Path.Combine(root!.FullName, "Snacks", "Views", "MediaServer", "_MediaServerSettings.cshtml"));
+        var pane = File.ReadAllText(Path.Combine(root.FullName, "Snacks", "wwwroot", "js", "settings", "panels", "media-server-panel.js"));
+
+        view.Should().Contain("id=\"mediaServerFetchTmdbMetadata\"").And.Contain("Fetch titles and artwork from TMDB");
+        pane.Should().Contain("fetchTmdbMetadata:").And.Contain("'mediaServerFetchTmdbMetadata'");
+    }
+
+    // ---------------------------------------------------------------------
+    //  FetchMusicMetadata: on by default, also for files written before it.
+    // ---------------------------------------------------------------------
+
+    [Fact]
+    public void Fetching_music_info_is_on_for_new_installs_and_for_settings_files_without_the_field()
+    {
+        new MediaServerSettings().FetchMusicMetadata.Should().BeTrue();
+
+        using var work = new TempWorkDir();
+        Directory.CreateDirectory(work.ConfigDir);
+        File.WriteAllText(Path.Combine(work.ConfigDir, MediaServerSettingsStore.FileName), """{ "enabled": false, "fetchTmdbMetadata": false }""");
+        var store = new MediaServerSettingsStore(new ConfigFileService(new FileService()));
+
+        store.Current.FetchTmdbMetadata.Should().BeFalse("the file was read");
+        store.Current.FetchMusicMetadata.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Fetching_music_info_saves_and_can_be_pinned_by_the_environment()
+    {
+        using var work = new TempWorkDir();
+        var store = new MediaServerSettingsStore(new ConfigFileService(new FileService()));
+        var off = store.Current.Clone();
+        off.FetchMusicMetadata = false;
+        store.Save(off).FetchMusicMetadata.Should().BeFalse();
+        store.ReloadForTests().FetchMusicMetadata.Should().BeFalse();
+        store.Current.FetchTmdbMetadata.Should().BeTrue("the two switches are independent");
+
+        try
+        {
+            EnvConfigOverrides.SetEnvironmentForTesting(new Dictionary<string, string> { ["SNACKS_MEDIA_FetchMusicMetadata"] = "true" });
+            var pinned = new MediaServerSettingsStore(new ConfigFileService(new FileService()));
+            pinned.Current.FetchMusicMetadata.Should().BeTrue();
+            pinned.EnvLockedPaths.Should().Contain("fetchMusicMetadata");
+        }
+        finally
+        {
+            EnvConfigOverrides.SetEnvironmentForTesting(null);
+        }
+    }
+
+    [Fact]
+    public void The_settings_tab_offers_the_music_switch_and_connections_the_optional_fanart_key()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "Snacks.sln"))) root = root.Parent;
+        string Read(params string[] parts) => File.ReadAllText(Path.Combine(new[] { root!.FullName }.Concat(parts).ToArray()));
+        var view = Read("Snacks", "Views", "MediaServer", "_MediaServerSettings.cshtml");
+        var pane = Read("Snacks", "wwwroot", "js", "settings", "panels", "media-server-panel.js");
+        var connections = Read("Snacks", "Views", "Shared", "_IntegrationSettings.cshtml");
+        var integrations = Read("Snacks", "wwwroot", "js", "settings", "panels", "integrations-panel.js");
+
+        view.Should().Contain("id=\"mediaServerFetchMusicMetadata\"").And.Contain("Fetch music info and artwork online");
+        pane.Should().Contain("fetchMusicMetadata:").And.Contain("'mediaServerFetchMusicMetadata'");
+        connections.Should().Contain("id=\"fanartOwnKey\"").And.Contain("Use your own fanart.tv key (optional)")
+                   .And.Contain("Leave empty to use Snacks' built-in fanart.tv key.").And.Contain("id=\"fanartPersonalKey\"");
+        connections.Should().NotContain(Snacks.MediaServer.Catalog.Music.FanartBuiltInCredential.ShippedKey, "the built-in key is never shown");
+        integrations.Should().Contain("personalKey: val('fanartPersonalKey')").And.Contain("cfg.fanartTv?.personalKey");
+    }
 }

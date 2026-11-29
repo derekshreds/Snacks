@@ -278,6 +278,7 @@ export class OverrideDialog {
         document.getElementById('nodeExclude4K').checked = false;
 
         let savedDeviceSettings = {};
+        let savedAccept         = null;
 
         try {
             const config = await clusterApi.getNodeSettings();
@@ -288,21 +289,23 @@ export class OverrideDialog {
                 document.getElementById('nodeExclude4K').checked = ns.exclude4K || false;
                 if (ns.encodingOverrides) this._populateForm(ns.encodingOverrides);
                 if (ns.deviceSettings) savedDeviceSettings = ns.deviceSettings;
+                if (typeof ns.acceptPlaybackChunks === 'boolean') savedAccept = ns.acceptPlaybackChunks;
             }
         } catch (err) {
             console.error('Failed to load node settings', err);
         }
 
         // Resolve the node's detected hardware devices and render the per-device
-        // concurrency editor. The device list lives on the live cluster status,
-        // not in node-settings (which only stores user overrides).
+        // editor. The device list lives on the live cluster status, not in
+        // node-settings (which only stores user overrides).
+        let loaded = { devices: [], playback: null, self: true };
         try {
-            const devices = await this._loadNodeDevices(nodeId);
-            this._renderDeviceList(devices, savedDeviceSettings);
+            loaded = await this._loadNodeDevices(nodeId);
         } catch (err) {
             console.error('Failed to load node devices', err);
-            this._renderDeviceList([], savedDeviceSettings);
         }
+        this._renderPlaybackSwitch(!loaded.self, savedAccept, loaded.playback);
+        this._renderDeviceList(loaded.devices, savedDeviceSettings, loaded.playback);
 
         this._initToggles();
 
@@ -320,7 +323,7 @@ export class OverrideDialog {
             titleHtml,
             { showNodeRules: !standalone, showHardware: true, showEncoding: !standalone },
             () => this._saveNode(nodeId, { standalone }),
-            () => this._deleteNode(nodeId),
+            () => this._deleteNode(nodeId, { standalone }),
         );
     }
 
@@ -337,16 +340,27 @@ export class OverrideDialog {
      */
     async _saveNode(nodeId, opts = {}) {
         const standalone     = opts.standalone === true;
+        const invalid        = this._validateDevices();
+        if (invalid) {
+            showToast(invalid, 'warning');
+            return;
+        }
         const overrides      = standalone ? {} : this._readForm();
         const deviceSettings = this._readDeviceSettings();
 
+        // Only what this dialog shows is sent: the server merges it into the stored entry, so the schedule,
+        // display name and shared-storage opt-out (edited elsewhere) stay as they are.
         const settings = {
             nodeId,
-            only4K:            !standalone && document.getElementById('nodeOnly4K').checked    ? true : null,
-            exclude4K:         !standalone && document.getElementById('nodeExclude4K').checked ? true : null,
-            encodingOverrides: !standalone && Object.values(overrides).some(v => v !== null) ? overrides : null,
-            deviceSettings:    Object.keys(deviceSettings).length > 0 ? deviceSettings : null,
+            deviceSettings: Object.keys(deviceSettings).length > 0 ? deviceSettings : null,
         };
+        if (!standalone) {
+            settings.only4K            = document.getElementById('nodeOnly4K').checked    ? true : null;
+            settings.exclude4K         = document.getElementById('nodeExclude4K').checked ? true : null;
+            settings.encodingOverrides = Object.values(overrides).some(v => v !== null) ? overrides : null;
+        }
+        if (document.getElementById('nodeAcceptPlaybackChunks')?.dataset.shown === '1')
+            settings.acceptPlaybackChunks = this._readPlaybackSwitch();
 
         try {
             await clusterApi.saveNodeSettings(settings);
@@ -358,42 +372,81 @@ export class OverrideDialog {
     }
 
     /**
-     * Looks up the detected hardware devices for a node.
+     * Looks up the detected hardware devices for a node, and what it
+     * advertises for playback chunks (its own switch and per-device numbers,
+     * shown until the master sets its own).
      *
      * Master-side workers report devices on `selfCapabilities`; remote nodes
      * carry them under `node.capabilities.devices`. We check both so a user
-     * can edit settings for any node from any other instance.
-     *
-     * <p>The CPU "device" is filtered out — it's a software-only fallback
-     * slot, hardcoded to a single concurrent encode and only ever used when
-     * the encoder preference is explicitly "Software". Showing it here
-     * would invite users to tune a knob that has no real effect.</p>
+     * can edit settings for any node from any other instance. The synthetic
+     * `music` slot is not a device anyone tunes here.
      *
      * @param {string} nodeId
-     * @returns {Promise<Array>}
+     * @returns {Promise<{devices: Array, playback: object|null, self: boolean}>}
      */
     async _loadNodeDevices(nodeId) {
         const status = await clusterApi.getStatus();
-        let devices;
-        if (status?.nodeId === nodeId)
-            devices = deviceList(status.selfCapabilities);
-        else {
-            const node = (status?.nodes || []).find(n => n.nodeId === nodeId);
-            devices = deviceList(node?.capabilities);
-        }
-        return devices.filter(d => d.deviceId !== 'cpu');
+        const self   = status?.nodeId === nodeId;
+        const caps   = self ? status.selfCapabilities
+                            : (status?.nodes || []).find(n => n.nodeId === nodeId)?.capabilities;
+        // This machine advertises nothing: its streams per device are what its media server books now.
+        const own = self && Array.isArray(status?.playbackSlots)
+            ? status.playbackSlots.find(u => u.nodeId === nodeId)
+            : null;
+        const playback = self
+            ? (own ? { acceptsChunks: true, devices: (own.devices || []).map(d => ({ deviceId: d.deviceId, maxConcurrency: d.capacity })) } : null)
+            : caps?.playback || null;
+        return {
+            devices:  deviceList(caps).filter(d => d.deviceId !== 'music'),
+            playback,
+            self,
+        };
     }
 
     /**
-     * Paints one row per detected device with an enable toggle and a
-     * slot-count input. Existing user overrides take precedence over the
-     * worker's defaults; a missing override falls back to the device's
-     * `defaultConcurrency`.
+     * The node-level "Accept playback chunks" switch — remote nodes only (this
+     * machine's own streams follow the media server's settings). Shows the
+     * master's saved choice, else what the node runs with now.
      *
-     * @param {Array<{deviceId: string, displayName: string, defaultConcurrency: number, isHardware: boolean, supportedCodecs: string[]}>} devices
-     * @param {Object<string, {enabled?: boolean, maxConcurrency?: number}>} saved
+     * @param {boolean} show
+     * @param {boolean|null} saved      The master's saved value, null = not set.
+     * @param {object|null}  playback   The node's playback advertisement.
      */
-    _renderDeviceList(devices, saved) {
+    _renderPlaybackSwitch(show, saved, playback) {
+        const row   = document.getElementById('nodePlaybackChunksRow');
+        const input = document.getElementById('nodeAcceptPlaybackChunks');
+        if (!row || !input) return;
+        row.style.display = show ? '' : 'none';
+        const current = !!playback?.acceptsChunks;
+        input.checked = saved ?? current;
+        input.dataset.shown  = show ? '1' : '0';
+        input.dataset.saved  = saved === null ? '' : String(saved);
+        input.dataset.initial = String(input.checked);
+    }
+
+    /** The switch as saved: null while untouched and never set (the node keeps its own). */
+    _readPlaybackSwitch() {
+        const input = document.getElementById('nodeAcceptPlaybackChunks');
+        if (!input || input.dataset.shown !== '1') return null;
+        const changed = String(input.checked) !== input.dataset.initial;
+        return changed || input.dataset.saved !== '' ? input.checked : null;
+    }
+
+    /**
+     * Paints one row per detected device (each GPU and the CPU) with an
+     * enable toggle and its three numbers: Max encodes (everything it runs at
+     * once), Library jobs and Streams. Saved values win; a field never set
+     * shows its default — library jobs the device's own, streams what the
+     * node runs with (3 on a GPU, 1 on the CPU), Max encodes the hardware
+     * session limit when known (NVIDIA 5), else one more than its library
+     * jobs and at least its streams — and follows the other two until edited.
+     * The CPU always runs one library job at a time.
+     *
+     * @param {Array<{deviceId: string, displayName: string, defaultConcurrency: number, supportedCodecs: string[]}>} devices
+     * @param {Object<string, {enabled?: boolean, maxConcurrency?: number, maxEncodes?: number, streams?: number}>} saved
+     * @param {object|null} playback  The node's playback advertisement (its own streams and session limits).
+     */
+    _renderDeviceList(devices, saved, playback = null) {
         const container = document.getElementById('nodeDeviceList');
         if (!container) return;
 
@@ -402,44 +455,132 @@ export class OverrideDialog {
             return;
         }
 
+        const advertised = id => (playback?.devices || []).find(p => p.deviceId === id) || null;
+        const isInt      = v => Number.isInteger(v);
+
         container.innerHTML = devices.map(d => {
             // A card without its own entry inherits its vendor's (saved before cards existed);
             // saving writes per-card entries, so the inherited values carry over.
-            const cur     = saved?.[d.deviceId] || saved?.[vendorOf(d.deviceId)] || {};
-            const enabled = cur.enabled !== false;            // default: enabled
-            const max     = cur.maxConcurrency ?? d.defaultConcurrency ?? 1;
-            const codecs  = (d.supportedCodecs || []).join(', ').toUpperCase() || '—';
-            const detail  = deviceDetail(d);
+            const cur      = saved?.[d.deviceId] || saved?.[vendorOf(d.deviceId)] || {};
+            const cpu      = d.deviceId === 'cpu';
+            const enabled  = cur.enabled !== false;            // default: enabled
+            const own      = advertised(d.deviceId);
+            const libDef   = cpu ? 1 : (isInt(d.defaultConcurrency) ? d.defaultConcurrency : 1);
+            const lib      = cpu ? 1 : (cur.maxConcurrency ?? libDef);
+            const strDef   = isInt(own?.maxConcurrency) ? own.maxConcurrency : (cpu ? 1 : 3);
+            const session  = isInt(own?.maxSessions) ? own.maxSessions : (vendorOf(d.deviceId) === 'nvidia' ? 5 : null);
+            const codecs   = (d.supportedCodecs || []).join(', ').toUpperCase() || '—';
+            const detail   = deviceDetail(d);
+            const id       = escapeHtml(d.deviceId);
+            const field    = (cls, label, value, attrs) => `
+                    <div class="hw-device-field" style="width: 92px;">
+                        <label class="small text-muted mb-1 text-nowrap" for="dev_${cls}_${id}">${label}</label>
+                        <input class="form-control form-control-sm device-${cls}" type="number" id="dev_${cls}_${id}" value="${value ?? ''}" ${attrs}>
+                    </div>`;
 
             return `
-                <div class="d-flex align-items-center mb-2 p-2 border rounded" data-device-id="${escapeHtml(d.deviceId)}">
-                    <div class="form-check form-switch me-3">
-                        <input class="form-check-input device-enabled" type="checkbox" id="dev_en_${escapeHtml(d.deviceId)}" ${enabled ? 'checked' : ''}>
-                    </div>
-                    <div class="flex-grow-1" style="min-width:0;">
-                        <div class="fw-bold" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-                            ${escapeHtml(d.displayName || d.deviceId)}
+                <div class="hw-device-row mb-2 p-2 border rounded" data-device-id="${id}"
+                     data-session-limit="${session ?? ''}" data-streams-default="${strDef}">
+                    <div class="d-flex align-items-center flex-wrap gap-2">
+                        <div class="form-check form-switch me-1" style="${cpu ? 'visibility:hidden;' : ''}">
+                            <input class="form-check-input device-enabled" type="checkbox" id="dev_en_${id}" ${enabled ? 'checked' : ''}
+                                   ${cpu ? 'disabled tabindex="-1" aria-hidden="true"' : `aria-label="Use ${escapeHtml(d.displayName || d.deviceId)}"`}>
                         </div>
-                        <small class="text-muted">${detail ? `${escapeHtml(detail)} — ` : ''}Codecs: ${escapeHtml(codecs)}</small>
+                        <div class="flex-grow-1" style="min-width: 160px; flex-basis: 160px;">
+                            <div class="fw-bold" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                                ${escapeHtml(d.displayName || d.deviceId)}
+                            </div>
+                            <small class="text-muted">${detail ? `${escapeHtml(detail)} — ` : ''}Codecs: ${escapeHtml(codecs)}</small>
+                        </div>
+                        <div class="d-flex gap-2">
+                            ${field('total', 'Max encodes', cur.maxEncodes, `min="1" max="64" data-pinned="${isInt(cur.maxEncodes) ? '1' : '0'}"`)}
+                            ${field('max', 'Library jobs', lib, cpu
+                                ? 'disabled title="The CPU runs one library job at a time"'
+                                : `min="0" max="16" data-default-concurrency="${libDef}" data-had-override="${isInt(cur.maxConcurrency) ? '1' : '0'}"`)}
+                            ${field('streams', 'Streams', cur.streams, `min="0" max="32" data-pinned="${isInt(cur.streams) ? '1' : '0'}"`)}
+                        </div>
                     </div>
-                    <div class="ms-3" style="width: 110px;">
-                        <label class="small text-muted mb-1" for="dev_max_${escapeHtml(d.deviceId)}">Max slots</label>
-                        <input class="form-control form-control-sm device-max" type="number" min="0" max="16"
-                               id="dev_max_${escapeHtml(d.deviceId)}" value="${max}"
-                               data-default-concurrency="${Number.isInteger(d.defaultConcurrency) ? d.defaultConcurrency : ''}"
-                               data-had-override="${Number.isInteger(cur.maxConcurrency) ? '1' : '0'}">
-                    </div>
+                    <div class="small text-danger mt-1 device-error" role="alert" style="display:none;"></div>
                 </div>`;
         }).join('');
+
+        container.querySelectorAll('.hw-device-row').forEach(row => {
+            for (const cls of ['total', 'max', 'streams']) {
+                const input = row.querySelector(`.device-${cls}`);
+                input?.addEventListener('input', () => {
+                    if (cls !== 'max') input.dataset.pinned = input.value === '' ? '0' : '1';
+                    this._refreshDeviceRow(row);
+                });
+            }
+            this._refreshDeviceRow(row);
+        });
+    }
+
+    /**
+     * Fills a row's fields the user has not set from the others (Max encodes
+     * follows Library jobs and Streams; Streams never shows above a set Max
+     * encodes) and shows whether its numbers fit: Library jobs and Streams
+     * each at most Max encodes.
+     *
+     * @param {HTMLElement} row
+     * @returns {string|null} Why the row's numbers do not fit, or null.
+     */
+    _refreshDeviceRow(row) {
+        const total   = row.querySelector('.device-total');
+        const library = row.querySelector('.device-max');
+        const streams = row.querySelector('.device-streams');
+        const num     = el => (el && el.value !== '' ? parseInt(el.value, 10) : NaN);
+
+        const B = num(library);
+        let   P = streams.dataset.pinned === '1' ? num(streams) : parseInt(row.dataset.streamsDefault, 10);
+        if (total.dataset.pinned === '1') {
+            if (streams.dataset.pinned !== '1' && Number.isInteger(num(total))) P = Math.min(P, num(total));
+        }
+        if (streams.dataset.pinned !== '1') streams.value = Number.isInteger(P) ? P : '';
+        if (total.dataset.pinned !== '1') {
+            const session = parseInt(row.dataset.sessionLimit, 10);
+            total.value = Number.isInteger(session) ? session : Math.max((Number.isInteger(B) ? B : 0) + 1, Number.isInteger(P) ? P : 0);
+        }
+
+        const T = num(total);
+        const name = row.querySelector('.fw-bold')?.textContent.trim() || row.dataset.deviceId;
+        let problem = null;
+        if (!Number.isInteger(T) || T < 1 || T > 64) problem = 'Max encodes must be 1–64.';
+        else if (!Number.isInteger(B) || B < 0) problem = 'Library jobs must be 0 or more.';
+        else if (!Number.isInteger(num(streams)) || num(streams) < 0 || num(streams) > 32) problem = 'Streams must be 0–32.';
+        else if (B > T) problem = 'Library jobs can\'t be more than Max encodes.';
+        else if (num(streams) > T) problem = 'Streams can\'t be more than Max encodes.';
+
+        const error = row.querySelector('.device-error');
+        if (error) {
+            error.textContent   = problem || '';
+            error.style.display = problem ? '' : 'none';
+        }
+        for (const input of [total, library, streams])
+            input?.classList.toggle('is-invalid', !!problem && input === (problem.startsWith('Library') ? library : problem.startsWith('Streams') ? streams : total));
+        return problem ? `${name}: ${problem}` : null;
+    }
+
+    /** Why the device numbers can't be saved (the first row that does not fit), or null. */
+    _validateDevices() {
+        const container = document.getElementById('nodeDeviceList');
+        if (!container) return null;
+        for (const row of container.querySelectorAll('.hw-device-row')) {
+            const problem = this._refreshDeviceRow(row);
+            if (problem) return problem;
+        }
+        return null;
     }
 
     /**
      * Reads the device-list form state back into a server-shaped
      * `deviceSettings` object. Only emits an entry when the user has made
-     * a non-default choice (disabled the device or set a non-default slot
-     * count) — keeps the persisted file from ballooning with no-ops.
+     * a non-default choice (disabled the device, set a non-default library
+     * job count, or set Max encodes or Streams) — keeps the persisted file
+     * from ballooning with no-ops, and leaves every number the user never set
+     * to the node's own value or the default.
      *
-     * @returns {Object<string, {enabled: boolean, maxConcurrency: number|null}>}
+     * @returns {Object<string, {enabled: boolean, maxConcurrency: number|null, maxEncodes: number|null, streams: number|null}>}
      */
     _readDeviceSettings() {
         const result    = {};
@@ -460,36 +601,65 @@ export class OverrideDialog {
             // Compare against the rendered default instead — but an EXISTING
             // explicit pin stays pinned even when its value matches today's
             // default (the user pinned it on purpose; Reset to Defaults is the
-            // way to unpin).
+            // way to unpin). The CPU's library jobs are fixed.
             const defaultMax  = parseInt(maxInput?.dataset.defaultConcurrency ?? '', 10);
             const hadOverride = maxInput?.dataset.hadOverride === '1';
-            const maxValid    = Number.isInteger(max) && max >= 0;
+            const maxValid    = !maxInput?.disabled && Number.isInteger(max) && max >= 0;
             const maxDiverged = maxValid && (!Number.isInteger(defaultMax) || max !== defaultMax);
             const pinMax      = maxValid && (maxDiverged || hadOverride);
-            if (!enabled || pinMax)
-                result[deviceId] = { enabled, maxConcurrency: pinMax ? max : null };
+
+            const pinned = cls => {
+                const input = row.querySelector(`.device-${cls}`);
+                const value = input && input.value !== '' ? parseInt(input.value, 10) : NaN;
+                return input?.dataset.pinned === '1' && Number.isInteger(value) ? value : null;
+            };
+            const maxEncodes = pinned('total');
+            const streams    = pinned('streams');
+            if (!enabled || pinMax || maxEncodes !== null || streams !== null)
+                result[deviceId] = { enabled, maxConcurrency: pinMax ? max : null, maxEncodes, streams };
         });
         return result;
     }
 
     /**
-     * Resets a node's overrides back to defaults on the server.
+     * The settings this dialog owns, all cleared: sent through the server's
+     * merge, they reset exactly what the dialog shows and nothing else (the
+     * schedule, display name and shared-storage opt-out are kept).
      *
      * @param {string} nodeId
+     * @param {{standalone?: boolean}} [opts]
+     * @returns {object}
      */
-    async _deleteNode(nodeId) {
+    static resetPayload(nodeId, opts = {}) {
+        const payload = { nodeId, deviceSettings: null };
+        if (opts.standalone !== true) {
+            Object.assign(payload, { only4K: null, exclude4K: null, encodingOverrides: null, acceptPlaybackChunks: null });
+        }
+        return payload;
+    }
+
+    /**
+     * Resets what this dialog shows (devices, the playback switch, 4K rules,
+     * encoding overrides) back to defaults on the server.
+     *
+     * @param {string} nodeId
+     * @param {{standalone?: boolean}} [opts]
+     */
+    async _deleteNode(nodeId, opts = {}) {
         // One click used to wipe every override for the node with no warning —
         // far less destructive actions (clear scan history) already confirm.
         const ok = await showConfirmModal(
             'Reset node settings?',
-            'All overrides for this node (encoder settings, device slots, 4K rules) '
-            + 'will be deleted and the node will inherit the global defaults. Continue?',
+            opts.standalone === true
+                ? 'This machine\'s hardware device numbers go back to their defaults. Continue?'
+                : 'This node\'s hardware device numbers, Accept playback chunks, 4K rules and encoder settings go back to '
+                  + 'their defaults. Its schedule is kept. Continue?',
             'Reset to defaults',
         );
         if (!ok) return;
 
         try {
-            await clusterApi.deleteNodeSettings(nodeId);
+            await clusterApi.saveNodeSettings(OverrideDialog.resetPayload(nodeId, opts));
             showToast('Node settings reset to defaults', 'success');
             this.close();
         } catch (err) {

@@ -66,7 +66,8 @@ public sealed class ClusterServicePlaybackHost : IClusterPlaybackHost, IDisposab
     }
 
     /// <inheritdoc/>
-    public ClusterConfig Config => Cluster?.GetConfig() ?? Standalone;
+    /// <remarks> On a node, with the master's playback settings for it laid over (<see cref="ClusterService.GetPlaybackConfig"/>). </remarks>
+    public ClusterConfig Config => Cluster?.GetPlaybackConfig() ?? Standalone;
 
     /// <inheritdoc/>
     public event Action? ConfigApplied
@@ -102,7 +103,11 @@ public sealed class ClusterServicePlaybackHost : IClusterPlaybackHost, IDisposab
         get
         {
             var cluster = _transcoder.Cluster;
-            if (cluster != null && Interlocked.Exchange(ref _subscribed, 1) == 0) cluster.ConfigApplied += OnConfigApplied;
+            if (cluster != null && Interlocked.Exchange(ref _subscribed, 1) == 0)
+            {
+                cluster.ConfigApplied += OnConfigApplied;
+                cluster.PlaybackConfigChanged += OnConfigApplied;      // the master changed this node's playback settings
+            }
             return cluster;
         }
     }
@@ -112,6 +117,10 @@ public sealed class ClusterServicePlaybackHost : IClusterPlaybackHost, IDisposab
     /// <summary> Unsubscribes from the cluster service. </summary>
     public void Dispose()
     {
-        if (Volatile.Read(ref _subscribed) == 1 && _transcoder.Cluster is { } cluster) cluster.ConfigApplied -= OnConfigApplied;
+        if (Volatile.Read(ref _subscribed) == 1 && _transcoder.Cluster is { } cluster)
+        {
+            cluster.ConfigApplied -= OnConfigApplied;
+            cluster.PlaybackConfigChanged -= OnConfigApplied;
+        }
     }
 }

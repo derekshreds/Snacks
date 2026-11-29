@@ -2,15 +2,17 @@ using System.Globalization;
 using Microsoft.AspNetCore.Mvc;
 using Snacks.MediaServer.Catalog.Arr;
 using Snacks.MediaServer.Catalog.Matching;
+using Snacks.MediaServer.Catalog.Music;
 using Snacks.MediaServer.Catalog.Providers;
+using Snacks.MediaServer.Data;
 
 namespace Snacks.MediaServer.Admin;
 
 /// <summary>
 ///     Catalog &amp; matching for the control panel (<c>/media-server/catalog</c>): titles with their match state and the
-///     reason they are not matched, live matcher progress, TMDB search, fix match (a show-level fix re-keys and merges the
-///     whole show, keeping watch history), per-file split, lock/unlock, refresh one title (bypassing caches) and refresh
-///     all. Answers <c>404 server_disabled</c> while the media server is off.
+///     reason they are not matched, live matcher progress, TMDB and MusicBrainz search, fix match (a show-level fix re-keys and
+///     merges the whole show, keeping watch history; artists and albums are matched with MusicBrainz), per-file split,
+///     lock/unlock, refresh one title (bypassing caches), unmatch (artists and albums) and refresh all. Answers <c>404 server_disabled</c> while the media server is off.
 /// </summary>
 // Listed in /openapi/v1.json explicitly: without [ApiController] (see MediaServerAdminAttribute) ApiExplorer would skip it.
 [MediaServerAdmin]
@@ -26,21 +28,24 @@ public sealed class MediaCatalogController : ControllerBase
     private readonly CatalogMatchStatus _status;
     private readonly ArrIdentityCatalog _arr;
     private readonly IMetadataProviderSelector _selector;
+    private readonly MusicMatcher _music;
 
     /// <summary> Creates the controller. </summary>
     public MediaCatalogController(CatalogAdminService catalog, CatalogMatcher matcher, CatalogMatchStatus status, ArrIdentityCatalog arr,
-                                  IMetadataProviderSelector selector)
+                                  IMetadataProviderSelector selector, MusicMatcher music)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(matcher);
         ArgumentNullException.ThrowIfNull(status);
         ArgumentNullException.ThrowIfNull(arr);
         ArgumentNullException.ThrowIfNull(selector);
+        ArgumentNullException.ThrowIfNull(music);
         _catalog  = catalog;
         _matcher  = matcher;
         _status   = status;
         _arr      = arr;
         _selector = selector;
+        _music    = music;
     }
 
     /******************************************************************
@@ -49,12 +54,16 @@ public sealed class MediaCatalogController : ControllerBase
 
     /// <summary>
     ///     Matcher progress, provider state, counts per match state and the Sonarr/Radarr catalogs. The provider part is
-    ///     evaluated now (cheap, no network), so it is right before the worker's first pass too.
+    ///     evaluated now (cheap, no network), so it is right before the worker's first pass too. <c>music.on</c> says whether
+    ///     artists and albums are matched with MusicBrainz.
     /// </summary>
+    /// <param name="type"> The counts' types, as the list's <c>type</c> (default <c>movie,show</c>; <c>album,artist</c> for music). </param>
     [HttpGet("status")]
-    public async Task<IActionResult> Status()
+    public async Task<IActionResult> Status([FromQuery] string? type)
     {
-        var counts = await _catalog.CountsAsync(HttpContext.RequestAborted);
+        if (!CatalogAdminViews.TryParseTypes(type, out var types))
+            return MediaApiError.BadRequest("type must be a comma list of movie, show, album and artist.");
+        var counts = await _catalog.CountsAsync(types, HttpContext.RequestAborted);
         var selection = _selector.Select();
         var snapshot = _status.Current with
         {
@@ -72,6 +81,7 @@ public sealed class MediaCatalogController : ControllerBase
         {
             matcher = CatalogAdminViews.Matcher(snapshot),
             counts,
+            music = new { on = _music.IsOn },
             arr = new { radarr = ArrView(_arr.GetStatus(ArrSource.Radarr)), sonarr = ArrView(_arr.GetStatus(ArrSource.Sonarr)) },
         });
     }
@@ -107,23 +117,44 @@ public sealed class MediaCatalogController : ControllerBase
         return detail == null ? MediaApiError.NotFound(NotFoundMessage) : Ok(detail);
     }
 
-    /// <summary> Searches TMDB (or the demo fixtures) for the fix-match picker: <c>{ provider, results: [...] }</c>. </summary>
-    /// <param name="type"> <c>movie</c> or <c>show</c>. </param>
-    /// <param name="q"> Title (1–200 characters). </param>
-    /// <param name="year"> Release / first-air year. </param>
+    /// <summary>
+    ///     Searches TMDB (or the demo fixtures) for the fix-match picker: <c>{ provider, results: [...] }</c>. For artists and
+    ///     albums it searches MusicBrainz (<c>provider: "musicbrainz"</c>; results <c>{ musicBrainzId, type, title, year, kind,
+    ///     disambiguation, country, artist }</c>), ahead of the background matching in MusicBrainz's one-a-second queue.
+    /// </summary>
+    /// <param name="type"> <c>movie</c>, <c>show</c>, <c>album</c> or <c>artist</c>. </param>
+    /// <param name="q"> Title or name (1–200 characters). </param>
+    /// <param name="year"> Release / first-air year (albums and artists: listed first when it matches). </param>
+    /// <param name="artist"> Albums: the album artist to search under (optional, up to 200 characters). </param>
     [HttpGet("search")]
-    public async Task<IActionResult> Search([FromQuery] string? type, [FromQuery] string? q, [FromQuery] int? year)
+    public async Task<IActionResult> Search([FromQuery] string? type, [FromQuery] string? q, [FromQuery] int? year, [FromQuery] string? artist)
     {
         MetadataMediaKind kind;
+        var query = q?.Trim() ?? "";
+        if (query.Length is 0 or > 200) return MediaApiError.BadRequest("q must be 1 to 200 characters.");
+        if (year is < 1800 or > 2200) return MediaApiError.BadRequest("year must be between 1800 and 2200.");
         switch (type?.ToLowerInvariant())
         {
             case "movie": kind = MetadataMediaKind.Movie; break;
             case "show":  kind = MetadataMediaKind.Show; break;
-            default: return MediaApiError.BadRequest("type must be movie or show.");
+            case "album" or "artist":
+            {
+                if (artist?.Length > 200) return MediaApiError.BadRequest("artist must be at most 200 characters.");
+                var music = type.Equals("artist", StringComparison.OrdinalIgnoreCase) ? CatalogItemType.Artist : CatalogItemType.Album;
+                var (found, problem) = await _music.SearchAsync(music, query, music == CatalogItemType.Album ? artist?.Trim() : null, year, HttpContext.RequestAborted);
+                if (problem != null) return MediaApiError.BadRequest(problem);
+                return Ok(new
+                {
+                    provider = "musicbrainz",
+                    results = found.Select(r => new
+                    {
+                        musicBrainzId = r.MusicBrainzId, type = r.Kind, title = r.Title, year = r.Year, kind = r.Type,
+                        disambiguation = r.Disambiguation, country = r.Country, artist = r.Artist,
+                    }),
+                });
+            }
+            default: return MediaApiError.BadRequest("type must be movie, show, album or artist.");
         }
-        var query = q?.Trim() ?? "";
-        if (query.Length is 0 or > 200) return MediaApiError.BadRequest("q must be 1 to 200 characters.");
-        if (year is < 1800 or > 2200) return MediaApiError.BadRequest("year must be between 1800 and 2200.");
 
         var (results, provider, error) = await _catalog.SearchAsync(kind, query, year, HttpContext.RequestAborted);
         if (error != null) return Error(error);
@@ -148,12 +179,15 @@ public sealed class MediaCatalogController : ControllerBase
     ///     (seasons, episodes, files); if another title already has that TMDB id the two are merged and every player's
     ///     progress, My List and history are kept. <c>200 { item, mergedInto, message }</c>.
     /// </summary>
-    /// <param name="id"> The movie or show. </param>
-    /// <param name="request"> <c>{ tmdbId }</c>. </param>
+    /// <param name="id"> The movie or show; or an artist or album. </param>
+    /// <param name="request"> <c>{ tmdbId }</c>; for an artist or album <c>{ musicBrainzId }</c> (an id or musicbrainz.org link: the artist, or
+    /// the album's release group or a release of it) — fetched now and kept as a manual, locked match. </param>
     [HttpPost("items/{id}/match")]
     public async Task<IActionResult> Match(int id, [FromBody] CatalogMatchRequest? request)
     {
-        if (request?.TmdbId is not > 0) return MediaApiError.BadRequest("tmdbId is required.");
+        if (!string.IsNullOrWhiteSpace(request?.MusicBrainzId))
+            return await ResultAsync(await _music.FixMatchAsync(id, request.MusicBrainzId, HttpContext.RequestAborted), mergedFrom: null);
+        if (request?.TmdbId is not > 0) return MediaApiError.BadRequest("tmdbId is required (musicBrainzId for artists and albums).");
         var result = await _matcher.FixMatchAsync(id, request.TmdbId.Value, HttpContext.RequestAborted);
         return await ResultAsync(result, mergedFrom: id);
     }
@@ -180,6 +214,7 @@ public sealed class MediaCatalogController : ControllerBase
     {
         if (request?.Locked is not { } locked) return MediaApiError.BadRequest("locked (true or false) is required.");
         var result = await _catalog.SetLockedAsync(id, locked, HttpContext.RequestAborted);
+        if (result.Succeeded && !locked) _music.Wake();
         return await ResultAsync(result, mergedFrom: null);
     }
 
@@ -187,25 +222,41 @@ public sealed class MediaCatalogController : ControllerBase
     ///     Refreshes one movie or show from TMDB now, bypassing the response cache and re-fetching its images (an unmatched
     ///     title is searched again). <c>200 { item, message }</c>; a transient TMDB failure → <c>503 capacity</c>.
     /// </summary>
-    /// <param name="id"> The movie or show. </param>
+    /// <param name="id"> The movie or show; or an artist or album (MusicBrainz: a fixed match is re-read and stays fixed, anything
+    /// else — also an item kept as it is or unmatched — is unlocked and matched again). </param>
     [HttpPost("items/{id}/refresh")]
     public async Task<IActionResult> Refresh(int id)
     {
-        var result = await _matcher.RefreshItemAsync(id, HttpContext.RequestAborted);
+        var type = await _catalog.TypeOfAsync(id, HttpContext.RequestAborted);
+        var result = type is CatalogItemType.Artist or CatalogItemType.Album
+            ? await _music.RefreshItemAsync(id, HttpContext.RequestAborted)
+            : await _matcher.RefreshItemAsync(id, HttpContext.RequestAborted);
         return await ResultAsync(result, mergedFrom: null);
     }
 
     /// <summary>
+    ///     Unmatch an artist or album: removes its MusicBrainz match and everything fetched online for it (genres, biography,
+    ///     credits, the online photo or cover, background and logo) and keeps it as it is (locked) until it is refreshed or
+    ///     its match is fixed. Local art and the tag names stay. <c>200 { item, message }</c>.
+    /// </summary>
+    /// <param name="id"> The artist or album. </param>
+    [HttpPost("items/{id}/unmatch")]
+    public async Task<IActionResult> Unmatch(int id)
+        => await ResultAsync(await _music.UnmatchAsync(id, HttpContext.RequestAborted), mergedFrom: null);
+
+    /// <summary>
     ///     Retries every unlocked unmatched title and refreshes every unlocked match in the background, past the provider's
-    ///     cached answers (images already stored are reused): <c>202 { queued }</c>. Without a provider (TMDB off or no
-    ///     key, demo fixtures missing) nothing is queued or changed: <c>400 bad_request</c> with the reason.
+    ///     cached answers (images already stored are reused), artists and albums too while online music info is on:
+    ///     <c>202 { queued }</c>. With neither (TMDB off or no key, demo fixtures missing, and music off) nothing is queued or
+    ///     changed: <c>400 bad_request</c> with the reason.
     /// </summary>
     [HttpPost("refresh")]
     public async Task<IActionResult> RefreshAll()
     {
         var selection = _selector.Select();
-        if (selection.Provider == null) return MediaApiError.BadRequest(selection.Message);
-        var queued = await _matcher.RequestRefreshAllAsync(HttpContext.RequestAborted);
+        if (selection.Provider == null && !_music.IsOn) return MediaApiError.BadRequest(selection.Message);
+        var queued = selection.Provider == null ? 0 : await _matcher.RequestRefreshAllAsync(HttpContext.RequestAborted);
+        queued += await _music.RequestRefreshAllAsync(HttpContext.RequestAborted);
         return Accepted(new { queued });
     }
 

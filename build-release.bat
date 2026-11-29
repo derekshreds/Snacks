@@ -71,8 +71,19 @@ for %%f in ("players\desktop\dist\Snacks-Player-%PLAYER_VERSION%-win-x64.exe" "p
 )
 if exist "players\desktop\dist\win-unpacked" rmdir /s /q "players\desktop\dist\win-unpacked"
 
-REM Checksums, named for this machine so the Mac's SHA256SUMS-mac-linux.txt is never replaced.
-powershell -NoProfile -Command "Set-Location -LiteralPath '%OUT%'; Get-ChildItem -File | Where-Object { $_.Name -ne 'SHA256SUMS-windows.txt' } | Sort-Object Name | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } | Set-Content -Encoding ascii 'SHA256SUMS-windows.txt'"
+REM Checksums, named for this machine so the Mac's SHA256SUMS-mac-linux.txt is never replaced. The folder reaches
+REM PowerShell through an environment variable, not inside its quotes, so an apostrophe or other character in the path
+REM cannot break the command.
+set "SNACKS_SUMS_DIR=%OUT%"
+powershell -NoProfile -Command "Set-Location -LiteralPath $env:SNACKS_SUMS_DIR; Get-ChildItem -File | Where-Object { $_.Name -ne 'SHA256SUMS-windows.txt' } | Sort-Object Name | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } | Set-Content -Encoding ascii 'SHA256SUMS-windows.txt'"
+for %%s in ("%OUT%\SHA256SUMS-windows.txt") do if %%~zs equ 0 (
+    echo ERROR: SHA256SUMS-windows.txt was not written in %OUT%.
+    exit /b 1
+)
+if not exist "%OUT%\SHA256SUMS-windows.txt" (
+    echo ERROR: SHA256SUMS-windows.txt was not written in %OUT%.
+    exit /b 1
+)
 
 echo.
 echo  =======================================================

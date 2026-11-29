@@ -805,6 +805,69 @@ public sealed class CatalogMatchingTests
         h.MatchStatus.Message.Should().NotBeNullOrEmpty();
     }
 
+    [Fact]
+    public async Task With_TMDB_turned_off_nothing_is_sent_and_turning_it_on_looks_for_the_unmatched_titles_at_once()
+    {
+        var priorMode = Environment.GetEnvironmentVariable(DemoMode.ModeVariable);
+        Environment.SetEnvironmentVariable(DemoMode.ModeVariable, null);
+        try
+        {
+            // The real selector and TMDB client with a user key configured, over a recording handler.
+            Action? onSearch = null;
+            var handler = new RecordingHandler(request =>
+            {
+                if (request.RequestUri!.AbsolutePath.StartsWith("/3/search/", StringComparison.Ordinal)) Interlocked.Exchange(ref onSearch, null)?.Invoke();
+                return TmdbRoutes.Standard(request);
+            });
+            using var h = new MatchingHarness(replaceSelector: false, configure: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IHttpClientFactory>(new HandlerFactory(handler)));
+                services.Replace(ServiceDescriptor.Singleton<ICatalogIntegrations>(new FakeIntegrations
+                {
+                    Tmdb = new TmdbIntegration { Enabled = true, ApiKey = TmdbHarness.V3Key },
+                }));
+            });
+            SaveSettings(h, s => s.FetchTmdbMetadata = false);
+            await VideoLibraryAsync(h, "Movies/Harbor Lights (1984)/Harbor Lights (1984).mkv");
+            var before = Snapshot((await h.Library.ItemsAsync(CatalogItemType.Movie)).Single());
+
+            (await h.Matcher.RunPassAsync(None)).Stop.Should().Be(MatchPassStop.ProviderUnavailable);
+
+            handler.Count.Should().Be(0, "nothing is sent to TMDB while it is turned off");
+            Snapshot((await h.Library.ItemsAsync(CatalogItemType.Movie)).Single()).Should().Be(before);
+            h.MatchStatus.ProviderState.Should().Be(MetadataProviderState.Disabled);
+            h.MatchStatus.Message.Should().Be("TMDB is turned off in the media server settings.");
+
+            while (await h.Matcher.WaitForWakeAsync(TimeSpan.Zero, None)) { }
+            SaveSettings(h, s => s.FetchTmdbMetadata = true);
+            (await h.Matcher.WaitForWakeAsync(TimeSpan.Zero, None)).Should().BeTrue("turning TMDB on wakes the matcher");
+
+            await h.RunUntilIdleAsync();
+            handler.Count.Should().BeGreaterThan(0);
+            var item = (await h.Library.ItemsAsync(CatalogItemType.Movie)).Single();
+            (item.MatchState, item.TmdbId).Should().Be((MatchState.Matched, 9001));
+
+            // Turned off while a pass runs: no credentials pause, and turning it back on wakes the matcher again.
+            onSearch = () => SaveSettings(h, s => s.FetchTmdbMetadata = false);
+            await VideoLibraryAsync(h, "Movies/Le Ciel Errant (1999)/Le Ciel Errant (1999).mkv");
+            (await h.RunUntilIdleAsync()).Last().Stop.Should().Be(MatchPassStop.ProviderUnavailable);
+            h.MatchStatus.State.Should().Be(CatalogMatchActivity.Unavailable);
+            h.MatchStatus.ProviderState.Should().Be(MetadataProviderState.Disabled);
+            h.MatchStatus.Message.Should().Be("TMDB is turned off in the media server settings.");
+            handler.Requests.Should().NotContain(r => r.PathAndQuery.StartsWith("/3/movie/9101", StringComparison.Ordinal));
+
+            while (await h.Matcher.WaitForWakeAsync(TimeSpan.Zero, None)) { }
+            SaveSettings(h, s => s.FetchTmdbMetadata = true);
+            (await h.Matcher.WaitForWakeAsync(TimeSpan.Zero, None)).Should().BeTrue();
+            await h.RunUntilIdleAsync();
+            handler.Requests.Should().Contain(r => r.PathAndQuery.StartsWith("/3/movie/9101", StringComparison.Ordinal), "the title goes to TMDB at once");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(DemoMode.ModeVariable, priorMode);
+        }
+    }
+
     private static async Task MakeDueAsync(MatchingHarness h, params int[] ids)
     {
         await using var db = h.Library.Db();

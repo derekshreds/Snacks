@@ -9,7 +9,9 @@
  *    with the reason a title is not matched and when it is retried;
  *  - Fix match (search TMDB, or enter an id): a show-level fix moves the
  *    whole show and merges it with a title that already has the id, keeping
- *    watch history; Refresh one title; Lock / unlock; Refresh all;
+ *    watch history; artists and albums search MusicBrainz instead (counts
+ *    follow the type filter); Refresh one title; Unmatch (artists, albums);
+ *    Lock / unlock; Refresh all;
  *  - Details with every file (version) of a movie, episode or track and
  *    Split, which moves one file onto the title it really is.
  *
@@ -37,6 +39,7 @@ const MATCHER_STATES = {
     paused:      { text: 'Paused',            cls: 'text-bg-danger',    icon: 'fa-circle-pause' },
     unavailable: { text: 'Not matching',      cls: 'text-bg-warning',   icon: 'fa-plug-circle-xmark' },
 };
+const TMDB_TURNED_OFF = { text: 'Not matching', cls: 'text-bg-secondary', icon: 'fa-circle-info' };
 
 const MATCH_BADGES = {
     matched:   { text: 'Matched',        cls: 'text-bg-success' },
@@ -146,6 +149,27 @@ function isVideo(item) {
     return item.type === 'movie' || item.type === 'show';
 }
 
+function isMusic(item) {
+    return item.type === 'album' || item.type === 'artist';
+}
+
+/** Where the title is matched: TMDB for movies and shows, MusicBrainz for artists and albums. */
+function providerName(item) {
+    return isMusic(item) ? 'MusicBrainz' : (status?.matcher?.demoMode ? 'the demo fixtures' : 'TMDB');
+}
+
+/** The MusicBrainz page of an artist or album (its release group). */
+function musicBrainzLink(item) {
+    if (!item.musicBrainzId) return '';
+    const kind = item.type === 'artist' ? 'artist' : 'release-group';
+    return `<a href="https://musicbrainz.org/${kind}/${encodeURIComponent(item.musicBrainzId)}" target="_blank" rel="noopener noreferrer">MusicBrainz<i class="fas fa-arrow-up-right-from-square ms-1 small"></i></a>`;
+}
+
+/** The link to the title at its source (TMDB, MusicBrainz), or nothing. */
+function sourceLink(item) {
+    return isMusic(item) ? musicBrainzLink(item) : tmdbLink(item);
+}
+
 
 // ---------------------------------------------------------------------------
 // Loading
@@ -159,7 +183,7 @@ async function loadAll() {
 async function loadStatus() {
     if (!mounted) return;
     try {
-        status = await mediaServerApi.getCatalogStatus();
+        status = await mediaServerApi.getCatalogStatus(filters?.type ?? $('mediaServerCatalogTypeFilter')?.value);
         if (!mounted) return;
         renderOff(false);
         renderStatus();
@@ -240,17 +264,38 @@ function renderOff(off) {
     if (refreshAll) refreshAll.disabled = off;
 }
 
+/**
+ * The sources behind what the list shows, each only while its switch is on: TMDB (or the demo fixtures) for movies and
+ * shows, MusicBrainz for albums and artists, both for all types. `label` is empty when none of them is on.
+ */
+export function catalogSources(type, { tmdbOn, tmdbName = 'TMDB', musicOn }) {
+    const types = String(type || 'movie,show').split(',');
+    const video = types.some(t => t === 'movie' || t === 'show');
+    const music = types.some(t => t === 'album' || t === 'artist');
+    const names = [video && tmdbOn ? tmdbName : null, music && musicOn ? 'MusicBrainz' : null].filter(Boolean);
+    return { video, music, names, label: names.join(' · ') };
+}
+
 function renderStatus() {
     if (!status || !$('mediaServerCatalogStatus')) return;
     const m     = status.matcher;
-    const state = MATCHER_STATES[m.state] ?? MATCHER_STATES.idle;
+    // TMDB turned off in the media server settings is a choice, not a fault: shown as information.
+    const tmdbOff  = m.state === 'unavailable' && m.providerState === 'disabled';
+    const tmdbName = m.demoMode ? 'Demo fixtures (no network)' : m.provider === 'tmdb' ? 'TMDB' : m.provider ? m.provider : 'No provider';
+    const sources  = catalogSources(filters.type, { tmdbOn: !tmdbOff, tmdbName, musicOn: status.music?.on === true });
+    // Nothing shown is matching: the grey "Not matching". The badge is TMDB's state while TMDB is shown and on; the music
+    // matcher reports no state, so music alone shows "Idle".
+    const turnedOff = sources.names.length === 0;
+    const state = turnedOff ? TMDB_TURNED_OFF
+        : sources.video && !tmdbOff ? MATCHER_STATES[m.state] ?? MATCHER_STATES.idle
+        : MATCHER_STATES.idle;
     const badge = $('mediaServerCatalogState');
     badge.className = `badge ${state.cls}`;
     badge.innerHTML = `<i class="fas ${state.icon} me-1"></i>${escapeHtml(state.text)}`;
 
-    const provider = m.demoMode ? 'Demo fixtures (no network)' : m.provider === 'tmdb' ? 'TMDB' : m.provider ? m.provider : 'No provider';
-    $('mediaServerCatalogProvider').innerHTML = `<i class="fas fa-database me-1"></i>${escapeHtml(provider)}`
-        + (m.lastPassAt ? ` · last checked ${escapeHtml(relativeTime(m.lastPassAt))}` : '');
+    const lastChecked = sources.video && !tmdbOff && m.lastPassAt ? ` · last checked ${escapeHtml(relativeTime(m.lastPassAt))}` : '';
+    $('mediaServerCatalogProvider').innerHTML = turnedOff ? ''
+        : `<i class="fas fa-database me-1"></i>${escapeHtml(sources.label)}${lastChecked}`;
 
     const arr = [['Radarr', status.arr?.radarr], ['Sonarr', status.arr?.sonarr]]
         .filter(([, a]) => a?.configured)
@@ -260,18 +305,24 @@ function renderStatus() {
     $('mediaServerCatalogArr').innerHTML = arr.length ? `<i class="fas fa-link me-1"></i>${arr.join(' · ')}` : '';
 
     const progress = [];
-    if (m.state === 'matching' || (m.processed ?? 0) > 0) {
+    if (sources.video && (m.state === 'matching' || (m.processed ?? 0) > 0)) {
         if (m.current && m.state === 'matching') progress.push(`Now: <strong>${escapeHtml(m.current)}</strong>`);
         progress.push(`${plural(m.written ?? 0, 'title')} matched or refreshed`);
         if (m.notMatched) progress.push(`${fmtNumber(m.notMatched)} left unmatched`);
     }
-    if (m.retryAt && (m.state === 'waiting' || m.state === 'paused')) progress.push(`next try ${escapeHtml(relativeTime(m.retryAt))}`);
+    if (sources.video && m.retryAt && (m.state === 'waiting' || m.state === 'paused')) progress.push(`next try ${escapeHtml(relativeTime(m.retryAt))}`);
     $('mediaServerCatalogProgress').innerHTML = progress.join(' · ');
 
+    // TMDB's warnings concern movies and shows; music turned off is information like TMDB turned off.
     const warning = $('mediaServerCatalogWarning');
-    const showWarning = (m.state === 'unavailable' || m.state === 'paused' || m.state === 'waiting') && m.message;
-    warning.classList.toggle('d-none', !showWarning);
-    warning.innerHTML = showWarning ? `<i class="fas fa-triangle-exclamation me-1"></i>${escapeHtml(m.message)}` : '';
+    const tmdbWarning = sources.video && (m.state === 'unavailable' || m.state === 'paused' || m.state === 'waiting') && m.message ? m.message : null;
+    const musicOffNote = sources.music && status.music?.on !== true ? 'Online music info is turned off in the media server settings.' : null;
+    const message = [tmdbWarning, musicOffNote].filter(Boolean).join(' ');
+    const informational = (!tmdbWarning || tmdbOff) && Boolean(message);
+    warning.classList.toggle('d-none', !message);
+    warning.classList.toggle('alert-warning', !informational);
+    warning.classList.toggle('alert-secondary', informational);
+    warning.innerHTML = message ? `<i class="fas ${informational ? 'fa-circle-info' : 'fa-triangle-exclamation'} me-1"></i>${escapeHtml(message)}` : '';
 
     const counts = status.counts ?? {};
     $('mediaServerCatalogCounts').innerHTML = COUNT_TILES.map(([key, label, state]) => `
@@ -339,7 +390,7 @@ function rowHtml(item) {
     const badge  = MATCH_BADGES[item.matchState] ?? MATCH_BADGES.unmatched;
     const issue  = item.issue ? ISSUE_LABELS[item.issue] ?? item.issue : null;
     const libs   = item.libraries.map(id => libraryNames.get(id)).filter(Boolean);
-    const meta   = [typeLabel(item.type), item.artist ? escapeHtml(item.artist) : null, countsText(item), tmdbLink(item),
+    const meta   = [typeLabel(item.type), item.artist ? escapeHtml(item.artist) : null, countsText(item), sourceLink(item),
                     libs.length ? `<i class="fas fa-photo-film me-1"></i>${escapeHtml(libs.join(', '))}` : null,
                     item.available ? null : '<span class="text-warning"><i class="fas fa-ghost me-1"></i>Unavailable</span>']
         .filter(Boolean).join(' · ');
@@ -351,12 +402,14 @@ function rowHtml(item) {
         note = `<div class="ms-catalog-note small"><i class="fas fa-circle-info me-1"></i>${issue ? `<strong>${escapeHtml(issue)}.</strong> ` : ''}${escapeHtml(item.note ?? '')}${retry}</div>`;
     } else if (item.matchState === 'unmatched' && !item.locked) {
         note = `<div class="ms-catalog-note small text-muted"><i class="fas fa-clock me-1"></i>Waiting to be matched.</div>`;
-    } else if (item.locked && item.matchState === 'unmatched') {
-        note = `<div class="ms-catalog-note small text-muted"><i class="fas fa-lock me-1"></i>Kept as it is: automatic matching leaves this title alone.</div>`;
+    } else if (item.locked && (item.matchState === 'unmatched' || (item.matchState === 'local' && isMusic(item)))) {
+        note = `<div class="ms-catalog-note small text-muted"><i class="fas fa-lock me-1"></i>Kept as it is: automatic matching leaves this title alone${isMusic(item) ? ' until you refresh it or fix its match' : ''}.</div>`;
     }
 
     const id = item.id;
-    const video = isVideo(item);
+    const matchable = isVideo(item) || isMusic(item);
+    const provider = providerName(item);
+    const unmatchable = isMusic(item) && (item.matchState === 'matched' || item.matchState === 'manual');
     return `
 <div class="ms-catalog-row" data-catalog-item="${id}">
     ${thumbHtml(item)}
@@ -371,8 +424,9 @@ function rowHtml(item) {
         ${note}
     </div>
     <div class="ms-catalog-actions">
-        ${video ? `<button type="button" class="btn btn-sm btn-outline-primary" data-action="fix" data-id="${id}" title="Choose the right TMDB title"><i class="fas fa-wand-magic-sparkles"></i><span class="ms-1">Fix match</span></button>` : ''}
-        ${video ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-action="refresh" data-id="${id}" title="Refresh from TMDB now" aria-label="Refresh from TMDB now"><i class="fas fa-arrows-rotate"></i></button>` : ''}
+        ${matchable ? `<button type="button" class="btn btn-sm btn-outline-primary" data-action="fix" data-id="${id}" title="Choose the right ${escapeHtml(provider)} ${isMusic(item) ? item.type : 'title'}"><i class="fas fa-wand-magic-sparkles"></i><span class="ms-1">Fix match</span></button>` : ''}
+        ${matchable ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-action="refresh" data-id="${id}" title="Refresh from ${escapeHtml(provider)} now" aria-label="Refresh from ${escapeHtml(provider)} now"><i class="fas fa-arrows-rotate"></i></button>` : ''}
+        ${unmatchable ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-action="unmatch" data-id="${id}" title="Unmatch: remove what was fetched online and keep it as it is" aria-label="Unmatch"><i class="fas fa-link-slash"></i></button>` : ''}
         <button type="button" class="btn btn-sm btn-outline-secondary" data-action="details" data-id="${id}" title="Files, seasons and split" aria-label="Details"><i class="fas fa-list"></i></button>
         <button type="button" class="btn btn-sm btn-outline-secondary" data-action="${item.locked ? 'unlock' : 'lock'}" data-id="${id}"
                 title="${item.locked ? 'Unlock: match automatically again' : 'Lock: keep this title as it is'}" aria-label="${item.locked ? 'Unlock' : 'Lock'}">
@@ -420,6 +474,22 @@ async function onListClick(e) {
         case 'details': return openDetails(item.id);
         case 'lock':    return setLocked(item, true);
         case 'unlock':  return setLocked(item, false);
+        case 'unmatch': return unmatchItem(item);
+    }
+}
+
+async function unmatchItem(item) {
+    const ok = await showConfirmModal(`Unmatch ${item.title}?`,
+        `<p>Everything fetched online for this ${escapeHtml(item.type)} is removed: its MusicBrainz match, the genres it brought${item.type === 'artist' ? ', the biography, the photo, background and logo' : ' and an online cover'}.</p>
+         <p class="mb-0 small text-muted">The names from your tags and your own art stay. It is kept as it is — not looked up again until you refresh it or fix its match.</p>`,
+        'Unmatch');
+    if (!ok) return;
+    try {
+        const result = await mediaServerApi.unmatchCatalogItem(item.id);
+        toast(`${item.title}: ${result.message}`, 'success');
+        scheduleReload(200);
+    } catch (err) {
+        toast(`Could not unmatch ${item.title}: ${err.message}`, 'danger');
     }
 }
 
@@ -451,7 +521,7 @@ async function setLocked(item, locked) {
 
 async function refreshAll() {
     const ok = await showConfirmModal('Refresh all titles?',
-        `<p>Snacks retries every unmatched title now and refreshes every matched one from ${status?.matcher?.demoMode ? 'the demo fixtures' : 'TMDB'} in the background, ignoring cached answers.</p>
+        `<p>Snacks retries every unmatched title now and refreshes every matched one from ${status?.matcher?.demoMode ? 'the demo fixtures' : 'TMDB'}${status?.music?.on ? ', and artists and albums from MusicBrainz,' : ''} in the background, ignoring cached answers.</p>
          <p class="mb-0 small text-muted">Locked titles are left alone, and images already downloaded are reused (use Refresh on one title to download its images again). Requests are paced, so a large library takes a while; you can keep using Snacks meanwhile.</p>`,
         'Refresh all');
     if (!ok) return;
@@ -471,13 +541,28 @@ async function refreshAll() {
 
 function openMatch(item) {
     matchItem = item;
+    const music = isMusic(item);
+    const provider = providerName(item);
+    const matched = music ? item.musicBrainzId && (item.matchState === 'matched' || item.matchState === 'manual') : item.matchState !== 'unmatched';
     $('mediaServerCatalogMatchTitle').innerHTML = `<i class="fas fa-wand-magic-sparkles me-2"></i>Fix match: ${escapeHtml(item.title)}`;
-    $('mediaServerCatalogMatchCurrent').innerHTML = item.matchState === 'unmatched'
-        ? `This ${item.type} is not matched yet. Search TMDB and choose the right ${item.type}.`
-        : `Currently matched to ${tmdbLink(item)}. Choose another ${item.type} if this one is wrong.`;
+    $('mediaServerCatalogMatchCurrent').innerHTML = !matched
+        ? `This ${item.type} is not matched yet. Search ${escapeHtml(provider)} and choose the right ${item.type}.`
+        : `Currently matched to ${sourceLink(item)}. Choose another ${item.type} if this one is wrong.`;
     $('mediaServerCatalogMatchQuery').value = item.title;
+    $('mediaServerCatalogMatchQuery').placeholder = item.type === 'artist' ? 'Name' : 'Title';
+    // Albums are searched under their artist (editable); artists and video titles by name or title alone.
+    const artist = $('mediaServerCatalogMatchArtist');
+    if (artist) {
+        artist.classList.toggle('d-none', item.type !== 'album');
+        artist.value = item.type === 'album' && item.artist && item.artist !== 'Various Artists' ? item.artist : '';
+    }
     $('mediaServerCatalogMatchYear').value  = item.year ?? '';
     $('mediaServerCatalogMatchId').value    = '';
+    $('mediaServerCatalogMatchId').placeholder = music ? 'MusicBrainz id or link' : 'TMDB id';
+    $('mediaServerCatalogMatchId').inputMode = music ? 'text' : 'numeric';
+    $('mediaServerCatalogMatchId').style.maxWidth = music ? '360px' : '180px';
+    const idHint = $('mediaServerCatalogMatchIdHint');
+    if (idHint) idHint.textContent = music ? 'Know the MusicBrainz id?' : 'Know the TMDB id?';
     $('mediaServerCatalogMatchResults').innerHTML = '';
     showMatchError(null);
     openModal('mediaServerCatalogMatchModal');
@@ -496,14 +581,22 @@ async function searchMatches(e) {
     if (!matchItem) return;
     const q    = $('mediaServerCatalogMatchQuery').value.trim();
     const year = Number($('mediaServerCatalogMatchYear').value) || null;
-    if (!q) return showMatchError('Enter a title to search for.');
+    const music = isMusic(matchItem);
+    if (!q) return showMatchError(matchItem.type === 'artist' ? 'Enter a name to search for.' : 'Enter a title to search for.');
     const list = $('mediaServerCatalogMatchResults');
     list.innerHTML = '<li class="text-muted small py-2"><span class="spinner-border spinner-border-sm me-2"></span>Searching…</li>';
     showMatchError(null);
     try {
-        const data = await mediaServerApi.searchCatalog({ type: matchItem.type, q, year });
+        const artist = matchItem.type === 'album' ? $('mediaServerCatalogMatchArtist')?.value.trim() : '';
+        const data = await mediaServerApi.searchCatalog({ type: matchItem.type, q, year, artist });
         if (!data.results.length) {
-            list.innerHTML = `<li class="text-muted small py-2">No ${matchItem.type}s found. Try the original title, another spelling, or no year.</li>`;
+            list.innerHTML = music
+                ? `<li class="text-muted small py-2">No ${matchItem.type}s found in MusicBrainz. Try another spelling${matchItem.type === 'album' ? ', no artist' : ''}, or fewer words.</li>`
+                : `<li class="text-muted small py-2">No ${matchItem.type}s found. Try the original title, another spelling, or no year.</li>`;
+            return;
+        }
+        if (music) {
+            list.innerHTML = data.results.map(r => musicResultHtml(r)).join('');
             return;
         }
         list.innerHTML = data.results.map(r => `
@@ -523,22 +616,57 @@ async function searchMatches(e) {
     }
 }
 
+/** One MusicBrainz candidate: name or title (year), its kind, the disambiguation, country or artist, and its id. */
+function musicResultHtml(r) {
+    const current = r.musicBrainzId === matchItem.musicBrainzId;
+    const facts = [r.kind, r.type === 'album' ? r.artist : null, r.country, r.disambiguation].filter(Boolean).map(escapeHtml).join(' · ');
+    const page = `https://musicbrainz.org/${r.type === 'artist' ? 'artist' : 'release-group'}/${encodeURIComponent(r.musicBrainzId)}`;
+    return `
+            <li class="ms-catalog-result ${current ? 'is-current' : ''}">
+                <div class="flex-grow-1 min-w-0">
+                    <div><strong>${escapeHtml(r.title)}</strong>${r.year ? ` <span class="text-muted">(${escapeHtml(r.year)})</span>` : ''}
+                        ${current ? '<span class="badge text-bg-success ms-1">current</span>' : ''}</div>
+                    ${facts ? `<div class="small text-muted">${facts}</div>` : ''}
+                    <div class="small text-muted"><a href="${page}" target="_blank" rel="noopener noreferrer">MusicBrainz ${escapeHtml(r.musicBrainzId.slice(0, 8))}…<i class="fas fa-arrow-up-right-from-square ms-1 small"></i></a></div>
+                </div>
+                <button type="button" class="btn btn-sm btn-primary flex-shrink-0" data-choose="${escapeHtml(r.musicBrainzId)}" data-label="${escapeHtml(r.title)}${r.year ? ` (${escapeHtml(r.year)})` : ''}">Choose</button>
+            </li>`;
+}
+
 function onResultsClick(e) {
     const button = e.target.closest('[data-choose]');
     if (!button) return;
-    chooseMatch(Number(button.dataset.choose), button.dataset.label);
+    chooseMatch(isMusic(matchItem) ? button.dataset.choose : Number(button.dataset.choose), button.dataset.label);
+}
+
+/** A MusicBrainz id from an id or a musicbrainz.org link (the server checks it again). */
+function musicBrainzIdOf(text) {
+    const match = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.exec(text ?? '');
+    return match ? match[0].toLowerCase() : null;
 }
 
 function chooseById() {
+    if (isMusic(matchItem)) {
+        const mbid = musicBrainzIdOf($('mediaServerCatalogMatchId').value);
+        if (!mbid) return showMatchError('Enter a MusicBrainz id or a musicbrainz.org link.');
+        return chooseMatch(mbid, `MusicBrainz ${mbid.slice(0, 8)}…`);
+    }
     const id = Number($('mediaServerCatalogMatchId').value);
     if (!Number.isInteger(id) || id <= 0) return showMatchError('Enter a TMDB id (a positive number).');
     chooseMatch(id, `TMDB ${id}`);
 }
 
-async function chooseMatch(tmdbId, label) {
+async function chooseMatch(target, label) {
     const item = matchItem;
     if (!item) return;
-    const what = item.type === 'show'
+    const what = isMusic(item)
+        ? `<p>Match <strong>${escapeHtml(item.title)}</strong> to <strong>${escapeHtml(label)}</strong>?</p>
+           <ul class="small mb-0 ps-3">
+             <li>Its music info and art are fetched from MusicBrainz${item.type === 'artist' ? ', Wikipedia and fanart.tv' : ' and the Cover Art Archive'} now.</li>
+             <li>The names from your tags and your own art stay.</li>
+             <li>The match is locked: automatic matching will not change it again.</li>
+           </ul>`
+        : item.type === 'show'
         ? `<p>Match <strong>${escapeHtml(item.title)}</strong> to <strong>${escapeHtml(label)}</strong>?</p>
            <ul class="small mb-0 ps-3">
              <li>The <strong>whole show</strong> moves: every season, episode and file. Episode titles, artwork and ratings are fetched for it.</li>
@@ -559,7 +687,7 @@ async function chooseMatch(tmdbId, label) {
     buttons.forEach(b => { b.disabled = true; });
     showMatchError(null);
     try {
-        const result = await mediaServerApi.matchCatalogItem(item.id, tmdbId);
+        const result = await mediaServerApi.matchCatalogItem(item.id, isMusic(item) ? { musicBrainzId: target } : target);
         closeModal('mediaServerCatalogMatchModal');
         toast(result.mergedInto ? `${result.message}` : `${result.item?.title ?? item.title}: ${result.message}`, 'success');
         scheduleReload(100);
@@ -645,7 +773,7 @@ function renderDetails() {
                 <div class="mb-1"><span class="badge ${badge.cls}">${escapeHtml(badge.text)}</span>
                     ${item.locked ? '<span class="badge text-bg-dark ms-1"><i class="fas fa-lock me-1"></i>Locked</span>' : ''}
                     ${detail.contentRating ? `<span class="badge text-bg-light ms-1">${escapeHtml(detail.contentRating)}</span>` : ''}</div>
-                <div class="small text-muted mb-1">${[typeLabel(item.type), countsText(item), tmdbLink(item),
+                <div class="small text-muted mb-1">${[typeLabel(item.type), countsText(item), sourceLink(item),
                     item.refreshedAt ? `details updated ${escapeHtml(relativeTime(item.refreshedAt))}` : null].filter(Boolean).join(' · ')}</div>
                 ${detail.overview ? `<p class="small mb-0 ms-catalog-overview">${escapeHtml(detail.overview)}</p>` : ''}
                 ${item.note ? `<div class="small text-warning mt-1"><i class="fas fa-circle-info me-1"></i>${escapeHtml(item.note)}</div>` : ''}
@@ -761,6 +889,7 @@ async function saveSplit(e) {
 // ---------------------------------------------------------------------------
 
 function readFilters() {
+    const previousType = filters.type;
     filters = {
         state:     $('mediaServerCatalogStateFilter').value,
         type:      $('mediaServerCatalogTypeFilter').value,
@@ -770,6 +899,8 @@ function readFilters() {
     skip = 0;
     renderStatus();
     loadList();
+    // The counts follow the type filter (movies and shows, or albums and artists).
+    if (filters.type !== previousType) loadStatus();
 }
 
 function onCountClick(e) {

@@ -195,6 +195,108 @@ public sealed class ClusterCapacityPolicyTests
         System.Text.Json.JsonSerializer.Serialize(new WorkerCapabilities(), options).Should().NotContain("\"cards\"");
     }
 
+    /******************************************************************
+     *  Master-set playback limits (Hardware Devices dialog)
+     ******************************************************************/
+
+    [Fact]
+    public void The_masters_streams_bound_what_it_books_and_never_exceed_a_nodes_advertisement_or_max_encodes()
+    {
+        var master = new NodeSettings
+        {
+            DeviceSettings = new()
+            {
+                ["nvidia:0"] = new() { Streams = 5 },
+                ["apple"]    = new() { Streams = 1, MaxEncodes = 4 },
+                ["intel"]    = new() { MaxEncodes = 2 },
+            },
+        };
+        ClusterCapacityPolicy.MasterPlaybackCapacity(master, "nvidia:0", fallback: 3, remote: true).Should().Be(3, "a node that has not applied 5 yet still runs 3");
+        ClusterCapacityPolicy.MasterPlaybackCapacity(master, "nvidia:0", fallback: 6, remote: true).Should().Be(5);
+        ClusterCapacityPolicy.MasterPlaybackCapacity(master, "nvidia:0", fallback: 3, remote: false).Should().Be(5, "this host takes its own setting");
+        ClusterCapacityPolicy.MasterPlaybackCapacity(master, "apple", fallback: 3, remote: false).Should().Be(1);
+        ClusterCapacityPolicy.MasterPlaybackCapacity(master, "intel:00:02.0", fallback: 3, remote: true).Should().Be(2, "a card inherits its vendor's Max encodes");
+        ClusterCapacityPolicy.MasterPlaybackCapacity(null, "cpu", fallback: 1, remote: true).Should().Be(1, "nothing set: the node's own");
+        ClusterCapacityPolicy.MasterPlaybackCapacity(new NodeSettings { AcceptPlaybackChunks = false }, "cpu", fallback: 1, remote: true)
+            .Should().Be(0, "the master switched the node's playback chunks off");
+        ClusterCapacityPolicy.MasterMaxEncodes(master, "apple").Should().Be(4);
+        ClusterCapacityPolicy.MasterMaxEncodes(master, "cpu").Should().BeNull();
+    }
+
+    [Fact]
+    public void A_nodes_own_playback_settings_are_kept_until_the_master_sets_its_own()
+    {
+        var local = new ClusterConfig
+        {
+            Role = "node", AcceptPlaybackChunks = true,
+            PlaybackDevices = new() { ["nvidia"] = new() { MaxConcurrency = 4, MaxSessions = 8 }, ["cpu"] = new() { MaxConcurrency = 2 } },
+        };
+        ClusterCapacityPolicy.OverlayMasterPlayback(local, null).Should().BeSameAs(local, "an older master, or one that set nothing");
+        ClusterCapacityPolicy.OverlayMasterPlayback(local, new NodeSettings { DeviceSettings = new() { ["nvidia"] = new() { MaxConcurrency = 3 } } })
+            .Should().BeSameAs(local, "library jobs alone change nothing on the node");
+
+        var master = new NodeSettings
+        {
+            AcceptPlaybackChunks = false,
+            DeviceSettings = new() { ["nvidia:0"] = new() { Streams = 2 }, ["cpu"] = new() { MaxEncodes = 2 } },
+        };
+        var effective = ClusterCapacityPolicy.OverlayMasterPlayback(local, master);
+
+        effective.Should().NotBeSameAs(local);
+        effective.AcceptPlaybackChunks.Should().BeFalse("the master's switch wins");
+        effective.PlaybackDevices!["nvidia:0"].MaxConcurrency.Should().Be(2);
+        effective.PlaybackDevices["nvidia:0"].MaxSessions.Should().Be(8, "a field the master left unset keeps the node's own (its vendor entry)");
+        effective.PlaybackDevices["nvidia"].MaxConcurrency.Should().Be(4, "other cards keep the node's own");
+        effective.PlaybackDevices["cpu"].MaxConcurrency.Should().Be(2);
+        effective.PlaybackDevices["cpu"].MaxSessions.Should().Be(2);
+        local.AcceptPlaybackChunks.Should().BeTrue("cluster.json keeps the node's own values");
+        local.PlaybackDevices["cpu"].MaxSessions.Should().BeNull();
+        effective.Role.Should().Be("node");
+
+        ClusterCapacityPolicy.OverlayMasterPlayback(new ClusterConfig { Role = "node" }, new NodeSettings { AcceptPlaybackChunks = true })
+            .AcceptPlaybackChunks.Should().BeTrue("the master can switch a node on");
+    }
+
+    [Theory]
+    [InlineData(2, 3, 3, null)]
+    [InlineData(3, 3, 3, null)]
+    [InlineData(4, 3, 3, "Library jobs can't be more than Max encodes")]
+    [InlineData(2, 4, 3, "Streams can't be more than Max encodes")]
+    [InlineData(2, 3, 0, "Max encodes must be 1–64")]
+    [InlineData(2, 3, 65, "Max encodes must be 1–64")]
+    [InlineData(2, 33, 64, "Streams must be 0–32")]
+    [InlineData(17, 3, 64, "Library jobs must be 0–16")]
+    [InlineData(5, 7, null, null)]
+    public void Library_jobs_and_streams_must_fit_in_max_encodes(int library, int streams, int? maxEncodes, string? error)
+    {
+        var settings = new Dictionary<string, DeviceConcurrencySetting>
+        {
+            ["nvidia:0"] = new() { MaxConcurrency = library, Streams = streams, MaxEncodes = maxEncodes },
+        };
+        var result = ClusterCapacityPolicy.ValidateDeviceSettings(settings);
+        if (error == null) result.Should().BeNull();
+        else result.Should().Contain(error).And.StartWith("nvidia:0");
+    }
+
+    [Fact]
+    public void Master_playback_settings_are_optional_on_the_wire_and_older_nodes_read_them_safely()
+    {
+        var options = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        var unset = System.Text.Json.JsonSerializer.Serialize(new NodeSettingsConfig
+        {
+            Nodes = { ["n1"] = new NodeSettings { NodeId = "n1", DeviceSettings = new() { ["apple"] = new() { MaxConcurrency = 2 } } } },
+        }, options);
+        unset.Should().NotContain("acceptPlaybackChunks").And.NotContain("maxEncodes").And.NotContain("streams",
+            "a master that sets nothing sends exactly what it sent before");
+
+        var json = "{\"nodes\":{\"n1\":{\"nodeId\":\"n1\",\"acceptPlaybackChunks\":true,\"futureSwitch\":1,"
+                 + "\"deviceSettings\":{\"apple\":{\"enabled\":true,\"maxConcurrency\":2,\"maxEncodes\":3,\"streams\":1,\"futureNumber\":9}}}}}";
+        var read = System.Text.Json.JsonSerializer.Deserialize<NodeSettingsConfig>(json, options)!;
+        read.Nodes["n1"].AcceptPlaybackChunks.Should().BeTrue();
+        read.Nodes["n1"].DeviceSettings!["apple"].MaxEncodes.Should().Be(3);
+        read.Nodes["n1"].DeviceSettings!["apple"].Streams.Should().Be(1, "and fields newer than this build are ignored, never thrown on");
+    }
+
     private static NodeSettings Settings(string id, bool enabled, int? maxConcurrency) =>
         new()
         {

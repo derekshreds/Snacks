@@ -114,9 +114,61 @@ public sealed class SlotClassTests
         ledger.TryReserve(Node, Apple, "b4", null).Should().BeFalse();
         ledger.TryReserve(Node, Apple, Chunk(1), null, SlotClass.Playback).Should().BeFalse("the device is full (T = 4)");
         SlotLedger.TotalCapacity(4, 3, 2).Should().Be(4);
-        SlotLedger.TotalCapacity(1, 3, null).Should().Be(4);
+        SlotLedger.TotalCapacity(1, 3, null).Should().Be(3, "one more than the library jobs, and room for the streams");
+        SlotLedger.TotalCapacity(2, 3, null).Should().Be(3, "a 2-job GPU runs one stream beside them, not five encodes");
+        SlotLedger.TotalCapacity(4, 3, null).Should().Be(5);
         SlotLedger.TotalCapacity(1, 3, 8).Should().Be(8);
         SlotLedger.TotalCapacity(0, 3, null).Should().Be(3, "a device disabled for batch still runs playback up to its own cap");
+        SlotLedger.TotalCapacity(2, 3, 5, maxEncodes: 4).Should().Be(4, "Max encodes set by the user wins over the session limit");
+        SlotLedger.TotalCapacity(3, 3, null, maxEncodes: 2).Should().Be(3, "never below the library jobs");
+    }
+
+    [Fact]
+    public void Max_encodes_caps_library_jobs_and_streams_together()
+    {
+        var ledger = new SlotLedger((_, _) => 2, (_, _) => 3, (_, _) => null, _ => { }, (_, d) => d == Apple ? 4 : null);
+        ledger.TotalDeviceCapacity(Node, Apple).Should().Be(4);
+        ledger.TotalDeviceCapacity(Node, Cpu).Should().Be(3, "the default where none is set");
+        ledger.TryReserve(Node, Apple, "b1", null).Should().BeTrue();
+        ledger.TryReserve(Node, Apple, "b2", null).Should().BeTrue();
+        ledger.TryReserve(Node, Apple, Chunk(1), null, SlotClass.Playback).Should().BeTrue();
+        ledger.TryReserve(Node, Apple, Chunk(2), null, SlotClass.Playback).Should().BeTrue();
+        ledger.TryReserve(Node, Apple, Chunk(3), null, SlotClass.Playback).Should().BeFalse("2 library jobs + 2 streams = Max encodes 4");
+        ledger.Release("b1", ReleaseReason.Preempted);
+        ledger.TryReserve(Node, Apple, Chunk(3), null, SlotClass.Playback).Should().BeTrue("a stopped library job's slot");
+        ledger.TryReserve(Node, Apple, "b1", null).Should().BeFalse("library jobs never take a stream's slot");
+    }
+
+    [Fact]
+    public void A_device_held_for_streams_keeps_their_peak_from_library_jobs_until_they_leave()
+    {
+        var now = new DateTime(2026, 11, 28, 20, 0, 0, DateTimeKind.Utc);
+        var ledger = new SlotLedger((_, _) => 2, (_, _) => 3, (_, _) => null, _ => { }) { Clock = () => now };
+        ledger.TryReserve(Node, Apple, "b1", null).Should().BeTrue();
+        ledger.TryReserve(Node, Apple, "b2", null).Should().BeTrue();
+        ledger.TryReserve(Node, Apple, Chunk(1), null, SlotClass.Playback).Should().BeTrue("Max encodes 3: two library jobs and one stream");
+        // A second stream stops b2 and takes its slot.
+        ledger.Release("b2", ReleaseReason.Preempted);
+        ledger.TryReserve(Node, Apple, Chunk(2), null, SlotClass.Playback).Should().BeTrue();
+        ledger.HoldForPlayback(Node, Apple, 2, TimeSpan.FromMinutes(2));
+        ledger.IsHeldForPlayback(Node, Apple).Should().BeTrue();
+
+        ledger.Release(Chunk(1), ReleaseReason.Completed);                     // between two chunks of each stream
+        ledger.Release(Chunk(2), ReleaseReason.Completed);
+        ledger.TryReserve(Node, Apple, "b2", null).Should().BeFalse("the stopped job does not restart while the streams play");
+        ledger.UsedDeviceSlots(Node, Apple).Should().Be(2, "batch dispatch sees no headroom");
+        ledger.TryReserve(Node, Apple, Chunk(3), null, SlotClass.Playback).Should().BeTrue("the streams take their slots back");
+        ledger.TryReserve(Node, Apple, Chunk(4), null, SlotClass.Playback).Should().BeTrue();
+        ledger.TryReserve(Node, Apple, Chunk(5), null, SlotClass.Playback).Should().BeFalse("Max encodes 3 is reached");
+
+        ledger.Release(Chunk(3), ReleaseReason.Completed);
+        ledger.Release(Chunk(4), ReleaseReason.Completed);
+        now += TimeSpan.FromMinutes(1);
+        ledger.TryReserve(Node, Apple, "b2", null).Should().BeFalse("a minute without a chunk: still held");
+        now += TimeSpan.FromMinutes(1);
+        ledger.IsHeldForPlayback(Node, Apple).Should().BeFalse("two quiet minutes: the streams left");
+        ledger.TryReserve(Node, Apple, "b2", null).Should().BeTrue();
+        ledger.TryReserve(Node, Cpu, "c1", null).Should().BeTrue("a hold covers its own device only");
     }
 
     /******************************************************************
@@ -126,14 +178,14 @@ public sealed class SlotClassTests
     [Fact]
     public void Playback_reservations_need_a_chunk_id_a_playback_cap_and_a_free_total_slot()
     {
-        var ledger = Ledger(batch: 1, playback: 3);
+        var ledger = Ledger(batch: 1, playback: 3, limit: 4);
         ledger.TryReserve(Node, Apple, Guid.NewGuid().ToString(), null, SlotClass.Playback).Should().BeFalse("only mc_ chunk ids are playback work");
         for (var i = 0; i < 3; i++) ledger.TryReserve(Node, Apple, Chunk(i), "chunk", SlotClass.Playback).Should().BeTrue();
         ledger.TryReserve(Node, Apple, Chunk(9), null, SlotClass.Playback).Should().BeFalse("P = 3");
         ledger.UsedDeviceSlots(Node, Apple, SlotClass.Playback).Should().Be(3);
         ledger.UsedDeviceSlots(Node, Apple, SlotClass.Batch).Should().Be(0);
         ledger.UsedDeviceSlots(Node, Apple).Should().Be(0, "playback fits beside batch: batch sees its whole cap");
-        ledger.TryReserve(Node, Apple, "batch-1", null).Should().BeTrue("T = B + P = 4");
+        ledger.TryReserve(Node, Apple, "batch-1", null).Should().BeTrue("T = 4");
         ledger.GetReservation(Chunk(0))!.Class.Should().Be(SlotClass.Playback);
 
         var none = Ledger(batch: 2, playback: 0);
@@ -189,14 +241,20 @@ public sealed class SlotClassTests
     }
 
     [Fact]
-    public void Without_a_session_limit_playback_never_takes_batch_room()
+    public void Without_a_session_limit_a_device_runs_one_more_than_its_library_jobs_and_at_least_its_streams()
     {
         var ledger = Ledger(batch: 1, playback: 3);
-        for (var i = 0; i < 3; i++) ledger.TryReserve(Node, Cpu, Chunk(i), null, SlotClass.Playback).Should().BeTrue();
-        ledger.UsedDeviceSlots(Node, Cpu).Should().Be(0);
-        ledger.TryReserve(Node, Cpu, "batch", null).Should().BeTrue("T = B + P");
-        ledger.TotalDeviceCapacity(Node, Cpu).Should().Be(4);
+        ledger.TotalDeviceCapacity(Node, Cpu).Should().Be(3, "max(B + 1, P)");
         ledger.PlaybackDeviceCapacity(Node, Cpu).Should().Be(3);
+        for (var i = 0; i < 3; i++) ledger.TryReserve(Node, Cpu, Chunk(i), null, SlotClass.Playback).Should().BeTrue();
+        ledger.UsedDeviceSlots(Node, Cpu).Should().Be(1, "three streams fill the device: batch sees no headroom");
+        ledger.TryReserve(Node, Cpu, "batch", null).Should().BeFalse("never overcommitted");
+
+        var gpu = Ledger(batch: 2, playback: 3);
+        gpu.TryReserve(Node, Apple, "b1", null).Should().BeTrue();
+        gpu.TryReserve(Node, Apple, "b2", null).Should().BeTrue();
+        gpu.TryReserve(Node, Apple, Chunk(1), null, SlotClass.Playback).Should().BeTrue("one stream beside two library jobs");
+        gpu.TryReserve(Node, Apple, Chunk(2), null, SlotClass.Playback).Should().BeFalse("a second one needs a library job stopped");
     }
 
     [Fact]

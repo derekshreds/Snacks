@@ -198,6 +198,11 @@ public sealed class CatalogMatcher
     {
         var transient   = outcomes.OfType<MatchOutcome.Transient>().FirstOrDefault();
         var credentials = outcomes.OfType<MatchOutcome.CredentialsRejected>().FirstOrDefault();
+        // TMDB turned off in the media server settings while the pass ran is no rejected key: no pause, and the save
+        // that turns it back on wakes the matcher at once.
+        var unavailable = credentials != null && _selector.Select() is { CanMatch: false, State: not MetadataProviderState.CredentialsRejected } current
+            ? current : null;
+        if (unavailable != null) credentials = null;
         var delay       = transient != null ? NextTransientDelay(transient.RetryAfter) : (TimeSpan?)null;
         if (transient == null) _consecutiveTransient = 0;
 
@@ -205,6 +210,20 @@ public sealed class CatalogMatcher
         foreach (var outcome in outcomes.Where(o => o is MatchOutcome.Planned or MatchOutcome.NotMatched))
             _refreshAllPending.TryRemove(outcome.Work.ItemId, out _);
         var now = Now;
+        if (unavailable != null)
+        {
+            SetStatus(s => s with
+            {
+                Processed  = s.Processed + outcomes.Count(o => o is MatchOutcome.Planned or MatchOutcome.NotMatched),
+                Written    = s.Written + applied.Written,
+                NotMatched = s.NotMatched + applied.NotMatched,
+                Current    = null,
+                LastPassAt = now,
+                State      = CatalogMatchActivity.Unavailable, ProviderState = unavailable.State, Provider = unavailable.Provider?.Name,
+                Message    = unavailable.Message, RetryAt = null, StartedAt = null,
+            });
+            return new MatchPassResult(MatchPassStop.ProviderUnavailable, selected, applied.Written, applied.NotMatched, null, unavailable.Message);
+        }
         SetStatus(s => s with
         {
             Processed  = s.Processed + outcomes.Count(o => o is MatchOutcome.Planned or MatchOutcome.NotMatched),

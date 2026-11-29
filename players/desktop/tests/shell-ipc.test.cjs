@@ -57,7 +57,7 @@ function setup({ clearHttpCache, profilesSettled = null, getState = null, accoun
 test('every shell method has a handler and untrusted senders are refused', async () => {
   const { handlers, calls } = setup();
   // (leaveSwitch is in the contract too: no arguments)
-  const expected = ['getState', 'connect', 'signIn', 'activate', 'settleAsk', 'leaveSwitch', 'reauthenticate', 'signOut', 'forget', 'signInHint', 'readProfile', 'prefsGet', 'prefsSet', 'setFullscreen', 'openTrailer', 'setTrailerBounds', 'closeTrailer', 'secureStorageMode', 'updateState', 'updateRestart', 'updateDownload'];
+  const expected = ['getState', 'connect', 'signIn', 'activate', 'settleAsk', 'leaveSwitch', 'reauthenticate', 'signOut', 'forget', 'signInHint', 'readProfile', 'prefsGet', 'prefsSet', 'setFullscreen', 'openTrailer', 'openCredit', 'setTrailerBounds', 'closeTrailer', 'secureStorageMode', 'updateState', 'updateRestart', 'updateDownload'];
   assert.deepEqual([...handlers.keys()].sort(), expected.map(name => CHANNELS[name]).sort());
   const foreign = { sender: {}, senderFrame: { url: 'snacks://app/' } };
   for (const channel of handlers.keys()) {
@@ -102,6 +102,13 @@ test('arguments are validated in main before reaching accounts', async () => {
   await rejected(CHANNELS.openTrailer, 'Abc123_-xyz', { x: 0, y: 0, width: 400 });
   await rejected(CHANNELS.openTrailer, 'Abc123_-xyz', { x: 0, y: 0, width: 400, height: 225, url: 'https://evil.test' });
   await rejected(CHANNELS.openTrailer, 'Abc123_-xyz', 'https://evil.test');
+  // Credit links: only Wikipedia articles, Commons file pages and fanart.tv artist pages, https, nothing appended.
+  for (const url of ['https://evil.test/wiki/Radiohead', 'http://en.wikipedia.org/wiki/Radiohead', 'https://en.wikipedia.org/w/index.php',
+    'https://en.wikipedia.org/wiki/Radiohead?x=1', 'https://en.wikipedia.org/wiki/Radiohead#top', 'https://user@en.wikipedia.org/wiki/Radiohead',
+    'https://en.wikipedia.org:8443/wiki/Radiohead', 'https://en.wikipedia.org.evil.test/wiki/Radiohead', 'https://commons.wikimedia.org/wiki/Radiohead',
+    'https://fanart.tv/artist/radiohead', 'javascript:alert(1)', 'file:///etc/passwd', 'x'.repeat(2049), 42, null]) {
+    await rejected(CHANNELS.openCredit, url);
+  }
   await rejected(CHANNELS.setTrailerBounds, { x: '0', y: 0, width: 400, height: 225 });
   await rejected(CHANNELS.setTrailerBounds, null);
   await rejected(CHANNELS.prefsSet, { device: { blob: 'x'.repeat(70 * 1024) } });
@@ -123,7 +130,11 @@ test('valid calls reach their targets and errors keep only code, message and ret
   assert.deepEqual(await invoke(CHANNELS.closeTrailer), { ok: true, value: true });
   assert.deepEqual(await invoke(CHANNELS.prefsGet), { ok: true, value: { key: KEY } });
   assert.deepEqual(await invoke(CHANNELS.secureStorageMode), { ok: true, value: 'keychain' });
-  assert.deepEqual(opened, ['https://www.youtube.com/watch?v=Abc123_-xyz', 'https://www.youtube.com/watch?v=Abc123_-xyz']);
+  assert.deepEqual(await invoke(CHANNELS.openCredit, 'https://en.wikipedia.org/wiki/Radiohead'), { ok: true, value: null });
+  assert.deepEqual(await invoke(CHANNELS.openCredit, 'https://commons.wikimedia.org/wiki/File:RadioheadO2211125_composite.jpg'), { ok: true, value: null });
+  assert.deepEqual(await invoke(CHANNELS.openCredit, 'https://fanart.tv/artist/a74b1b7f-71a5-4011-9441-d0b5e4122711'), { ok: true, value: null });
+  assert.deepEqual(opened, ['https://www.youtube.com/watch?v=Abc123_-xyz', 'https://www.youtube.com/watch?v=Abc123_-xyz', 'https://en.wikipedia.org/wiki/Radiohead',
+    'https://commons.wikimedia.org/wiki/File:RadioheadO2211125_composite.jpg', 'https://fanart.tv/artist/a74b1b7f-71a5-4011-9441-d0b5e4122711']);
   assert.deepEqual(calls.map(call => call[0]), ['signIn', 'activate', 'activate', 'forget', 'prefs.remove', 'cache.clear', 'fullscreen', 'trailer.open', 'trailer.bounds', 'trailer.close']);
   assert.deepEqual(calls.find(call => call[0] === 'trailer.open'), ['trailer.open', 'Abc123_-xyz', stage]);
   assert.deepEqual(calls.find(call => call[0] === 'trailer.close'), ['trailer.close', 'app', { notify: false }], 'the renderer closed it: no echo event');
@@ -190,7 +201,7 @@ test('the preload exposes exactly the Shell contract surface (+ the unpackaged f
   assert.match(source, /exposeInMainWorld\('snacks', Object\.freeze\(\{ shell, unpackaged \}\)\)/);
   // `unpackaged` is a boolean from the window's own argument alone (window.cjs passes it only with DevTools on).
   assert.match(source, /\nconst unpackaged = Array\.isArray\(process\.argv\) && process\.argv\.includes\('--snacks-unpackaged'\);\n/);
-  for (const name of ['getState', 'connect', 'signIn', 'activate', 'settleAsk', 'leaveSwitch', 'signOut', 'forget', 'signInHint', 'readProfile', 'prefs', 'onEvent', 'flushDone', 'setFullscreen', 'openTrailer', 'setTrailerBounds', 'closeTrailer', 'secureStorageMode']) {
+  for (const name of ['getState', 'connect', 'signIn', 'activate', 'settleAsk', 'leaveSwitch', 'signOut', 'forget', 'signInHint', 'readProfile', 'prefs', 'onEvent', 'flushDone', 'setFullscreen', 'openTrailer', 'openCredit', 'setTrailerBounds', 'closeTrailer', 'secureStorageMode']) {
     assert.match(source, new RegExp(`\\n  ${name}[,:]`), name);
   }
   for (const channel of Object.values(CHANNELS)) assert.ok(source.includes(`'${channel}'`), channel);

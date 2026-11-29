@@ -121,6 +121,8 @@ export const shell = {
   setFullscreen: (value) => call('setFullscreen', Boolean(value)),
   /** Without `stage`: the system browser. With a stage rect (CSS px): in-app over that rect. */
   openTrailer: (youtubeKey, stage) => (stage ? call('openTrailer', youtubeKey, stage) : call('openTrailer', youtubeKey)),
+  /** A music credit's source page (Wikipedia article, Commons file page, fanart.tv artist page) in the system browser. */
+  openCredit: (url) => call('openCredit', url),
   setTrailerBounds: (stage) => call('setTrailerBounds', stage),
   closeTrailer: () => call('closeTrailer'),
   secureStorageMode: () => call('secureStorageMode'),

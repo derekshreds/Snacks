@@ -56,7 +56,7 @@ test('window.snacks exposes exactly the Shell contract (+ the unpackaged flag) a
   }));
   assert.deepEqual(shape.top, ['shell', 'unpackaged']);
   assert.equal(shape.unpackaged, true, 'a test run is an unpackaged build (DevTools on): the player debug view exists');
-  assert.deepEqual(shape.shell, ['activate', 'closeTrailer', 'connect', 'flushDone', 'forget', 'getState', 'leaveSwitch', 'onEvent', 'openTrailer', 'prefs', 'readProfile', 'reauthenticate', 'secureStorageMode', 'setFullscreen', 'setTrailerBounds', 'settleAsk', 'signIn', 'signInHint', 'signOut', 'updates']);
+  assert.deepEqual(shape.shell, ['activate', 'closeTrailer', 'connect', 'flushDone', 'forget', 'getState', 'leaveSwitch', 'onEvent', 'openCredit', 'openTrailer', 'prefs', 'readProfile', 'reauthenticate', 'secureStorageMode', 'setFullscreen', 'setTrailerBounds', 'settleAsk', 'signIn', 'signInHint', 'signOut', 'updates']);
   assert.deepEqual(shape.prefs, ['get', 'set']);
   assert.equal(shape.frozen, true);
   assert.deepEqual(shape.node, ['undefined', 'undefined', 'undefined', 'undefined']);

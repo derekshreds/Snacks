@@ -222,6 +222,8 @@ public class MediaServerDbContext : DbContext
             entity.Property(e => e.Studio).HasMaxLength(256);
             entity.Property(e => e.ImdbId).HasMaxLength(32);
             entity.Property(e => e.MusicBrainzId).HasMaxLength(64);
+            entity.Property(e => e.MusicBrainzMatchId).HasMaxLength(64);
+            entity.Property(e => e.CreditsJson).HasMaxLength(2048);
             entity.Property(e => e.PosterKey).HasMaxLength(64);
             entity.Property(e => e.BackdropKey).HasMaxLength(64);
             entity.Property(e => e.LogoKey).HasMaxLength(64);

@@ -293,3 +293,36 @@ test('the media server pane shows a refused save beside the field the server nam
     delete globalThis.__mediaServerPanelData;
     delete globalThis.__mediaServerFieldErrors;
 });
+
+test('the catalog status names the provider of each type filter, each only while its switch is on', async () => {
+    const source = await readFile(path.join(repoRoot, 'Snacks/wwwroot/js/media-server/catalog.js'), 'utf8');
+    const stubs = [
+        'const registerPage = () => {};',
+        'const mediaServerApi = {};',
+        "const escapeHtml = (value) => String(value ?? '');",
+        'const openModal = () => {}, closeModal = () => {}, showConfirmModal = async () => false;',
+    ].join('\n');
+    const stubbed = source.replace(/^import .*;$/gm, '');
+    assert.equal((stubbed.match(/^import /gm) ?? []).length, 0, 'every import stubbed');
+    const url = `data:text/javascript;base64,${Buffer.from(stubs + '\n' + stubbed).toString('base64')}#${Date.now()}-${Math.random()}`;
+    const { catalogSources } = await import(url);
+
+    const view = await readFile(path.join(repoRoot, 'Snacks/Views/MediaServer/Catalog.cshtml'), 'utf8');
+    const select = view.match(/<select[^>]*id="mediaServerCatalogTypeFilter"[^>]*>([\s\S]*?)<\/select>/)[1];
+    const options = [...select.matchAll(/<option value="([^"]+)">([^<]+)<\/option>/g)].map(([, value, text]) => [value, text]);
+    const expected = {
+        'Movies &amp; shows': 'TMDB', 'Movies': 'TMDB', 'Shows': 'TMDB',
+        'Albums': 'MusicBrainz', 'Artists': 'MusicBrainz', 'Albums &amp; artists': 'MusicBrainz',
+        'All types': 'TMDB · MusicBrainz',
+    };
+    assert.deepEqual(options.map(([, text]) => text).sort(), Object.keys(expected).sort(), 'every type option is covered');
+    const without = (label, name) => label.split(' · ').filter((source) => source !== name).join(' · ');
+    for (const [value, text] of options) {
+        assert.equal(catalogSources(value, { tmdbOn: true, musicOn: true }).label, expected[text], `${text} with both switches on`);
+        assert.equal(catalogSources(value, { tmdbOn: false, musicOn: true }).label, without(expected[text], 'TMDB'), `${text} with TMDB off`);
+        assert.equal(catalogSources(value, { tmdbOn: true, musicOn: false }).label, without(expected[text], 'MusicBrainz'), `${text} with music off`);
+        assert.equal(catalogSources(value, { tmdbOn: false, musicOn: false }).label, '', `${text} with both off names nothing`);
+    }
+    assert.equal(catalogSources('movie,show,album,artist', { tmdbOn: true, tmdbName: 'Demo fixtures (no network)', musicOn: true }).label,
+        'Demo fixtures (no network) · MusicBrainz', 'the demo fixtures stand in for TMDB');
+});

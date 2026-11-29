@@ -404,6 +404,7 @@ export default {
           <div class="list-row settings-credit">
             <img class="tmdb-logo" src="assets/tmdb.svg" alt="The Movie Database (TMDB)" width="140" height="18">
             <p class="list-row-sub">This product uses the TMDB API but is not endorsed or certified by TMDB. Movie and TV metadata and artwork come from The Movie Database.</p>
+            <p class="list-row-sub">Music information from MusicBrainz; artwork from fanart.tv and the Cover Art Archive.</p>
           </div>
         </div>
       </section>`;

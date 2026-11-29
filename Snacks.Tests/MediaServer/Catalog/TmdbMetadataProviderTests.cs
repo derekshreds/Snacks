@@ -107,6 +107,29 @@ public sealed class TmdbMetadataProviderTests
         request.Url.Should().NotContain("api_key").And.NotContain("synthetic-read-access-token");
     }
 
+    [Fact]
+    public async Task Without_a_key_of_your_own_the_built_in_token_goes_in_the_bearer_header()
+    {
+        using var tmdb = new TmdbHarness(TmdbRoutes.Standard, key: "");
+        tmdb.Provider.BuiltInToken = TmdbHarness.BuiltInToken;
+        tmdb.Integrations.Tmdb = new TmdbIntegration { Enabled = false, ApiKey = "" };
+
+        tmdb.Provider.Availability.Should().Be(TmdbAvailability.Ready, "the media server works out of the box");
+        (await tmdb.Provider.GetMovieAsync(9001, null, default))!.Title.Should().Be("Harbor Lights");
+
+        var request = tmdb.Handler.Requests.Single();
+        request.Authorization.Should().Be("Bearer " + TmdbHarness.BuiltInToken);
+        request.Url.Should().NotContain("api_key").And.NotContain("synthetic-built-in-token");
+        tmdb.Provider.UsesBuiltInCredential.Should().BeTrue();
+
+        // A key of your own takes over.
+        tmdb.Integrations.Tmdb = new TmdbIntegration { Enabled = false, ApiKey = TmdbHarness.V3Key };
+        tmdb.Provider.UsesBuiltInCredential.Should().BeFalse();
+        await tmdb.Provider.GetMovieAsync(9001, MetadataRequestOptions.Refresh, default);
+        tmdb.Handler.Requests.Last().Authorization.Should().BeNull();
+        tmdb.Handler.Requests.Last().Url.Should().Contain("api_key=" + TmdbHarness.V3Key);
+    }
+
     /******************************************************************
      *  Artwork selection
      ******************************************************************/
@@ -452,16 +475,59 @@ public sealed class TmdbMetadataProviderTests
     }
 
     [Fact]
-    public async Task Without_a_key_nothing_is_sent_and_the_reason_is_a_configuration_error()
+    public async Task A_rejected_built_in_token_asks_for_a_key_of_your_own()
     {
-        using var tmdb = new TmdbHarness(TmdbRoutes.Standard);
-        tmdb.Integrations.Tmdb = new TmdbIntegration { Enabled = true, ApiKey = "  " };
-        tmdb.Provider.Availability.Should().Be(TmdbAvailability.NotConfigured);
-        tmdb.Integrations.Tmdb = new TmdbIntegration { Enabled = false, ApiKey = TmdbHarness.V3Key };
-        tmdb.Provider.Availability.Should().Be(TmdbAvailability.Disabled);
+        using var tmdb = new TmdbHarness(_ => Responses.Status(HttpStatusCode.Unauthorized), key: "");
+        tmdb.Provider.BuiltInToken = TmdbHarness.BuiltInToken;
 
+        (await FluentActions.Awaiting(() => tmdb.Provider.GetMovieAsync(9001, null, default)).Should().ThrowAsync<MetadataProviderException>())
+            .Which.Message.Should().Be("Snacks' built-in TMDB key was rejected. Enter your own key under Settings → Connections → TMDb.");
+        tmdb.Provider.Availability.Should().Be(TmdbAvailability.CredentialsRejected);
+        var selection = new MetadataProviderSelector(tmdb.Provider, tmdb.Settings).Select();
+        selection.State.Should().Be(MetadataProviderState.CredentialsRejected);
+        selection.Message.Should().Be("Snacks' built-in TMDB key was rejected. Enter your own key under Settings → Connections → TMDb.");
+
+        // A rejected key of your own keeps its own message.
+        tmdb.Integrations.Tmdb = new TmdbIntegration { Enabled = true, ApiKey = TmdbHarness.V3Key };
+        (await FluentActions.Awaiting(() => tmdb.Provider.GetMovieAsync(9001, null, default)).Should().ThrowAsync<MetadataProviderException>())
+            .Which.Message.Should().Be("TMDB rejected the configured API key. Check it under Settings → Integrations.");
+        new MetadataProviderSelector(tmdb.Provider, tmdb.Settings).Select().Message
+            .Should().Be("TMDB rejected the API key under Settings → Integrations; matching is paused until it is fixed.");
+    }
+
+    [Fact]
+    public async Task An_unusable_key_of_your_own_sends_nothing_and_is_never_swapped_for_the_built_in_token()
+    {
+        using var tmdb = new TmdbHarness(TmdbRoutes.Standard, key: "two words");
+        tmdb.Provider.BuiltInToken = TmdbHarness.BuiltInToken;
+
+        tmdb.Provider.Availability.Should().Be(TmdbAvailability.NotConfigured);
         (await FluentActions.Awaiting(() => tmdb.Provider.GetShowAsync(7001, null, default)).Should().ThrowAsync<MetadataProviderException>())
             .Which.Kind.Should().Be(MetadataErrorKind.Configuration);
+        tmdb.Handler.Count.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Turned_off_in_the_media_server_settings_nothing_is_sent_not_even_images()
+    {
+        using var tmdb = new TmdbHarness(TmdbRoutes.Standard);
+        tmdb.Provider.BuiltInToken = TmdbHarness.BuiltInToken;
+        var settings = tmdb.Settings.Current.Clone();
+        settings.FetchTmdbMetadata = false;
+        tmdb.Settings.Save(settings);
+
+        tmdb.Provider.Availability.Should().Be(TmdbAvailability.Disabled);
+        var calls = new Func<Task>[]
+        {
+            () => tmdb.Provider.SearchAsync(MetadataMediaKind.Movie, "Harbor Lights", 1984, null, default),
+            () => tmdb.Provider.GetMovieAsync(9001, null, default),
+            () => tmdb.Provider.GetShowAsync(7001, null, default),
+            () => tmdb.Provider.GetSeasonAsync(7001, 1, null, default),
+            () => tmdb.Provider.FetchImageAsync(TmdbImages.Ref("/poster.jpg", MetadataImageKind.Poster)!, default),
+        };
+        foreach (var call in calls)
+            (await FluentActions.Awaiting(call).Should().ThrowAsync<MetadataProviderException>())
+                .Which.Message.Should().Be("TMDB is turned off in the media server settings.");
         tmdb.Handler.Count.Should().Be(0);
     }
 

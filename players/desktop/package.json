@@ -1,5 +1,6 @@
 {
   "name": "snacks-player",
+  "desktopName": "snacks-player.desktop",
   "productName": "Snacks Player",
   "version": "1.0.0",
   "description": "Your library, beautifully played. The Snacks desktop player.",
@@ -109,6 +110,7 @@
       "icon": "electron/icons/snacks.ico"
     },
     "linux": {
+      "syncDesktopName": true,
       "target": [
         "AppImage",
         "deb",

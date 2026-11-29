@@ -53,7 +53,12 @@ public sealed class ClusterAdminController : ControllerBase
     public IActionResult GetConfig()
     {
         var options = HttpContext?.RequestServices?.GetService<Microsoft.Extensions.Options.IOptions<JsonOptions>>()?.Value.JsonSerializerOptions ?? _jsonOpts;
-        return new JsonResult(ConfigView(_clusterService.GetConfig(), options));
+        var view = ConfigView(_clusterService.GetConfig(), options);
+        // A node's playback chunks are managed by the master: the form shows what applies instead of the switch.
+        if (_clusterService.GetManagedPlayback() is not { } managed) return new JsonResult(view);
+        var json = JsonSerializer.SerializeToNode(view, options)!.AsObject();
+        json["managedPlayback"] = JsonSerializer.SerializeToNode(managed, options);
+        return new JsonResult(json);
     }
 
     /// <summary>
@@ -224,7 +229,25 @@ public sealed class ClusterAdminController : ControllerBase
         if (_clusterService.IsMasterMode && _updates != null)
             result = WithMember(result, "versionReport", BuildVersionReport(nodes), options);
 
+        // Each other node's own web UI (its name on the card opens it in a new tab); none for this machine or an unknown address.
+        var links = NodeLinks(nodes, config);
+        if (links.Count > 0) result = WithMember(result, "nodeLinks", links, options);
+
         return new JsonResult(result);
+    }
+
+    /// <summary> The web UI address of every node but this one whose address is known (<see cref="ClusterPeerUrl.WebUrl"/>). </summary>
+    /// <param name="nodes"> The nodes the dashboard shows. </param>
+    /// <param name="config"> This instance's cluster configuration (its id, the cluster's scheme). </param>
+    internal static Dictionary<string, string> NodeLinks(IEnumerable<ClusterNode> nodes, ClusterConfig config)
+    {
+        var links = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var node in nodes)
+        {
+            if (node == null || node.NodeId == config.NodeId) continue;
+            if (ClusterPeerUrl.WebUrl(config.UseHttps, node.IpAddress, node.Port) is { } url) links[node.NodeId] = url;
+        }
+        return links;
     }
 
     /// <summary> The master's update overview for the dashboard. </summary>
@@ -372,16 +395,76 @@ public sealed class ClusterAdminController : ControllerBase
     }
 
     /// <summary>
-    ///     Saves encoding overrides for a specific cluster node. The <c>Only4K</c> and
-    ///     <c>Exclude4K</c> flags are mutually exclusive.
+    ///     Saves settings for one cluster node, <b>merging</b> them into what is stored: only the members the body names
+    ///     change (a member sent as <c>null</c> is cleared), every other member keeps its stored value — so the Hardware
+    ///     Devices dialog (4K rules, encoding overrides, <c>deviceSettings</c>, <c>acceptPlaybackChunks</c>) and the
+    ///     Scheduling panel (<c>schedule</c>) never undo each other, and an API client that posts the whole object gets
+    ///     exactly what it posted. <c>deviceSettings</c> is one member: a body that names it replaces every device's entry.
+    ///     The <c>Only4K</c> and <c>Exclude4K</c> flags are mutually exclusive (checked on the merged result); Library jobs
+    ///     and Streams can't be more than Max encodes.
     /// </summary>
-    /// <param name="settings"> The node settings to save. </param>
+    /// <param name="settings"> The node settings to save (any subset of <see cref="NodeSettings"/>; <c>nodeId</c> required). </param>
     [HttpPost("node-settings")]
-    public IActionResult SaveNodeSettings([FromBody] NodeSettings settings)
+    [BufferBody]
+    public async Task<IActionResult> SaveNodeSettings([FromBody] NodeSettings settings)
+    {
+        // Never fall back to replacing the whole entry: a schedule-only post would wipe the device numbers.
+        if (await SentMembersAsync() is not { } members) return BadRequest("The request body must be a JSON object.");
+        return SaveNodeSettings(settings, members);
+    }
+
+    /// <summary> The top-level members the request body named, or null when it cannot be read again (the save is then refused). </summary>
+    private async Task<IReadOnlySet<string>?> SentMembersAsync()
+    {
+        var request = HttpContext?.Request;
+        if (request?.Body is not { CanSeek: true } body) return null;
+        try
+        {
+            body.Position = 0;
+            using var document = await JsonDocument.ParseAsync(body);
+            return SentMembers(document.RootElement);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary> The member names of a JSON object (case-insensitive, as the app binds them), or null for anything else. </summary>
+    /// <param name="body"> The request body. </param>
+    internal static IReadOnlySet<string>? SentMembers(JsonElement body)
+        => body.ValueKind == JsonValueKind.Object
+            ? body.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : null;
+
+    /// <summary>
+    ///     <paramref name="sent"/> merged into <paramref name="stored"/>: every member <paramref name="members"/> names (and
+    ///     the node id) from what was sent, the rest as stored. Without a stored entry or a member list, what was sent.
+    /// </summary>
+    /// <param name="stored"> The node's stored settings, if any. </param>
+    /// <param name="sent"> The settings the body bound to. </param>
+    /// <param name="members"> The members the body named. </param>
+    internal static NodeSettings MergeNodeSettings(NodeSettings? stored, NodeSettings sent, IReadOnlySet<string>? members)
+    {
+        if (stored == null || members == null) return sent;
+        var merged = new NodeSettings();
+        foreach (var property in typeof(NodeSettings).GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+        {
+            if (!property.CanWrite || !property.CanRead) continue;
+            var fromSent = property.Name == nameof(NodeSettings.NodeId) || members.Contains(property.Name);
+            property.SetValue(merged, property.GetValue(fromSent ? sent : stored));
+        }
+        return merged;
+    }
+
+    /// <summary> <see cref="SaveNodeSettings(NodeSettings)"/> with the members the body named (null = all of them). </summary>
+    /// <param name="settings"> The settings the body bound to. </param>
+    /// <param name="members"> The members the body named. </param>
+    internal IActionResult SaveNodeSettings(NodeSettings settings, IReadOnlySet<string>? members)
     {
         if (string.IsNullOrEmpty(settings.NodeId)) return BadRequest("NodeId is required");
-        if (settings.Only4K == true && settings.Exclude4K == true)
-            return BadRequest("Only4K and Exclude4K are mutually exclusive");
+        if (ClusterCapacityPolicy.ValidateDeviceSettings(settings.DeviceSettings) is { } invalid)
+            return BadRequest(invalid);
 
         if (settings.Schedule != null)
         {
@@ -402,8 +485,23 @@ public sealed class ClusterAdminController : ControllerBase
             }
         }
 
-        _clusterService.SaveNodeSettings(settings);
+        var merged = MergeNodeSettings(_clusterService.GetNodeSettings(settings.NodeId), settings, members);
+        if (merged.Only4K == true && merged.Exclude4K == true)
+            return BadRequest("Only4K and Exclude4K are mutually exclusive");
+
+        _clusterService.SaveNodeSettings(merged);
         return new JsonResult(new { success = true });
+    }
+
+    /// <summary> Buffers the request body so the action can read which members it named after model binding read it. </summary>
+    [AttributeUsage(AttributeTargets.Method)]
+    private sealed class BufferBodyAttribute : Attribute, Microsoft.AspNetCore.Mvc.Filters.IResourceFilter
+    {
+        public void OnResourceExecuting(Microsoft.AspNetCore.Mvc.Filters.ResourceExecutingContext context) => context.HttpContext.Request.EnableBuffering();
+
+        public void OnResourceExecuted(Microsoft.AspNetCore.Mvc.Filters.ResourceExecutedContext context)
+        {
+        }
     }
 
     private static bool IsValidHHmm(string? s)

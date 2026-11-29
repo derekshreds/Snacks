@@ -34,7 +34,9 @@ public sealed class PlacedSchedulerTests : IDisposable
 
     private (PlaybackEngine Engine, FakeChunkExecutor Fake, PlacementCluster Cluster) Engine(string label, Action<PlacementCluster>? setup = null,
                                                                                                ClusterChunkPlacementOptions? options = null, int localSlots = 2,
-                                                                                               Action<PlaybackEngineOptions>? configure = null)
+                                                                                               Action<PlaybackEngineOptions>? configure = null,
+                                                                                               Func<string, string, int>? libraryJobs = null,
+                                                                                               IStreamPreemption? preemption = null)
     {
         // This host's libx264 encodes the 360p test rung at 20× (its benchmark seed); a node's advertised seed is 3 × its speed.
         var env = NodePlaybackFakes.Software;
@@ -42,12 +44,43 @@ public sealed class PlacedSchedulerTests : IDisposable
             new Snacks.MediaServer.Playback.Encoders.PlaybackEncoderOptions { BenchmarkWhenEnabled = false }, () => Path.Combine(_work, label + "-meta"), _ => Task.FromResult(env));
         registry.UseEnvironment(env);
         registry.RecordSpeed(new Snacks.MediaServer.Playback.Encoders.SpeedKey(env.SignatureOf(PlaybackEncoders.Libx264).Id, "synthetic", "480-h264", "plain"), 20);
-        var cluster = new PlacementCluster(Path.Combine(_work, label + "-host"), localCap: localSlots, encoders: registry, options: options);
+        var cluster = new PlacementCluster(Path.Combine(_work, label + "-host"), localCap: localSlots, encoders: registry, options: options,
+                                           libraryJobs: libraryJobs, preemption: preemption);
         setup?.Invoke(cluster);
         var fake = new FakeChunkExecutor();
         var engine = EngineTestSupport.Engine(fake, Path.Combine(_work, label), transcodeSlots: localSlots, configure: configure);
         engine.PlacementOverride = cluster.Placement;
         return (engine, fake, cluster);
+    }
+
+    [Fact]
+    public async Task A_lone_viewers_encode_ahead_waits_for_its_own_slot_and_stops_no_library_job()
+    {
+        var preemption = new FakeStreamPreemption { Progress = { ["job-a"] = 30, ["job-b"] = 10 } };
+        var (engine, fake, cluster) = Engine("lone-viewer", c =>
+        {
+            c.LocalEnabled = false;
+            c.AddNode("node-n", [Encoder(PlaybackEncoders.NvencH264, speed: 10)], slots: 3);
+            c.Ledger.TryReserve("node-n", "nvidia", "job-a", "a.mkv").Should().BeTrue();
+            c.Ledger.TryReserve("node-n", "nvidia", "job-b", "b.mkv").Should().BeTrue();
+        }, libraryJobs: (node, device) => device == "nvidia" ? 2 : 0, preemption: preemption);
+        await using var _ = engine;
+        var set = engine.Open(OpenRequest(EngineTestSupport.CopyPlan()));
+        var pending = engine.GetSegmentAsync(set, set.Video[0], 0, CancellationToken.None);
+        var first = await fake.NextAsync();
+        first.Work.Placement!.NodeId.Should().Be("node-n", "the start takes the GPU's free slot beside two library jobs");
+        await first.WriteAsync(0);
+        (await pending).Dispose();
+
+        await EngineTestSupport.WaitUntilAsync(() => engine.GetMetrics().QueuedJobs > 0, "encode-ahead waits for the GPU");
+        await Task.Delay(300);
+        preemption.Stopped.Should().BeEmpty("one stream runs beside two library jobs: its encode-ahead stops nothing");
+        cluster.Ledger.Contains("job-a").Should().BeTrue();
+        cluster.Ledger.Contains("job-b").Should().BeTrue();
+        first.Complete();
+        var next = await fake.NextAsync();
+        next.Work.Placement!.NodeId.Should().Be("node-n", "the stream's own slot came back");
+        preemption.Stopped.Should().BeEmpty();
     }
 
     private static PlaybackStreamSetRequest OpenRequest(SegmentPlan plan, string owner = "ps_placed", int fileId = 1) => new()

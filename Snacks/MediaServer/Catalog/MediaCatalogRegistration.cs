@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Snacks.MediaServer.Catalog.Arr;
 using Snacks.MediaServer.Catalog.Artwork;
 using Snacks.MediaServer.Catalog.Matching;
+using Snacks.MediaServer.Catalog.Music;
 using Snacks.MediaServer.Catalog.Providers;
 using Snacks.MediaServer.Catalog.Providers.Tmdb;
 using Snacks.MediaServer.Library.Identity;
@@ -32,6 +33,9 @@ public static class MediaCatalogRegistration
     ///         Library area's album-artwork hook) and <see cref="ArtworkMaintenanceWorker"/> (<see cref="ArtworkRegistration.AddMediaArtwork"/>).</item>
     ///         <item><b>Matching:</b> <see cref="CatalogMatcher"/> (matching, refresh, fix match) driven by
     ///         <see cref="CatalogMatchWorker"/>, with its in-memory progress in <see cref="CatalogMatchStatus"/>.</item>
+    ///         <item><b>Music:</b> <see cref="MusicMatcher"/> (MusicBrainz, Cover Art Archive, Wikipedia, Commons, fanart.tv
+    ///         through <see cref="MusicSources"/>/<see cref="MusicWeb"/>) driven by <see cref="MusicMatchWorker"/>, off while
+    ///         the media server's "Fetch music info and artwork online" setting is.</item>
     ///     </list>
     /// </summary>
     /// <param name="services"> The service collection. </param>
@@ -65,7 +69,34 @@ public static class MediaCatalogRegistration
         services.TryAddSingleton<CatalogMatchStatus>();
         services.TryAddSingleton<CatalogMatcher>();
         services.AddHostedService<CatalogMatchWorker>();
+
+        AddMusicHttpClient(services);
+        services.TryAddSingleton<MusicWeb>();
+        services.TryAddSingleton<MusicSources>();
+        services.TryAddSingleton<MusicMatcherOptions>();
+        services.TryAddSingleton<MusicMatcher>();
+        services.AddHostedService<MusicMatchWorker>();
         return services;
+    }
+
+    /// <summary>
+    ///     The client of the music sources (<see cref="MusicWeb"/>): no redirects (images follow theirs by hand, to allowed
+    ///     hosts only), no cookies, no trace headers, gzip/deflate only, bounded connect time and no HttpClientFactory logging.
+    ///     Every request names only Snacks, its version and the project page (<see cref="MusicWeb.UserAgent"/>).
+    /// </summary>
+    private static void AddMusicHttpClient(IServiceCollection services)
+    {
+        services.AddHttpClient(MusicWeb.ClientName, client => client.Timeout = TimeSpan.FromSeconds(60))
+                .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+                {
+                    AllowAutoRedirect         = false,
+                    UseCookies                = false,
+                    ActivityHeadersPropagator = null,
+                    AutomaticDecompression    = DecompressionMethods.GZip | DecompressionMethods.Deflate,
+                    ConnectTimeout            = TimeSpan.FromSeconds(10),
+                    PooledConnectionLifetime  = TimeSpan.FromMinutes(5),
+                })
+                .RemoveAllLoggers();
     }
 
     /// <summary>

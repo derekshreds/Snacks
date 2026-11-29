@@ -1,5 +1,6 @@
 {
   "name": "snacks",
+  "desktopName": "snacks.desktop",
   "version": "3.0.0",
   "description": "Snacks - Automated media transcoding",
   "homepage": "https://snacksvideo.com",
@@ -73,6 +74,7 @@
       }
     },
     "linux": {
+      "syncDesktopName": true,
       "target": [
         {
           "target": "AppImage",

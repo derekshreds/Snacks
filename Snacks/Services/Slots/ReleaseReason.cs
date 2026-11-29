@@ -45,5 +45,11 @@ public enum ReleaseReason
     ///     backing active job past its grace window — a leak that would otherwise
     ///     hold the device slot until app restart.
     /// </summary>
-    StaleReservation
+    StaleReservation,
+
+    /// <summary>
+    ///     A stream needed the device: the library job with the least progress was stopped and requeued (not a failure),
+    ///     and its slot went to the stream's chunk.
+    /// </summary>
+    Preempted
 }

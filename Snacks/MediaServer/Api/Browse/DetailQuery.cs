@@ -121,6 +121,8 @@ public static class DetailQuery
                 var tracks = await ChildRows(db, principal, item).ToListAsync(cancellationToken);
                 return new AlbumDetailView(summary)
                 {
+                    Overview             = item.Overview,
+                    Credits              = CreditView.From(item.CreditsJson),
                     Artist               = summary.Parent,
                     Tracks               = await ItemSummaries.FromRowsAsync(db, principal, tracks, cancellationToken),
                     TotalDurationSeconds = tracks.Sum(t => t.DurationSeconds ?? 0),
@@ -372,6 +374,8 @@ public static class DetailQuery
 
         return new ArtistDetailView(summary)
         {
+            Overview  = artist.Overview,
+            Credits   = CreditView.From(artist.CreditsJson),
             Albums    = await ItemSummaries.FromRowsAsync(db, principal, albums, cancellationToken),
             AppearsOn = await ItemSummaries.FromRowsAsync(db, principal, appearsOn, cancellationToken),
             TopTracks = await ItemSummaries.LoadAsync(db, principal, topTrackIds, cancellationToken),

@@ -266,6 +266,7 @@ public sealed class CatalogIdentityService
               "ImdbId" = COALESCE("ImdbId", {source.ImdbId}),
               "TvdbId" = COALESCE("TvdbId", {source.TvdbId}),
               "MusicBrainzId" = COALESCE("MusicBrainzId", {source.MusicBrainzId}),
+              "MusicBrainzMatchId" = COALESCE("MusicBrainzMatchId", {source.MusicBrainzMatchId}),
               "MatchLocked" = ("MatchLocked" OR {source.MatchLocked}),
               "UpdatedAt" = {session.Now}
             WHERE "Id" = {t}

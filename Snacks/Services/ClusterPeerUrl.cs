@@ -19,6 +19,21 @@ public static class ClusterPeerUrl
     public static string Base(bool useHttps, string? host, int? port)
         => $"{(useHttps ? "https" : "http")}://{Host(host)}:{port}";
 
+    /// <summary>
+    ///     The peer's web UI (<c>{scheme}://{host}:{port}/</c>) for a link on its cluster card, or null when its address is not
+    ///     known (blank, <c>unknown</c>, a wildcard) or its port is not a valid one.
+    /// </summary>
+    /// <param name="useHttps"> Whether the cluster talks HTTPS. </param>
+    /// <param name="host"> The peer's recorded address. </param>
+    /// <param name="port"> The peer's port. </param>
+    public static string? WebUrl(bool useHttps, string? host, int port)
+    {
+        var trimmed = host?.Trim();
+        if (string.IsNullOrEmpty(trimmed) || port is <= 0 or > 65535) return null;
+        if (trimmed is "unknown" or "0.0.0.0" or "::" or "[::]" || trimmed.Any(c => char.IsWhiteSpace(c) || c is '/' or '?' or '#' or '@')) return null;
+        return Base(useHttps, trimmed, port) + "/";
+    }
+
     /// <summary> <paramref name="host"/> as the host part of a URL: an IPv6 literal in brackets, anything else unchanged. </summary>
     /// <param name="host"> An address or a host name. </param>
     public static string Host(string? host)

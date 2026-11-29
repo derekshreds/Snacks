@@ -671,6 +671,27 @@ footer a.text-muted:hover {
     margin-left: 0 !important;
 }
 
+/* TMDB credit at the foot of the media server's Metadata panel. */
+.tmdb-credit {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    margin-top: 1rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border-color);
+}
+
+.tmdb-credit img {
+    flex: none;
+    height: 14px;
+    width: auto;
+}
+
+.tmdb-credit .form-text {
+    margin-top: 0;
+}
+
 /* ===========================
    Lists
    =========================== */
@@ -2652,6 +2673,11 @@ footer a.text-muted:hover {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 110px auto;
     gap: 0.5rem;
+}
+
+/* An album's search also names its artist. */
+.ms-catalog-search-form:has(#mediaServerCatalogMatchArtist:not(.d-none)) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr) 90px auto;
 }
 
 .ms-catalog-results {

@@ -247,7 +247,15 @@
         <div id="overrideHardwareConcurrency" style="display: none;">
             <h6 class="fw-bold mb-2"><i class="fas fa-microchip me-1"></i> Hardware Devices</h6>
             <div class="text-muted small mb-2">
-                Every detected GPU, each with its own slots. Turn one off to keep it idle, or raise its slots to run more encodes on it at once.
+                Every detected GPU and the CPU. Max encodes is everything a device runs at once; library jobs and streams share it.
+                When a GPU is full, a stream stops the library job with the least progress, which goes back to the queue.
+            </div>
+            <div class="mb-2" id="nodePlaybackChunksRow" style="display: none;">
+                <div class="form-check form-switch mb-1">
+                    <input class="form-check-input" type="checkbox" role="switch" id="nodeAcceptPlaybackChunks">
+                    <label class="form-check-label" for="nodeAcceptPlaybackChunks">Accept playback chunks</label>
+                </div>
+                <div class="form-text" id="nodePlaybackChunksHint">Lets the media server transcode parts of streams on this node.</div>
             </div>
             <div id="nodeDeviceList" class="mb-3">
                 <div class="text-muted small"><em>Detected devices appear here once capabilities are reported.</em></div>

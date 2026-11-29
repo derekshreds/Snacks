@@ -2,19 +2,20 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Snacks.Services.Tmdb;
 
 namespace Snacks.MediaServer.Catalog.Providers.Tmdb;
 
 /// <summary> Whether TMDB can be used right now. </summary>
 public enum TmdbAvailability
 {
-    /// <summary> Enabled with a key that was not rejected. </summary>
+    /// <summary> Turned on, with a key (the user's or the built-in) that was not rejected. </summary>
     Ready,
 
-    /// <summary> The TMDB integration is switched off. </summary>
+    /// <summary> The media server's "Fetch titles and artwork from TMDB" setting is off. </summary>
     Disabled,
 
-    /// <summary> Enabled but no (usable) key is set. </summary>
+    /// <summary> The user's key cannot be sent (or no built-in token is in effect). </summary>
     NotConfigured,
 
     /// <summary> TMDB answered 401/403 for the current key. Cleared by a successful call or a key change. </summary>
@@ -30,7 +31,8 @@ public enum TmdbAvailability
 ///         <item><b>Language:</b> <c>language</c> = the metadata language; images
 ///         <c>include_image_language={lang},null,en</c>; videos <c>include_video_language={lang},en,null</c>. A missing
 ///         overview (or episode title/overview) in a non-<c>en-US</c> language is filled from an <c>en-US</c> request.</item>
-///         <item><b>Credentials:</b> the Integrations TMDB key — a v3 key goes in <c>api_key</c> (TMDB requires that), a
+///         <item><b>Credentials:</b> the TMDB key under Settings → Connections, else Snacks' built-in token
+///         (<see cref="TmdbCredential.Resolve"/>) — a v3 key goes in <c>api_key</c> (TMDB requires that), a
 ///         v4 token in <c>Authorization: Bearer</c>. The named HTTP clients have all HttpClientFactory loggers removed,
 ///         redirects off, and no exception or log line built here contains a URL, so the key never reaches a log.</item>
 ///         <item><b>Throughput:</b> every request goes through <see cref="ProviderRequestLimiter"/>
@@ -108,17 +110,45 @@ public sealed partial class TmdbMetadataProvider : IMediaMetadataProvider, IDisp
      *  Status
      ******************************************************************/
 
-    /// <summary> Whether TMDB is usable with the current Integrations settings. </summary>
+    /// <summary>
+    ///     Whether TMDB is usable: <see cref="TmdbAvailability.Disabled"/> while the media server's "Fetch titles and
+    ///     artwork from TMDB" setting is off; otherwise the user's key or token from Settings → Connections → TMDb, or
+    ///     Snacks' built-in token when that field is empty (<see cref="TmdbCredential.Resolve"/>). The transcoder's
+    ///     original-language lookup switch is not consulted.
+    /// </summary>
     public TmdbAvailability Availability
     {
         get
         {
-            var config = _integrations.Tmdb;
-            if (config is not { Enabled: true }) return TmdbAvailability.Disabled;
-            var credential = TmdbCredential.From(config);
+            if (!_settings.Current.FetchTmdbMetadata) return TmdbAvailability.Disabled;
+            var credential = Credential;
             if (credential == null) return TmdbAvailability.NotConfigured;
             return credential.Fingerprint == _rejectedFingerprint ? TmdbAvailability.CredentialsRejected : TmdbAvailability.Ready;
         }
+    }
+
+    /// <summary> <see langword="true"/> when requests go out with Snacks' built-in token (the user entered no key). </summary>
+    public bool UsesBuiltInCredential => Credential?.IsBuiltIn == true;
+
+    /// <summary>
+    ///     The built-in token this provider falls back to; <see langword="null"/> = <see cref="TmdbBuiltInCredential.Token"/>.
+    ///     Tests set a stand-in so they never send Snacks' real token.
+    /// </summary>
+    internal string? BuiltInToken { get; set; }
+
+    private TmdbCredential? Credential => TmdbCredential.Resolve(_integrations.Tmdb, BuiltInToken);
+
+    /// <summary> What a rejected built-in token tells the administrator. </summary>
+    internal const string BuiltInRejectedMessage = TmdbBuiltInCredential.RejectedMessage;
+
+    /// <summary> What matching says while the media server's TMDB setting is off. </summary>
+    internal const string TurnedOffMessage = "TMDB is turned off in the media server settings.";
+
+    /// <summary> Nothing goes to TMDB while the media server's "Fetch titles and artwork from TMDB" setting is off. </summary>
+    private void ThrowIfTurnedOff()
+    {
+        if (!_settings.Current.FetchTmdbMetadata)
+            throw new MetadataProviderException(ProviderName, MetadataErrorKind.Configuration, TurnedOffMessage);
     }
 
     /******************************************************************
@@ -246,6 +276,7 @@ public sealed partial class TmdbMetadataProvider : IMediaMetadataProvider, IDisp
     public async Task<MetadataImageData?> FetchImageAsync(MetadataImageRef image, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(image);
+        ThrowIfTurnedOff();
         var valid = image.Origin == MetadataImageOrigin.Tmdb
                     && (image.Kind == MetadataImageKind.Logo ? TmdbImages.IsValidLogoPath(image.Path) : TmdbImages.IsValidPath(image.Path));
         if (!valid) throw new MetadataProviderException(ProviderName, MetadataErrorKind.Permanent, "The image is not a TMDB raster image.");
@@ -362,9 +393,10 @@ public sealed partial class TmdbMetadataProvider : IMediaMetadataProvider, IDisp
         where TWire : class where T : class
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var credential = TmdbCredential.From(_integrations.Tmdb)
+        ThrowIfTurnedOff();
+        var credential = Credential
                          ?? throw new MetadataProviderException(ProviderName, MetadataErrorKind.Configuration,
-                                                               "TMDB is not set up: enable it and add an API key under Settings → Integrations.");
+                                                               "The TMDB key under Settings → Connections → TMDb can't be used. Fix it, or clear it to use Snacks' built-in TMDB key.");
         var key = credential.Fingerprint + "|" + pathAndQuery;
         return await _cache.GetOrFetchAsync<T>(key, policy, options?.BypassCache == true, async token =>
         {
@@ -457,9 +489,11 @@ public sealed partial class TmdbMetadataProvider : IMediaMetadataProvider, IDisp
             case 401 or 403 when credential != null:
                 _rejectedFingerprint = credential.Fingerprint;
                 Log.Warning("Media server: TMDB rejected the configured API key ({Credential}); matching pauses until the key is fixed",
-                            credential.IsV3Key ? "v3 key" : "v4 token");
+                            credential.IsBuiltIn ? "built-in token" : credential.IsV3Key ? "v3 key" : "v4 token");
                 throw new MetadataProviderException(ProviderName, MetadataErrorKind.Configuration,
-                                                    "TMDB rejected the configured API key. Check it under Settings → Integrations.", status);
+                                                    credential.IsBuiltIn
+                                                        ? BuiltInRejectedMessage
+                                                        : "TMDB rejected the configured API key. Check it under Settings → Integrations.", status);
             case 404:
                 return null;
             case 408 or 425 or 429 or >= 500:

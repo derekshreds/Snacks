@@ -452,9 +452,11 @@ public sealed class RemoteChunkExecutorTests
         outcome.RetryElsewhere.Should().BeTrue();
         rig.Node.Posted.Should().BeEmpty("nothing was sent");
         rig.Cluster.Placement.Release(rig.Work0.Placement!);
+        rig.Cluster.Place(rig.Rendition, 6, 9).Placement!.Remote.Should().BeTrue("elsewhere the idle node still takes chunks");
         rig.Cluster.LocalEnabled = true;
-        rig.Cluster.Place(rig.Rendition, 6, 9).Placement!.Remote.Should().BeTrue("elsewhere the idle node is still the fastest slot");
         rig.Cluster.Place(rig.Rendition, 0, 3).Placement!.Remote.Should().BeFalse("those segments are burned in here, not sent to another node");
+        rig.Cluster.LocalEnabled = false;                          // this host's GPU would come before the node's CPU
+        rig.Cluster.Place(rig.Rendition, 0, 3).Placement.Should().BeNull("those segments are kept off the node");
         rig.Cluster.Now += TimeSpan.FromMinutes(11);
         rig.Cluster.Heartbeat("node-a");
         rig.Cluster.Place(rig.Rendition, 0, 3).Placement!.Remote.Should().BeTrue("the hint expires");

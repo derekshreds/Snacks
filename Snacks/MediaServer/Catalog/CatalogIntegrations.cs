@@ -17,6 +17,9 @@ public interface ICatalogIntegrations
 
     /// <summary> Sonarr connection. </summary>
     ArrIntegration Sonarr { get; }
+
+    /// <summary> fanart.tv key for music artwork (empty: fanart.tv is skipped). </summary>
+    FanartTvIntegration FanartTv => new();
 }
 
 /// <summary> <see cref="ICatalogIntegrations"/> over the transcoder's <see cref="IntegrationService"/> (live, env overrides applied). </summary>
@@ -31,4 +34,7 @@ public sealed class TranscoderCatalogIntegrations(IntegrationService integration
 
     /// <inheritdoc/>
     public ArrIntegration Sonarr => integrations.GetConfig().Sonarr ?? new ArrIntegration();
+
+    /// <inheritdoc/>
+    public FanartTvIntegration FanartTv => integrations.GetConfig().FanartTv ?? new FanartTvIntegration();
 }

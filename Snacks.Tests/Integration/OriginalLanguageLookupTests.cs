@@ -162,6 +162,91 @@ public sealed class OriginalLanguageLookupTests : IDisposable
 
 
     /******************************************************************
+     *  TMDb: a key of your own, else Snacks' built-in token
+     ******************************************************************/
+
+    private const string BuiltInStandIn = "eyJhbGciOiJIUzI1NiJ9.synthetic-built-in-token.signature";
+    private const string UserV3Key      = "0123456789abcdef0123456789abcdef";
+
+    private static IntegrationService NewTmdbService(StubHandler handler, bool lookupOn, string apiKey)
+    {
+        var svc = new IntegrationService(new ConfigFileService(new FileService()), new StubFactory(handler)) { TmdbBuiltInToken = BuiltInStandIn };
+        svc.SaveConfig(new IntegrationConfig { Tmdb = new TmdbIntegration { Enabled = lookupOn, ApiKey = apiKey } });
+        return svc;
+    }
+
+    [Fact]
+    public async Task TMDb_lookup_needs_no_key_and_sends_the_built_in_token_as_a_bearer()
+    {
+        var handler = CatalogHandler("""{"results":[{"original_language":"ja"}]}""");
+        var svc = NewTmdbService(handler, lookupOn: true, apiKey: "");
+
+        (await svc.LookupOriginalLanguageAsync(TvPath, "tmdb", CancellationToken.None)).Should().Be("ja");
+        (await svc.LookupOriginalLanguageAsync(TvPath, "Auto", CancellationToken.None)).Should().Be("ja", "Auto still picks TMDb when its lookup is on");
+
+        handler.Seen.Should().HaveCount(2).And.OnlyContain(seen => seen.Authorization == "Bearer " + BuiltInStandIn
+                                                                   && seen.Url.StartsWith("https://api.themoviedb.org/3/search/tv?")
+                                                                   && !seen.Url.Contains("api_key") && !seen.Url.Contains("synthetic-built-in-token"));
+    }
+
+    [Fact]
+    public async Task TMDb_lookup_uses_a_key_of_your_own_first()
+    {
+        var handler = CatalogHandler("""{"results":[{"original_language":"fr"}]}""");
+        var svc = NewTmdbService(handler, lookupOn: true, apiKey: UserV3Key);
+
+        (await svc.LookupOriginalLanguageAsync(TvPath, "tmdb", CancellationToken.None)).Should().Be("fr");
+
+        handler.Seen.Single().Authorization.Should().BeNull();
+        handler.Seen.Single().Url.Should().Contain("api_key=" + UserV3Key);
+    }
+
+    [Fact]
+    public async Task TMDb_lookup_switched_off_sends_nothing_even_with_the_built_in_token()
+    {
+        var handler = CatalogHandler("""{"results":[{"original_language":"ja"}]}""");
+        var svc = NewTmdbService(handler, lookupOn: false, apiKey: "");
+
+        (await svc.LookupOriginalLanguageAsync(TvPath, "tmdb", CancellationToken.None)).Should().BeNull();
+        (await svc.LookupOriginalLanguageAsync(TvPath, "Auto", CancellationToken.None)).Should().BeNull();
+
+        handler.Calls.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData("", HttpStatusCode.OK, true, "TMDb connection OK (Snacks' built-in key)")]
+    [InlineData("", HttpStatusCode.Unauthorized, false, "Snacks' built-in TMDB key was rejected. Enter your own key under Settings → Connections → TMDb.")]
+    [InlineData(UserV3Key, HttpStatusCode.OK, true, "TMDb connection OK")]
+    [InlineData(UserV3Key, HttpStatusCode.Unauthorized, false, "HTTP 401")]
+    public async Task TMDb_test_checks_the_entered_key_or_else_the_built_in_one(string apiKey, HttpStatusCode status, bool ok, string message)
+    {
+        var handler = new StubHandler(_ => new HttpResponseMessage(status) { Content = new StringContent("{}", Encoding.UTF8, "application/json") });
+        var svc = NewTmdbService(handler, lookupOn: false, apiKey: "");
+
+        (await svc.TestTmdbAsync(apiKey)).Should().Be((ok, message));
+
+        handler.Seen.Single().Url.Should().StartWith("https://api.themoviedb.org/3/configuration");
+        handler.Seen.Single().Authorization.Should().Be(apiKey.Length == 0 ? "Bearer " + BuiltInStandIn : null);
+    }
+
+    [Fact]
+    public void The_built_in_token_is_never_in_the_settings_API_or_what_cluster_workers_pull()
+    {
+        var svc = NewTmdbService(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)), lookupOn: true, apiKey: "");
+
+        var settings = (Microsoft.AspNetCore.Mvc.JsonResult)new Snacks.Controllers.IntegrationsController(svc).Get();
+        var forWorkers = (Microsoft.AspNetCore.Mvc.JsonResult)new Snacks.Controllers.ClusterController(null!, svc, null!, null!, null!, null!).GetIntegrations();
+
+        var settingsJson = System.Text.Json.JsonSerializer.Serialize(settings.Value);
+        var workersJson  = System.Text.Json.JsonSerializer.Serialize(forWorkers.Value);
+        settingsJson.Should().NotContain("synthetic-built-in-token").And.NotContain(Snacks.Services.Tmdb.TmdbBuiltInCredential.ShippedToken);
+        workersJson.Should().NotContain("synthetic-built-in-token").And.NotContain(Snacks.Services.Tmdb.TmdbBuiltInCredential.ShippedToken);
+        ((IntegrationConfig)forWorkers.Value!).Tmdb.ApiKey.Should().BeEmpty("only a key the user entered is shared; each worker has the built-in token itself");
+        System.Text.Json.Nodes.JsonNode.Parse(settingsJson)!["tmdb"]!["apiKey"]!.GetValue<string>().Should().BeEmpty();
+    }
+
+
+    /******************************************************************
      *  HTTP stubs
      ******************************************************************/
 
@@ -169,6 +254,7 @@ public sealed class OriginalLanguageLookupTests : IDisposable
     {
         private readonly Func<HttpRequestMessage, HttpResponseMessage> _respond;
         public int Calls;
+        public readonly System.Collections.Concurrent.ConcurrentQueue<(string Url, string? Authorization)> Seen = new();
 
         public StubHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) => _respond = respond;
 
@@ -176,6 +262,7 @@ public sealed class OriginalLanguageLookupTests : IDisposable
             HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref Calls);
+            Seen.Enqueue((request.RequestUri!.AbsoluteUri, request.Headers.Authorization?.ToString()));
             cancellationToken.ThrowIfCancellationRequested();
             return Task.FromResult(_respond(request));
         }

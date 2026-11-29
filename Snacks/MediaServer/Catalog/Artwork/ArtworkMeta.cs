@@ -112,7 +112,8 @@ public readonly record struct ArtworkSize(int Width, int Height)
 /// <summary>
 ///     What artwork ingest measured for an item's four artwork columns, stored beside the keys in
 ///     <c>CatalogItem.ArtworkMetaJson</c> so browse queries never touch the artwork store:
-///     <c>{"poster":[w,h],"backdrop":[w,h],"logo":[w,h],"thumb":[w,h],"logoTone":"light"}</c> (absent members unknown).
+///     <c>{"poster":[w,h],"backdrop":[w,h],"logo":[w,h],"thumb":[w,h],"logoTone":"light","posterOnline":true}</c> (absent members
+///     unknown; <c>posterOnline</c> only for a music poster fetched online).
 ///     Writers keep it in step with the keys: a slot written gets its size, a cleared slot loses it, an unchanged slot
 ///     keeps it.
 /// </summary>
@@ -136,6 +137,12 @@ public sealed record ArtworkMeta
     /// <summary> The logo's ink (<see cref="ArtworkToneMeter"/>). </summary>
     public ArtworkTone? LogoTone { get; init; }
 
+    /// <summary>
+    ///     Music: the poster was fetched online (an album cover from the Cover Art Archive, an artist photo) rather than taken
+    ///     from the files. Local art replaces an online album cover; the artist mosaic never replaces an online photo.
+    /// </summary>
+    public bool PosterOnline { get; init; }
+
     /// <summary> Parses a stored value; malformed or missing input is <see cref="Empty"/> (never throws). </summary>
     /// <param name="json"> <c>CatalogItem.ArtworkMetaJson</c>. </param>
     public static ArtworkMeta Parse(string? json)
@@ -153,6 +160,7 @@ public sealed record ArtworkMeta
                 Logo     = Size(root, "logo"),
                 Thumb    = Size(root, "thumb"),
                 LogoTone = root.TryGetProperty("logoTone", out var tone) && tone.ValueKind == JsonValueKind.String ? ArtworkToneMeter.Parse(tone.GetString()) : null,
+                PosterOnline = root.TryGetProperty("posterOnline", out var online) && online.ValueKind == JsonValueKind.True,
             };
         }
         catch (JsonException)
@@ -164,7 +172,7 @@ public sealed record ArtworkMeta
     /// <summary> The stored form, or <see langword="null"/> when nothing is known. </summary>
     public string? ToJson()
     {
-        if (Poster == null && Backdrop == null && Logo == null && Thumb == null && LogoTone == null) return null;
+        if (Poster == null && Backdrop == null && Logo == null && Thumb == null && LogoTone == null && !PosterOnline) return null;
         using var buffer = new MemoryStream();
         using (var writer = new Utf8JsonWriter(buffer))
         {
@@ -174,6 +182,7 @@ public sealed record ArtworkMeta
             Write(writer, "logo", Logo);
             Write(writer, "thumb", Thumb);
             if (ArtworkToneMeter.Name(LogoTone) is { } name) writer.WriteString("logoTone", name);
+            if (PosterOnline) writer.WriteBoolean("posterOnline", true);
             writer.WriteEndObject();
         }
         return Encoding.UTF8.GetString(buffer.ToArray());

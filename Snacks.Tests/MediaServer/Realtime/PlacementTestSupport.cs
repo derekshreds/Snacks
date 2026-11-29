@@ -55,7 +55,8 @@ internal sealed class PlacementCluster
 {
     public const string MasterId = "master-synthetic";
 
-    public PlacementCluster(string workDir, int localCap = 2, PlaybackEncoderRegistry? encoders = null, ClusterChunkPlacementOptions? options = null)
+    public PlacementCluster(string workDir, int localCap = 2, PlaybackEncoderRegistry? encoders = null, ClusterChunkPlacementOptions? options = null,
+                            Func<string, string, int>? libraryJobs = null, IStreamPreemption? preemption = null)
     {
         Host = new FakeClusterPlaybackHost(workDir);
         Host.Apply(new ClusterConfig { Enabled = true, Role = "master", NodeId = MasterId, NodeName = "master-host", SharedSecret = "synthetic-secret" });
@@ -63,11 +64,21 @@ internal sealed class PlacementCluster
         Host.Devices.Add(new HardwareDevice { DeviceId = "cpu", IsHardware = true });
         Host.Devices.Add(new HardwareDevice { DeviceId = "apple", IsHardware = true });
         LocalCap = localCap;
-        Ledger = new SlotLedger((_, _) => 0, PlaybackCap, (_, _) => null, _ => { });
+        Ledger = new SlotLedger(libraryJobs ?? ((_, _) => 0), PlaybackCap, (n, d) => SessionLimit?.Invoke(n, d), _ => { }, (n, d) => MaxEncodes?.Invoke(n, d))
+        {
+            Clock = () => Now,
+        };
         Options = options ?? new ClusterChunkPlacementOptions();
         Options.Clock = () => Now;
-        Placement = new ClusterChunkPlacement(Host, Nodes, encoders, () => Ledger, () => new ClusterPlacementSettings(LocalEnabled, LocalCap, Running), Options);
+        Placement = new ClusterChunkPlacement(Host, Nodes, encoders, () => Ledger, () => new ClusterPlacementSettings(LocalEnabled, LocalCap, Running), Options,
+                                              preemption: preemption == null ? null : () => preemption);
     }
+
+    /// <summary> Hardware session limits of (node, device) (null = none). </summary>
+    public Func<string, string, int?>? SessionLimit { get; set; }
+
+    /// <summary> Max encodes of (node, device) the user set (null = the default). </summary>
+    public Func<string, string, int?>? MaxEncodes { get; set; }
 
     public FakeClusterPlaybackHost Host { get; }
 
@@ -151,6 +162,29 @@ internal sealed class PlacementCluster
     public static RenditionDescriptor Pinned(VideoTranscodeSpec? rung = null, int fileId = 1)
         => RenditionDescriptor.ForTranscode(Input(fileId), Plan(), rung ?? Rung1080(), "ffmpeg synthetic");
 
-    public ChunkPlacementResult Place(RenditionDescriptor rendition, int start = 0, int end = 8, bool urgent = false, string? id = null)
-        => Placement.TryPlace(new ChunkPlacementRequest(id ?? ChunkWork.NewId(), rendition, start, end, urgent, "1080-h264-sdr", 2));
+    public ChunkPlacementResult Place(RenditionDescriptor rendition, int start = 0, int end = 8, bool urgent = false, string? id = null, bool mayPreempt = false)
+        => Placement.TryPlace(new ChunkPlacementRequest(id ?? ChunkWork.NewId(), rendition, start, end, urgent, "1080-h264-sdr", 2, mayPreempt));
+}
+
+/// <summary>
+///     Streams first, without a transcoder: library jobs (batch rows of the ledger) with the progress and guards a test gives
+///     them, and the ones placement stopped.
+/// </summary>
+internal sealed class FakeStreamPreemption : IStreamPreemption
+{
+    /// <summary> Progress of each library job; a job absent here may not be stopped (finishing, uploading …). </summary>
+    public Dictionary<string, int> Progress { get; } = new(StringComparer.Ordinal);
+
+    /// <summary> Jobs stopped, in order. </summary>
+    public List<string> Stopped { get; } = [];
+
+    public bool CanPreempt(SlotReservation row, out int progress)
+        => Progress.TryGetValue(row.JobId, out progress) && !Stopped.Contains(row.JobId);
+
+    public bool Preempt(SlotReservation row)
+    {
+        if (Stopped.Contains(row.JobId)) return false;
+        Stopped.Add(row.JobId);
+        return true;
+    }
 }

@@ -51,7 +51,26 @@ public sealed class SlotLedger
     /// <summary> <c>(nodeId, deviceId) =&gt; hardware session limit</c>, or null when the device has none. </summary>
     private readonly Func<string, string, int?> _sessionLimitResolver;
 
+    /// <summary> <c>(nodeId, deviceId) =&gt; Max encodes</c> set by the user (<c>T</c>), or null for the default. </summary>
+    private readonly Func<string, string, int?> _totalCapacityResolver;
+
+    /// <summary>
+    ///     Devices a stream took from a library job (<see cref="HoldForPlayback"/>): until the streams leave, batch counts their
+    ///     playback at its peak, so the freed slot is not handed straight back to library work.
+    /// </summary>
+    private readonly Dictionary<(string Node, string Device), PlaybackHold> _holds = new();
+
+    private sealed class PlaybackHold
+    {
+        public int Peak;
+        public DateTime LastPlayback;
+        public TimeSpan Quiet;
+    }
+
     private readonly Action<string>? _logger;
+
+    /// <summary> Clock (tests). </summary>
+    internal Func<DateTime> Clock { get; set; } = () => DateTime.UtcNow;
 
     /// <param name="capacityResolver">
     ///     <c>(nodeId, deviceId) =&gt; capacity</c>. Should return 0 for
@@ -74,14 +93,19 @@ public sealed class SlotLedger
     ///     none; null resolver = no device has one.
     /// </param>
     /// <param name="logger"> Optional sink for release-reason logging. </param>
+    /// <param name="totalCapacityResolver">
+    ///     <c>(nodeId, deviceId) =&gt; Max encodes</c> (<c>T</c>) the user set, null for the default; null resolver = defaults everywhere.
+    /// </param>
     public SlotLedger(Func<string, string, int> capacityResolver,
                       Func<string, string, int>? playbackCapacityResolver,
                       Func<string, string, int?>? sessionLimitResolver,
-                      Action<string>? logger = null)
+                      Action<string>? logger = null,
+                      Func<string, string, int?>? totalCapacityResolver = null)
     {
         _capacityResolver         = capacityResolver ?? throw new ArgumentNullException(nameof(capacityResolver));
         _playbackCapacityResolver = playbackCapacityResolver ?? ((_, _) => 0);
         _sessionLimitResolver     = sessionLimitResolver ?? ((_, _) => null);
+        _totalCapacityResolver    = totalCapacityResolver ?? ((_, _) => null);
         _logger                   = logger;
     }
 
@@ -104,26 +128,30 @@ public sealed class SlotLedger
     }
 
     /// <summary>
-    ///     The total cap <c>T</c> of a device: its hardware session limit when it has one, else batch + playback — and never
-    ///     below the batch cap, so a batch-only device keeps exactly its batch cap whatever the playback settings say.
+    ///     The total cap <c>T</c> of a device ("Max encodes"): the one the user set, else its hardware session limit, else one
+    ///     more than its library jobs (but room for its streams) — <c>max(B + 1, P)</c>, so a GPU running its library jobs takes
+    ///     one stream beside them and a second stream stops a library job instead of overcommitting the encoder. Never below
+    ///     the batch cap, so a batch-only device keeps exactly its batch cap whatever the playback settings say.
     /// </summary>
     /// <param name="batchCapacity"> <c>B</c>. </param>
     /// <param name="playbackCapacity"> <c>P</c>. </param>
     /// <param name="sessionLimit"> The device's hardware session limit, if any. </param>
-    public static int TotalCapacity(int batchCapacity, int playbackCapacity, int? sessionLimit)
+    /// <param name="maxEncodes"> The user's Max encodes, if set. </param>
+    public static int TotalCapacity(int batchCapacity, int playbackCapacity, int? sessionLimit, int? maxEncodes = null)
     {
         var batch    = Math.Max(0, batchCapacity);
         var playback = Math.Max(0, playbackCapacity);
-        return Math.Max(batch, sessionLimit ?? batch + playback);
+        return Math.Max(batch, maxEncodes ?? sessionLimit ?? Math.Max(batch + 1, playback));
     }
 
     /// <summary> <c>T</c> of (node, device) from the injected resolvers (diagnostics and the admin node mix). </summary>
     /// <param name="nodeId"> Node id. </param>
     /// <param name="deviceId"> Device id. </param>
     public int TotalDeviceCapacity(string nodeId, string deviceId)
-        => string.IsNullOrEmpty(nodeId) || string.IsNullOrEmpty(deviceId)
-            ? 0
-            : TotalCapacity(_capacityResolver(nodeId, deviceId), _playbackCapacityResolver(nodeId, deviceId), _sessionLimitResolver(nodeId, deviceId));
+        => string.IsNullOrEmpty(nodeId) || string.IsNullOrEmpty(deviceId) ? 0 : TotalUnlocked(nodeId, deviceId, _capacityResolver(nodeId, deviceId));
+
+    private int TotalUnlocked(string nodeId, string deviceId, int batch)
+        => TotalCapacity(batch, _playbackCapacityResolver(nodeId, deviceId), _sessionLimitResolver(nodeId, deviceId), _totalCapacityResolver(nodeId, deviceId));
 
     /// <summary>
     ///     The hardware session limit of (node, device) from the injected resolver, or null when the
@@ -189,10 +217,11 @@ public sealed class SlotLedger
                 int capacity = _capacityResolver(nodeId, deviceId);
                 if (capacity <= 0) return false;
                 if (usedBatch >= capacity) return false;
-                if (usedPlayback > 0)
+                var streams = Math.Max(usedPlayback, HeldPlaybackUnlocked(nodeId, deviceId, usedPlayback));
+                if (streams > 0)
                 {
-                    int total = TotalCapacity(capacity, _playbackCapacityResolver(nodeId, deviceId), _sessionLimitResolver(nodeId, deviceId));
-                    if (usedBatch + usedPlayback >= total) return false;
+                    int total = TotalUnlocked(nodeId, deviceId, capacity);
+                    if (usedBatch + streams >= total) return false;
                 }
             }
             else
@@ -200,8 +229,13 @@ public sealed class SlotLedger
                 int playback = _playbackCapacityResolver(nodeId, deviceId);
                 if (playback <= 0) return false;
                 if (usedPlayback >= playback) return false;
-                int total = TotalCapacity(_capacityResolver(nodeId, deviceId), playback, _sessionLimitResolver(nodeId, deviceId));
+                int total = TotalUnlocked(nodeId, deviceId, _capacityResolver(nodeId, deviceId));
                 if (usedBatch + usedPlayback >= total) return false;
+                if (_holds.TryGetValue((nodeId, deviceId), out var hold))
+                {
+                    hold.LastPlayback = Clock();
+                    hold.Peak = Math.Max(hold.Peak, usedPlayback + 1);
+                }
             }
 
             var now = DateTime.UtcNow;
@@ -309,10 +343,55 @@ public sealed class SlotLedger
     {
         if (string.IsNullOrEmpty(nodeId) || string.IsNullOrEmpty(deviceId)) return 0;
         var (usedBatch, usedPlayback) = CountUsedUnlocked(nodeId, deviceId);
-        if (usedPlayback == 0) return usedBatch;
+        int streams;
+        lock (_writeLock) streams = Math.Max(usedPlayback, HeldPlaybackUnlocked(nodeId, deviceId, usedPlayback));
+        if (streams == 0) return usedBatch;
         int batch = Math.Max(0, _capacityResolver(nodeId, deviceId));
-        int total = TotalCapacity(batch, _playbackCapacityResolver(nodeId, deviceId), _sessionLimitResolver(nodeId, deviceId));
-        return Math.Max(usedBatch, usedBatch + usedPlayback - (total - batch));
+        int total = TotalUnlocked(nodeId, deviceId, batch);
+        return Math.Max(usedBatch, usedBatch + streams - (total - batch));
+    }
+
+    /******************************************************************
+     *  Streams first
+     ******************************************************************/
+
+    /// <summary>
+    ///     A stream took this device from a library job: until no stream has booked it for <paramref name="quiet"/>, batch counts
+    ///     the device's playback at its peak since (<paramref name="streams"/> now), so the slot the stopped job gave up is not
+    ///     handed back to library work between two chunks of the same stream — the stopped job does not restart here while the
+    ///     streams hold the device. Library jobs still take slots the streams never needed.
+    /// </summary>
+    /// <param name="nodeId"> Node id. </param>
+    /// <param name="deviceId"> Device id. </param>
+    /// <param name="streams"> Streams the device holds now (counting the one it was freed for). </param>
+    /// <param name="quiet"> How long after its last chunk the hold ends. </param>
+    public void HoldForPlayback(string nodeId, string deviceId, int streams, TimeSpan quiet)
+    {
+        if (string.IsNullOrEmpty(nodeId) || string.IsNullOrEmpty(deviceId)) return;
+        lock (_writeLock)
+        {
+            if (!_holds.TryGetValue((nodeId, deviceId), out var hold)) _holds[(nodeId, deviceId)] = hold = new PlaybackHold();
+            hold.Peak = Math.Max(hold.Peak, Math.Max(1, streams));
+            hold.LastPlayback = Clock();
+            hold.Quiet = quiet;
+        }
+    }
+
+    /// <summary> Whether streams hold (node, device) now (<see cref="HoldForPlayback"/>). </summary>
+    /// <param name="nodeId"> Node id. </param>
+    /// <param name="deviceId"> Device id. </param>
+    public bool IsHeldForPlayback(string nodeId, string deviceId)
+    {
+        lock (_writeLock) return HeldPlaybackUnlocked(nodeId, deviceId, CountUsedUnlocked(nodeId, deviceId).Playback) > 0;
+    }
+
+    /// <summary> The held playback peak of (node, device), 0 when no hold is live (an expired one is dropped). Under the write lock. </summary>
+    private int HeldPlaybackUnlocked(string nodeId, string deviceId, int usedPlayback)
+    {
+        if (_holds.Count == 0 || !_holds.TryGetValue((nodeId, deviceId), out var hold)) return 0;
+        if (usedPlayback > 0 || Clock() - hold.LastPlayback < hold.Quiet) return hold.Peak;
+        _holds.Remove((nodeId, deviceId));
+        return 0;
     }
 
     /// <summary> Raw count of <paramref name="slotClass"/> reservations on (node, device) (playback placement, admin). </summary>

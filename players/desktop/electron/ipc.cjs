@@ -7,7 +7,7 @@
 // so structured errors survive the IPC boundary; the preload turns the latter into a rejection.
 
 const { ShellError, toPlainError } = require('./errors.cjs');
-const { trustedSender, trailerUrl } = require('./security.cjs');
+const { trustedSender, trailerUrl, creditUrl } = require('./security.cjs');
 const { isRect } = require('./trailer.cjs');
 const { PROFILE_KEY } = require('./auth.cjs');
 
@@ -27,6 +27,7 @@ const CHANNELS = Object.freeze({
   prefsSet: 'snacks:prefs-set',
   setFullscreen: 'snacks:set-fullscreen',
   openTrailer: 'snacks:open-trailer',
+  openCredit: 'snacks:open-credit',
   setTrailerBounds: 'snacks:trailer-bounds',
   closeTrailer: 'snacks:trailer-close',
   secureStorageMode: 'snacks:secure-storage-mode',
@@ -180,6 +181,13 @@ function registerIpc({ ipcMain, getWindow, accounts, prefs, flush, setFullscreen
     if (!isRect(rect)) throw bad('Trailer bounds must be { x, y, width, height }.');
     if (!trailer) throw new ShellError('unavailable', 'Trailers can only open in the browser here.');
     try { trailer.open(key, rect); } catch { throw new ShellError('unavailable', "The trailer couldn't open here."); }
+  });
+  // A music credit's source page (a Wikipedia article, a Commons file page, a fanart.tv artist page) in the system
+  // browser; any other URL is refused here (security.cjs creditUrl).
+  handle(CHANNELS.openCredit, async value => {
+    let url;
+    try { url = creditUrl(value); } catch { throw bad('This link is not available.'); }
+    await openExternal(url);
   });
   handle(CHANNELS.setTrailerBounds, rect => {
     if (!isRect(rect)) throw bad('Trailer bounds must be { x, y, width, height }.');

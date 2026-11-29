@@ -80,6 +80,7 @@ const shell = Object.freeze({
   openTrailer: (youtubeKey, stage) => (stage === undefined
     ? invoke('snacks:open-trailer', youtubeKey)
     : invoke('snacks:open-trailer', youtubeKey, rect(stage))),
+  openCredit: url => invoke('snacks:open-credit', typeof url === 'string' ? url : ''),
   setTrailerBounds: stage => invoke('snacks:trailer-bounds', rect(stage)),
   closeTrailer: () => invoke('snacks:trailer-close'),
   secureStorageMode: () => invoke('snacks:secure-storage-mode'),

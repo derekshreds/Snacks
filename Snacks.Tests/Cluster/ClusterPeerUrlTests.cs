@@ -35,6 +35,42 @@ public sealed class ClusterPeerUrlTests
         uri.Port.Should().Be(6767);
     }
 
+    [Theory]
+    [InlineData(false, "192.168.1.5", 6767, "http://192.168.1.5:6767/")]
+    [InlineData(true, "192.168.1.5", 8443, "https://192.168.1.5:8443/")]
+    [InlineData(false, "2001:db8::5", 6767, "http://[2001:db8::5]:6767/")]
+    [InlineData(true, "nas.local", 6767, "https://nas.local:6767/")]
+    [InlineData(false, " 10.0.0.2 ", 6767, "http://10.0.0.2:6767/")]
+    [InlineData(false, "", 6767, null)]
+    [InlineData(false, null, 6767, null)]
+    [InlineData(false, "unknown", 6767, null)]
+    [InlineData(false, "0.0.0.0", 6767, null)]
+    [InlineData(false, "::", 6767, null)]
+    [InlineData(false, "192.168.1.5", 0, null)]
+    [InlineData(false, "192.168.1.5", 70000, null)]
+    [InlineData(false, "evil.example/@x", 6767, null)]
+    public void A_node_card_links_to_the_nodes_web_ui_only_at_a_known_address(bool https, string? host, int port, string? expected)
+        => ClusterPeerUrl.WebUrl(https, host, port).Should().Be(expected);
+
+    [Fact]
+    public void Node_links_name_every_other_node_with_a_known_address_and_never_this_one()
+    {
+        var config = new ClusterConfig { NodeId = "self", UseHttps = true };
+        var links = Snacks.Controllers.ClusterAdminController.NodeLinks(
+        [
+            new ClusterNode { NodeId = "self", IpAddress = "10.0.0.1", Port = 6767 },
+            new ClusterNode { NodeId = "node-a", IpAddress = "10.0.0.2", Port = 6767 },
+            new ClusterNode { NodeId = "node-b", IpAddress = "fd00::2", Port = 7000 },
+            new ClusterNode { NodeId = "node-c", IpAddress = "", Port = 6767 },
+        ], config);
+
+        links.Should().BeEquivalentTo(new Dictionary<string, string>
+        {
+            ["node-a"] = "https://10.0.0.2:6767/",
+            ["node-b"] = "https://[fd00::2]:7000/",
+        });
+    }
+
     [Fact]
     public void A_missing_port_is_written_as_nothing_as_before()
         => ClusterPeerUrl.Base(false, "192.168.1.5", null).Should().Be("http://192.168.1.5:");

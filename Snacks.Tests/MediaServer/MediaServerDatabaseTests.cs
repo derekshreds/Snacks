@@ -32,7 +32,10 @@ public sealed class MediaServerDatabaseTests : IDisposable
         using var context = _db.CreateContext();
 
         context.Database.GetPendingMigrations().Should().BeEmpty();
-        context.Database.GetAppliedMigrations().Should().ContainSingle().Which.Should().EndWith("_InitialCreate");
+        var applied = context.Database.GetAppliedMigrations().ToList();
+        applied.Should().Equal(context.Database.GetMigrations(), "the whole chain applies, in order");
+        applied.First().Should().EndWith("_InitialCreate");
+        applied.Should().Contain(m => m.EndsWith("_AddMusicMetadataColumns", StringComparison.Ordinal));
 
         var tables = Query(context, "SELECT name FROM sqlite_master WHERE type = 'table'");
         tables.Should().Contain(new[]
@@ -49,6 +52,49 @@ public sealed class MediaServerDatabaseTests : IDisposable
 
         Query(context, "PRAGMA foreign_key_check").Should().BeEmpty();
         Query(context, "PRAGMA integrity_check").Should().Equal("ok");
+    }
+
+    [Fact]
+    public void A_database_made_by_InitialCreate_upgrades_to_the_music_columns_with_its_rows_intact()
+    {
+        var directory = Directory.CreateTempSubdirectory("snacks-msdb-upgrade-").FullName;
+        try
+        {
+            var options = new DbContextOptionsBuilder<MediaServerDbContext>()
+                .UseSqlite($"Data Source={Path.Combine(directory, "mediaserver.db")};Pooling=False").Options;
+            using (var context = new MediaServerDbContext(options))
+            {
+                var initial = context.Database.GetMigrations().First();
+                initial.Should().EndWith("_InitialCreate");
+                context.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>().Migrate(initial);
+                Query(context, "SELECT name FROM pragma_table_info('CatalogItems') WHERE name IN ('MusicBrainzMatchId', 'CreditsJson')").Should().BeEmpty();
+                context.Database.ExecuteSqlRaw("""
+                    INSERT INTO "CatalogItems" ("Type", "Title", "SortTitle", "NormalizedTitle", "RatingSystem", "MatchState", "MatchLocked", "MatchAttempts",
+                                                "MatchIssue", "IsAvailable", "LeafCount", "BadgesMask", "AddedAt", "UpdatedAt", "IdentityKey", "MusicBrainzId")
+                    VALUES ('artist', 'Kept Artist', 'kept artist', 'kept artist', 'none', 'local', 0, 0, 'none', 1, 3, 0,
+                            '2026-11-01 00:00:00', '2026-11-01 00:00:00', 'artist:name:kept', NULL);
+                    """);
+            }
+
+            using (var context = new MediaServerDbContext(options))
+            {
+                context.Database.Migrate();
+                context.Database.GetPendingMigrations().Should().BeEmpty();
+                Query(context, "SELECT name FROM pragma_table_info('CatalogItems') WHERE name IN ('MusicBrainzMatchId', 'CreditsJson') ORDER BY name")
+                    .Should().Equal("CreditsJson", "MusicBrainzMatchId");
+                var row = context.CatalogItems.AsNoTracking().Single();
+                row.Title.Should().Be("Kept Artist");
+                row.IdentityKey.Should().Be("artist:name:kept");
+                row.LeafCount.Should().Be(3);
+                row.MusicBrainzMatchId.Should().BeNull();
+                row.CreditsJson.Should().BeNull();
+                Query(context, "PRAGMA integrity_check").Should().Equal("ok");
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); } catch (IOException) { /* best effort */ }
+        }
     }
 
     [Fact]

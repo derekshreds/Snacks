@@ -9,10 +9,10 @@ public enum MetadataProviderState
     /// <summary> A provider is available. </summary>
     Ready,
 
-    /// <summary> TMDB is switched off under Settings → Integrations (and demo mode is off). </summary>
+    /// <summary> The media server's "Fetch titles and artwork from TMDB" setting is off (and demo mode is off). </summary>
     Disabled,
 
-    /// <summary> TMDB is on but has no usable key. </summary>
+    /// <summary> The key entered under Settings → Connections → TMDb cannot be sent (or no built-in token is in effect). </summary>
     NotConfigured,
 
     /// <summary> TMDB rejected the current key (401/403). </summary>
@@ -45,7 +45,7 @@ public interface IMetadataProviderSelector
 ///     <list type="number">
 ///         <item><c>SNACKS_DEMO_MODE=1</c> → <see cref="FixtureMetadataProvider"/> over <c>SNACKS_DEMO_FIXTURES</c>, even when
 ///         a TMDB key is configured. A missing fixture folder yields no provider (never the network).</item>
-///         <item>Otherwise TMDB when it is enabled with a key that was not rejected.</item>
+///         <item>Otherwise TMDB, with the user's key or Snacks' built-in token, while the media server's TMDB setting is on and the key was not rejected.</item>
 ///         <item>Otherwise no provider: items stay <c>local</c> and the admin sees <see cref="MetadataProviderSelection.Message"/>.</item>
 ///     </list>
 ///     A <see cref="MetadataProviderState.CredentialsRejected"/> selection still carries the TMDB provider (an admin
@@ -88,12 +88,13 @@ public sealed class MetadataProviderSelector : IMetadataProviderSelector
         return _tmdb.Availability switch
         {
             TmdbAvailability.Ready => new(_tmdb, MetadataProviderState.Ready, "Metadata comes from TMDB.", false),
-            TmdbAvailability.Disabled => new(null, MetadataProviderState.Disabled,
-                "TMDB is turned off under Settings → Integrations, so titles keep the names from their folders and files.", false),
+            TmdbAvailability.Disabled => new(null, MetadataProviderState.Disabled, TmdbMetadataProvider.TurnedOffMessage, false),
             TmdbAvailability.NotConfigured => new(null, MetadataProviderState.NotConfigured,
-                "Add a TMDB API key under Settings → Integrations to match titles and fetch artwork.", false),
+                "The TMDB key under Settings → Connections → TMDb can't be used. Fix it, or clear it to use Snacks' built-in TMDB key.", false),
             _ => new(_tmdb, MetadataProviderState.CredentialsRejected,
-                "TMDB rejected the API key under Settings → Integrations; matching is paused until it is fixed.", false),
+                _tmdb.UsesBuiltInCredential
+                    ? TmdbMetadataProvider.BuiltInRejectedMessage
+                    : "TMDB rejected the API key under Settings → Integrations; matching is paused until it is fixed.", false),
         };
     }
 

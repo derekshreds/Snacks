@@ -15,7 +15,7 @@ namespace Snacks.MediaServer.Data.Migrations
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
-            modelBuilder.HasAnnotation("ProductVersion", "10.0.10");
+            modelBuilder.HasAnnotation("ProductVersion", "10.0.13");
 
             modelBuilder.Entity("Snacks.MediaServer.Data.CatalogItem", b =>
                 {
@@ -64,6 +64,10 @@ namespace Snacks.MediaServer.Data.Migrations
 
                     b.Property<string>("ContentRating")
                         .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CreditsJson")
+                        .HasMaxLength(2048)
                         .HasColumnType("TEXT");
 
                     b.Property<int?>("DefaultFileId")
@@ -130,6 +134,10 @@ namespace Snacks.MediaServer.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<string>("MusicBrainzId")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("MusicBrainzMatchId")
                         .HasMaxLength(64)
                         .HasColumnType("TEXT");
 

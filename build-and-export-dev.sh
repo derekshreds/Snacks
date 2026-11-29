@@ -32,7 +32,9 @@ echo
 
 # Docker Desktop's disk grows on the Mac a while after a build writes, so check the room before starting.
 if [[ "$(uname -s)" == "Darwin" ]]; then
-    free_gb=$(df -g / | awk 'NR==2 {print $4}')
+    # df -Pk works with both macOS's df and GNU coreutils' df (which has no -g).
+    free_gb=$(df -Pk / 2>/dev/null | awk 'NR==2 {printf "%d", $4 / 1048576}')
+    [[ -n "$free_gb" ]] || { echo "ERROR: could not read the free disk space." >&2; exit 1; }
     if (( free_gb < NEED_GB )); then
         echo "ERROR: only ${free_gb} GB free; building $PLATFORMS needs about ${NEED_GB} GB. Free some space first." >&2
         exit 1

@@ -958,4 +958,198 @@ public sealed class ClusterPlacementTests : IDisposable
         cluster.AddNode("node-burner", encoders, tweak: a => a.BurnInFormats = ["pgs", "vobsub"]);
         cluster.Placement.MayBurnIn(rung).Should().BeTrue("a reachable compatible burner");
     }
+
+    /******************************************************************
+     *  Streams first
+     ******************************************************************/
+
+    /// <summary>
+    ///     This host's GPU (apple) runs two library jobs beside one stream: with Max encodes 3 (two library jobs + 1) it is
+    ///     full, so the next stream needs a library job stopped.
+    /// </summary>
+    private PlacementCluster FullLocalGpu(string name, FakeStreamPreemption preemption, out ChunkPlacementResult firstStream)
+    {
+        var cluster = new PlacementCluster(Path.Combine(_work, name), localCap: 2,
+                                           libraryJobs: (node, device) => device == "apple" ? 2 : device == "cpu" ? 1 : 0, preemption: preemption);
+        cluster.Ledger.TryReserve(MasterId, "apple", "job-a", "a.mkv").Should().BeTrue();
+        cluster.Ledger.TryReserve(MasterId, "apple", "job-b", "b.mkv").Should().BeTrue();
+        preemption.Progress["job-a"] = 40;
+        preemption.Progress["job-b"] = 10;
+        firstStream = cluster.Place(Pinned(), urgent: true, mayPreempt: true);
+        firstStream.Placement.Should().NotBeNull("one stream fits beside two library jobs");
+        preemption.Stopped.Should().BeEmpty("a free slot needs no stop");
+        cluster.Ledger.TotalDeviceCapacity(MasterId, "apple").Should().Be(3);
+        return cluster;
+    }
+
+    [Fact]
+    public void A_stream_stops_the_library_job_with_the_least_progress_when_the_gpu_is_full()
+    {
+        var preemption = new FakeStreamPreemption();
+        var cluster = FullLocalGpu("sf-least", preemption, out _);
+
+        var second = cluster.Place(Pinned(), urgent: true, mayPreempt: true);
+
+        second.Placement.Should().NotBeNull();
+        second.Placement!.ClusterDevice.Should().Be("apple");
+        preemption.Stopped.Should().Equal(["job-b"], "10 % loses less work than 40 %");
+        cluster.Ledger.Contains("job-b").Should().BeFalse("its slot went to the stream");
+        cluster.Ledger.Contains("job-a").Should().BeTrue();
+        cluster.Ledger.UsedDeviceSlots(MasterId, "apple", SlotClass.Playback).Should().Be(2);
+    }
+
+    [Fact]
+    public void A_stopped_jobs_slot_stays_with_the_streams_until_they_leave()
+    {
+        var preemption = new FakeStreamPreemption();
+        var cluster = FullLocalGpu("sf-hold", preemption, out var first);
+        var second = cluster.Place(Pinned(), urgent: true, mayPreempt: true);
+        second.Placement.Should().NotBeNull();
+
+        // Between two chunks of the same streams the device holds their slots: the stopped job does not restart here.
+        cluster.Placement.Release(first.Placement!);
+        cluster.Placement.Release(second.Placement!);
+        cluster.Ledger.TryReserve(MasterId, "apple", "job-b", "b.mkv").Should().BeFalse("the streams hold the device");
+        cluster.Ledger.UsedDeviceSlots(MasterId, "apple").Should().Be(2, "batch dispatch sees the device full");
+        cluster.Now += TimeSpan.FromSeconds(90);
+        cluster.Ledger.TryReserve(MasterId, "apple", "job-b", "b.mkv").Should().BeFalse("still within the quiet period");
+
+        cluster.Now += TimeSpan.FromMinutes(1);
+        cluster.Ledger.TryReserve(MasterId, "apple", "job-b", "b.mkv").Should().BeTrue("no stream used it for two minutes: library work returns");
+    }
+
+    [Fact]
+    public void A_free_gpu_slot_anywhere_is_used_before_a_library_job_is_stopped()
+    {
+        var preemption = new FakeStreamPreemption();
+        var cluster = FullLocalGpu("sf-free", preemption, out _);
+        cluster.AddNode("node-n", [Encoder(PlaybackEncoders.NvencH264)]);
+
+        var second = cluster.Place(Open(), urgent: true, mayPreempt: true);
+
+        second.Placement!.NodeId.Should().Be("node-n");
+        preemption.Stopped.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Streams_stop_a_library_job_on_a_gpu_before_falling_back_to_the_cpu()
+    {
+        var preemption = new FakeStreamPreemption();
+        var cluster = FullLocalGpu("sf-cpu", preemption, out _);
+        cluster.AddNode("node-c", [Encoder(PlaybackEncoders.Libx264, speed: 20)]);
+
+        var lower = cluster.Place(Open(), mayPreempt: false);
+        lower.Placement!.NodeId.Should().Be("node-c", "a lower rung's encode-ahead stops nothing: it takes the CPU");
+        preemption.Stopped.Should().BeEmpty();
+        cluster.Placement.Release(lower.Placement!);
+
+        var needed = cluster.Place(Open(), urgent: true, mayPreempt: true);
+        needed.Placement!.NodeId.Should().BeNull("the GPU, even with a faster CPU node free");
+        needed.Placement.ClusterDevice.Should().Be("apple");
+        preemption.Stopped.Should().Equal(["job-b"]);
+    }
+
+    [Fact]
+    public void Finishing_or_busy_library_jobs_are_never_stopped()
+    {
+        var preemption = new FakeStreamPreemption();
+        var cluster = FullLocalGpu("sf-guard", preemption, out _);
+        preemption.Progress["job-a"] = 95;                     // nearly done
+        preemption.Progress.Remove("job-b");                   // uploading, muxing or placing: the transcoder says no
+
+        var second = cluster.Place(Pinned(), urgent: true, mayPreempt: true);
+
+        second.Placement.Should().BeNull();
+        second.Full.Should().BeTrue("a producer exists; it is busy");
+        preemption.Stopped.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_gpu_full_of_streams_stops_no_library_job()
+    {
+        var preemption = new FakeStreamPreemption();
+        var cluster = new PlacementCluster(Path.Combine(_work, "sf-streams"), localCap: 1,
+                                           libraryJobs: (node, device) => device == "apple" ? 2 : 0, preemption: preemption);
+        cluster.Ledger.TryReserve(MasterId, "apple", "job-a", "a.mkv").Should().BeTrue();
+        preemption.Progress["job-a"] = 5;
+        cluster.Place(Pinned(), urgent: true, mayPreempt: true).Placement.Should().NotBeNull();
+
+        cluster.Place(Pinned(), urgent: true, mayPreempt: true).Placement.Should().BeNull("Streams is 1: a stopped library job frees nothing for it");
+        preemption.Stopped.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_device_has_at_most_one_library_job_stopped_per_interval()
+    {
+        var preemption = new FakeStreamPreemption();
+        var cluster = new PlacementCluster(Path.Combine(_work, "sf-rate"), localCap: 3,
+                                           libraryJobs: (node, device) => device == "apple" ? 3 : 0, preemption: preemption)
+        {
+            MaxEncodes = (node, device) => device == "apple" ? 4 : null,
+        };
+        foreach (var (job, progress) in new[] { ("job-a", 30), ("job-b", 20), ("job-c", 60) })
+        {
+            cluster.Ledger.TryReserve(MasterId, "apple", job, job).Should().BeTrue();
+            preemption.Progress[job] = progress;
+        }
+        ChunkPlacementResult Stream()
+            => cluster.Placement.TryPlace(new ChunkPlacementRequest(ChunkWork.NewId(), Pinned(), 0, 8, true, "1080-h264-sdr", 3, MayPreempt: true));
+        Stream().Placement.Should().NotBeNull("3 library jobs + 1 stream = Max encodes 4");
+
+        Stream().Placement.Should().NotBeNull();
+        preemption.Stopped.Should().Equal(["job-b"]);
+        Stream().Placement.Should().BeNull("one stop per device per interval");
+        preemption.Stopped.Should().Equal(["job-b"]);
+
+        cluster.Now += cluster.Options.PreemptionInterval;
+        Stream().Placement.Should().NotBeNull();
+        preemption.Stopped.Should().Equal(["job-b", "job-a"]);
+    }
+
+    [Fact]
+    public void On_a_device_with_a_hardware_session_limit_the_stream_waits_for_the_stopped_job()
+    {
+        var preemption = new FakeStreamPreemption();
+        var cluster = FullLocalGpu("sf-session", preemption, out _);
+        cluster.SessionLimit = (node, device) => device == "apple" ? 3 : null;
+
+        var waiting = cluster.Place(Pinned(), urgent: true, mayPreempt: true);
+
+        waiting.Placement.Should().BeNull("NVENC-style limits: no session beside the closing one");
+        waiting.Full.Should().BeTrue();
+        preemption.Stopped.Should().Equal(["job-b"]);
+        cluster.Ledger.Contains("job-b").Should().BeTrue("its row goes when the job has stopped");
+        cluster.Place(Pinned(), urgent: true, mayPreempt: true).Placement.Should().BeNull("still waiting: no second stop");
+        preemption.Stopped.Should().Equal(["job-b"]);
+
+        cluster.Ledger.Release("job-b", ReleaseReason.Completed);                 // the job's ffmpeg exited
+        cluster.Ledger.TryReserve(MasterId, "apple", "job-x", "x.mkv").Should().BeFalse("the freed slot waits for the stream");
+        cluster.Place(Pinned(), urgent: true, mayPreempt: true).Placement!.ClusterDevice.Should().Be("apple");
+    }
+
+    [Fact]
+    public void The_least_progressed_library_job_on_any_suitable_gpu_is_stopped_on_a_node_too()
+    {
+        var preemption = new FakeStreamPreemption();
+        var cluster = new PlacementCluster(Path.Combine(_work, "sf-remote"), localCap: 2,
+                                           libraryJobs: (node, device) => device is "apple" or "nvidia" ? 2 : 0, preemption: preemption);
+        cluster.AddNode("node-n", [Encoder(PlaybackEncoders.NvencH264)], slots: 2);
+        foreach (var (node, device, job, progress) in new[]
+                 {
+                     (MasterId, "apple", "job-a", 30), (MasterId, "apple", "job-b", 25), ("node-n", "nvidia", "job-n1", 50), ("node-n", "nvidia", "job-n2", 12),
+                 })
+        {
+            cluster.Ledger.TryReserve(node, device, job, job).Should().BeTrue();
+            preemption.Progress[job] = progress;
+        }
+        cluster.Place(Pinned(), urgent: true, mayPreempt: true).Placement!.NodeId.Should().BeNull("this host's GPU has one slot left");
+        cluster.Place(Open(), urgent: true, mayPreempt: true).Placement!.NodeId.Should().Be("node-n", "the node's GPU has one slot left");
+        preemption.Stopped.Should().BeEmpty();
+
+        var third = cluster.Place(Open(), urgent: true, mayPreempt: true);
+
+        third.Placement!.NodeId.Should().Be("node-n");
+        preemption.Stopped.Should().Equal(["job-n2"], "12 % on the node is the least progress anywhere");
+        cluster.Ledger.Contains("job-n2").Should().BeFalse();
+    }
 }

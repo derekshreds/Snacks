@@ -38,6 +38,24 @@ function trailerUrl(videoId) {
   return 'https://www.youtube.com/watch?v=' + videoId;
 }
 
+// The pages a music credit links to, opened in the system browser (licences ask for a link to the source): a Wikipedia
+// article (https://<lang>.wikipedia.org/wiki/…), a Wikimedia Commons file page (https://commons.wikimedia.org/wiki/File:…)
+// or a fanart.tv artist page (https://fanart.tv/artist/<MusicBrainz id>). Nothing else: no other host, scheme, port,
+// credentials, query or fragment. Returns the canonical URL.
+function creditUrl(value) {
+  if (typeof value !== 'string' || !value || value.length > 2048 || /[\s\\]/.test(value)) throw new Error('Invalid credit link.');
+  let url;
+  try { url = new URL(value); } catch { throw new Error('Invalid credit link.'); }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port || url.search || url.hash) throw new Error('Invalid credit link.');
+  const path = url.pathname;
+  // (An article title may hold a slash: https://en.wikipedia.org/wiki/AC/DC. The parser already removed dot segments.)
+  const ok = (/^[a-z]{2,3}(-[a-z]+)?\.wikipedia\.org$/.test(url.hostname) && /^\/wiki\/.+$/.test(path))
+    || (url.hostname === 'commons.wikimedia.org' && /^\/wiki\/File:[^/]+$/.test(path))
+    || (url.hostname === 'fanart.tv' && /^\/artist\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(path));
+  if (!ok) throw new Error('Invalid credit link.');
+  return url.href;
+}
+
 // Server address rules (ported from PlayerSecurity.NormalizeServerUrl): http/https only, host
 // required, no credentials, query or fragment, ≤ 2048 characters. Returns the canonical base
 // URL with a trailing slash (a reverse-proxy sub-path is kept).
@@ -120,6 +138,6 @@ function applyWindowLockdown(window) {
 }
 
 module.exports = {
-  APP_ORIGIN, isAppUrl, isAppDocumentUrl, trustedSender, trailerUrl, normalizeServerUrl, isLoopbackServer,
+  APP_ORIGIN, isAppUrl, isAppDocumentUrl, trustedSender, trailerUrl, creditUrl, normalizeServerUrl, isLoopbackServer,
   debuggingSwitches, applySessionLockdown, applyWindowLockdown,
 };

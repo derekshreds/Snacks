@@ -130,8 +130,8 @@ export const mediaServerApi = {
 
     // -- Catalog & matching (same envelope rules; a transient TMDB failure is `503 capacity`) --
 
-    /** `{ matcher, counts, arr }` — live matcher state, titles per match state, Sonarr/Radarr catalogs. */
-    getCatalogStatus: () => envelopeRequest('GET', '/api/media-server/catalog/status'),
+    /** `{ matcher, counts, music, arr }` — live matcher state, titles of `type` (the list's filter) per match state, Sonarr/Radarr catalogs. */
+    getCatalogStatus: (type) => envelopeRequest('GET', `/api/media-server/catalog/status${type ? `?type=${encodeURIComponent(type)}` : ''}`),
 
     /** `{ items: [CatalogEntry], total }` for `{ state, type, libraryId, q, skip, take }`. */
     listCatalog: (filters = {}) => {
@@ -146,15 +146,20 @@ export const mediaServerApi = {
     /** One title with its files, seasons/episodes or tracks. */
     getCatalogItem: (id) => envelopeRequest('GET', `/api/media-server/catalog/items/${encodeURIComponent(id)}`),
 
-    /** TMDB search for the fix-match picker: `{ type: 'movie'|'show', q, year? }` → `{ provider, results }`. */
-    searchCatalog: ({ type, q, year }) => {
+    /** Search for the fix-match picker — TMDB for `movie`|`show`, MusicBrainz for `album`|`artist` (`artist`: an album's artist) → `{ provider, results }`. */
+    searchCatalog: ({ type, q, year, artist }) => {
         const query = new URLSearchParams({ type, q });
         if (year) query.set('year', String(year));
+        if (artist) query.set('artist', artist);
         return envelopeRequest('GET', `/api/media-server/catalog/search?${query}`);
     },
 
-    /** Fix match: binds the title to a TMDB id (manual, locked); resolves `{ item, mergedInto, message }`. */
-    matchCatalogItem: (id, tmdbId) => envelopeRequest('POST', `/api/media-server/catalog/items/${encodeURIComponent(id)}/match`, { tmdbId }),
+    /** Fix match: binds the title to a TMDB id, or an artist or album to `{ musicBrainzId }` (manual, locked); resolves `{ item, mergedInto, message }`. */
+    matchCatalogItem: (id, target) => envelopeRequest('POST', `/api/media-server/catalog/items/${encodeURIComponent(id)}/match`,
+        typeof target === 'object' && target !== null ? target : { tmdbId: target }),
+
+    /** Unmatch an artist or album: removes what was fetched online and keeps it as it is; resolves `{ item, message }`. */
+    unmatchCatalogItem: (id) => envelopeRequest('POST', `/api/media-server/catalog/items/${encodeURIComponent(id)}/unmatch`, {}),
 
     /** Splits one file off a movie, episode or track; resolves `{ item, message }` (the item the file now belongs to). */
     splitCatalogItem: (id, body) => envelopeRequest('POST', `/api/media-server/catalog/items/${encodeURIComponent(id)}/split`, body),

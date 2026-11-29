@@ -352,7 +352,7 @@ internal sealed partial class PlaybackScheduler
         if (!job.Urgent && _jobs.Any(j => (j.Status == JobStatus.Running || (j.Status == JobStatus.Queued && j.PreemptionVictim is { Status: JobStatus.Running })) && FirstChunkLocked(j)
                                           && SameSession(j, job))) return false;
         var request = new ChunkPlacementRequest(job.Id, job.Primary.Descriptor, job.Work.Start, job.Work.End, job.Urgent, job.Origin?.SourceClass,
-                                                Math.Max(1, limits.TranscodeJobs));
+                                                Math.Max(1, limits.TranscodeJobs), MayPreempt: job.Urgent);
         // A request placement could not place stands for every queued chunk of its class this tick (no slot frees within one);
         // the yields, preemptions and fast answers below still run per chunk.
         var memo = Placement!.PlacementClass(request);

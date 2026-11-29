@@ -453,7 +453,9 @@ public class TranscodingService
         workItem.VideoRuleName     = plan.RuleName;
         workItem.VideoProfileName  = plan.ProfileName;
         workItem.VideoEncoderName  = plan.ExplicitEncoder;
-        workItem.WaitReason        = plan.BlockingReason;
+        // A job stopped for a stream keeps saying so until it is dispatched again (dispatch clears it).
+        workItem.WaitReason        = plan.BlockingReason
+                                     ?? (workItem.WaitReason == StreamPreemption.Reason ? workItem.WaitReason : null);
     }
 
     /// <summary>
@@ -513,13 +515,18 @@ public class TranscodingService
     ///     Test seam: registers a bare active-job entry so the orphan-reservation
     ///     reaper tests can simulate a running encode without spawning one.
     /// </summary>
-    internal void RegisterActiveLocalJobForTest(WorkItem item, string deviceId)
+    internal void RegisterActiveLocalJobForTest(WorkItem item, string deviceId, Process? process = null)
         => _activeLocalJobs[item.Id] = new ActiveLocalJob
         {
             Item     = item,
             Cts      = new CancellationTokenSource(),
             DeviceId = deviceId,
+            Process  = process,
         };
+
+    /// <summary> Test seam: the token of a registered active job (whether a stop cancelled it). </summary>
+    internal CancellationToken ActiveLocalJobTokenForTest(string jobId)
+        => _activeLocalJobs.TryGetValue(jobId, out var active) ? active.Cts.Token : CancellationToken.None;
 
     /// <summary>
     ///     Test seam: injects the detected-device list, which production code only
@@ -3256,6 +3263,10 @@ public class TranscodingService
                             finally
                             {
                                 capturedVideoLedger?.Release(capturedVideoItem.Id, ReleaseReason.Completed);
+                                // Stopped for a stream: requeued only now, after its own release — the same id
+                                // re-dispatched earlier would have had its new slot released here.
+                                if (_preemptedLocal.TryRemove(capturedVideoItem.Id, out _))
+                                    await RequeuePreemptedLocalAsync(capturedVideoItem);
                                 WakeScheduler();
                             }
                         });
@@ -3701,6 +3712,9 @@ public class TranscodingService
                 try { await watchdogTask; } catch { }
             }
 
+            // Stopped for a stream just as it finished: its result stands and it is not requeued.
+            _preemptedLocal.TryRemove(workItem.Id, out _);
+
             // ConvertVideoAsync's internal fail paths (e.g. truncation detection) call
             // MarkWorkItemFailed and return without throwing. Don't overwrite Failed status
             // with Completed in that case.
@@ -3750,8 +3764,13 @@ public class TranscodingService
             var outputPath = GetOutputPath(workItem, options);
             try { await _fileService.FileDeleteAsync(outputPath); } catch { }
 
-            if (watchdogFired)
+            if (watchdogFired && !_preemptedLocal.ContainsKey(workItem.Id))
                 await RecordWatchdogFailureAsync(workItem);
+        }
+        catch (Exception ex) when (_preemptedLocal.ContainsKey(workItem.Id))
+        {
+            // Stopped for a stream: whatever the stop broke is not a failure (the dispatcher requeues it).
+            Log.Information($"Streams first: {workItem.FileName} ended while stopping for a stream ({ex.Message})");
         }
         catch (Exception ex)
         {
@@ -3771,6 +3790,133 @@ public class TranscodingService
         }
 
         await _hubContext.Clients.All.SendAsync("WorkItemUpdated", workItem);
+    }
+
+    /******************************************************************
+     *  Streams first
+     ******************************************************************/
+
+    /// <summary>
+    ///     Local video jobs stopped to free their encoder for a stream: the dispatcher requeues each once its job task has
+    ///     unwound (<see cref="RequeuePreemptedLocalAsync"/>); none counts as failed.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, byte> _preemptedLocal = new(StringComparer.Ordinal);
+
+    /// <summary>
+    ///     Whether the local job <paramref name="jobId"/> may be stopped for a stream, and its progress: a video encode whose
+    ///     ffmpeg is running (not probing, extracting or placing its output), not a mux-only pass, not already stopping.
+    ///     The caller adds the progress bound. In-memory only (called under the playback scheduler's lock).
+    /// </summary>
+    /// <param name="jobId"> The work item id (its slot-ledger row). </param>
+    /// <param name="progress"> Its encode progress (0–100). </param>
+    internal bool DescribePreemptableLocalJob(string jobId, out int progress)
+    {
+        progress = 0;
+        if (!_activeLocalJobs.TryGetValue(jobId, out var active) || _preemptedLocal.ContainsKey(jobId)) return false;
+        var item = active.Item;
+        if (item == null || item.Kind != MediaKind.Video || item.Status != WorkItemStatus.Processing || IsVideoCopyPass(item)) return false;
+        try
+        {
+            if (active.Process is not { } process || process.HasExited) return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;                                           // not started yet
+        }
+        progress = item.Progress;
+        return true;
+    }
+
+    /// <summary>
+    ///     Whether <paramref name="item"/>'s encode copies the video (a mux pass: its encoder is <c>copy</c>, set before ffmpeg
+    ///     starts) — no encoder session to free for a stream, and quick to finish. <see cref="WorkItem.ForceMux"/> is not this:
+    ///     it only marks a user-queued item, which may well re-encode.
+    /// </summary>
+    /// <param name="item"> The work item. </param>
+    internal static bool IsVideoCopyPass(WorkItem item) => string.Equals(item.VideoEncoderName, "copy", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary> Why <see cref="DescribePreemptableLocalJob"/> refuses <paramref name="jobId"/> (the "stream could stop nothing" log line). </summary>
+    /// <param name="jobId"> The work item id. </param>
+    internal string WhyNotPreemptableLocalJob(string jobId)
+    {
+        if (!_activeLocalJobs.TryGetValue(jobId, out var active)) return "it has no running local job";
+        if (_preemptedLocal.ContainsKey(jobId)) return "it is already stopping";
+        var item = active.Item;
+        if (item == null) return "it has no work item";
+        if (item.Kind != MediaKind.Video) return "it is not a video";
+        if (item.Status != WorkItemStatus.Processing) return $"it is {item.Status}";
+        if (IsVideoCopyPass(item)) return "it is a mux-only pass (video copied)";
+        try
+        {
+            if (active.Process is not { } process) return "no ffmpeg runs for it now";
+            if (process.HasExited) return "its ffmpeg has exited (placing its output)";
+        }
+        catch (InvalidOperationException)
+        {
+            return "its ffmpeg has not started";
+        }
+        return "it may be stopped";
+    }
+
+    /// <summary>
+    ///     Stops the local job <paramref name="jobId"/> for a stream: its token is cancelled (the ffmpeg runner kills ffmpeg and
+    ///     throws), and once its job task unwinds the dispatcher requeues it as pending — no failure, no retry count.
+    ///     Returns at once (called under the playback scheduler's lock).
+    /// </summary>
+    /// <param name="jobId"> The work item id. </param>
+    internal bool PreemptLocalJob(string jobId)
+    {
+        if (!_activeLocalJobs.TryGetValue(jobId, out var active) || !_preemptedLocal.TryAdd(jobId, 0)) return false;
+        _ = Task.Run(() =>
+        {
+            try { active.Cts.Cancel(); }
+            catch (ObjectDisposedException) { /* it already ended */ }
+        });
+        return true;
+    }
+
+    /// <summary>
+    ///     Puts a local job stopped for a stream back in the queue as pending — status Queued in the database, no failure
+    ///     count — with the reason on its card and in its log. A job the user cancelled or stopped meanwhile stays so.
+    /// </summary>
+    /// <param name="item"> The work item. </param>
+    internal async Task RequeuePreemptedLocalAsync(WorkItem item)
+    {
+        try
+        {
+            if (item.Status is not WorkItemStatus.Processing and not WorkItemStatus.Pending) return;
+            item.Progress     = 0;
+            item.ErrorMessage = null;
+            item.WaitReason   = StreamPreemption.Reason;            // until it is dispatched again
+            await _mediaFileRepo.SetStatusAsync(Path.GetFullPath(item.Path), MediaFileStatus.Queued);
+            RequeueWorkItem(item, silent: true);
+            await NotifyQueueChangedAsync();                         // the pending list (DB-sourced) shows it again
+            await LogAsync(item.Id, StreamPreemption.Reason);
+            Log.Information($"Streams first: {item.FileName} — {StreamPreemption.Reason}");
+            await _hubContext.Clients.All.SendAsync("WorkItemUpdated", item);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning($"Streams first: requeueing {item.FileName} failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    ///     Puts a remote job the master stopped for a stream back in the queue (after <c>ClusterService</c> cancelled it on its
+    ///     node and released its slot): pending, status Queued, no failure, the reason on its card and in its log.
+    /// </summary>
+    /// <param name="item"> The work item. </param>
+    internal async Task RequeuePreemptedRemoteAsync(WorkItem item)
+    {
+        item.Progress     = 0;
+        item.ErrorMessage = null;
+        item.WaitReason   = StreamPreemption.Reason;                // until it is dispatched again
+        await _mediaFileRepo.ClearRemoteAssignmentAsync(Path.GetFullPath(item.Path), MediaFileStatus.Queued);
+        RequeueWorkItem(item, silent: true);
+        await NotifyQueueChangedAsync();
+        await LogAsync(item.Id, StreamPreemption.Reason);
+        Log.Information($"Streams first: {item.FileName} — {StreamPreemption.Reason}");
+        await _hubContext.Clients.All.SendAsync("WorkItemUpdated", item);
     }
 
     /// <summary>

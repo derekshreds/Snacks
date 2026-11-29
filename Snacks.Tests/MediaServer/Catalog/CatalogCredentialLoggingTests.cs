@@ -7,6 +7,7 @@ using Snacks.MediaServer.Catalog;
 using Snacks.MediaServer.Catalog.Arr;
 using Snacks.MediaServer.Catalog.Providers;
 using Snacks.MediaServer.Catalog.Providers.Tmdb;
+using Snacks.Services.Tmdb;
 using Snacks.Models;
 using Xunit;
 
@@ -81,6 +82,45 @@ public sealed class CatalogCredentialLoggingTests
     }
 
     [Fact]
+    public async Task The_built_in_token_appears_in_no_log_line_or_exception()
+    {
+        var logs = new CapturingLoggerProvider();
+        var seen = new RecordingHandler((request, _) => Task.FromResult(request.RequestUri!.AbsolutePath switch
+        {
+            "/3/movie/9001" => TmdbRoutes.Standard(request),
+            "/3/movie/1"    => Responses.Status(HttpStatusCode.Unauthorized),
+            "/3/movie/3"    => throw new HttpRequestException($"connection reset: {request.Headers}"),
+            _               => Responses.Status(HttpStatusCode.NotFound),
+        }));
+        using var module = new MediaServerTestContext(services =>
+        {
+            services.AddLogging(builder => builder.SetMinimumLevel(LogLevel.Trace).AddProvider(logs));
+            services.AddSingleton<ICatalogIntegrations>(new FakeIntegrations { Tmdb = new TmdbIntegration { Enabled = true, ApiKey = "" } });
+            services.PostConfigureAll<HttpClientFactoryOptions>(options =>
+                options.HttpMessageHandlerBuilderActions.Add(builder => builder.PrimaryHandler = seen));
+        });
+        using var serilog = CapturingSerilogSink.Install(out var sink);
+        var tmdb = module.Services.GetRequiredService<TmdbMetadataProvider>();
+        tmdb.BuiltInToken = TmdbHarness.BuiltInToken;
+
+        var failures = new List<Exception>();
+        (await tmdb.GetMovieAsync(9001, null, default)).Should().NotBeNull();
+        foreach (var id in new[] { 3, 1 })
+        {
+            try { await tmdb.GetMovieAsync(id, null, default); }
+            catch (Exception ex) { failures.Add(ex); }
+        }
+
+        seen.Requests.Should().Contain(request => request.Authorization == "Bearer " + TmdbHarness.BuiltInToken);
+        failures.Should().HaveCount(2).And.OnlyContain(ex => ex is MetadataProviderException);
+        failures.Select(ex => ex.ToString()).Should().NotContain(text => text.Contains("synthetic-built-in-token"));
+        logs.Lines.Should().NotContain(line => line.Contains("synthetic-built-in-token"));
+        sink.Lines.Should().Contain(line => line.Contains("built-in token"), "the rejection is logged, by kind only");
+        sink.Events.Where(e => e.Text.Contains("synthetic-built-in-token"))
+            .Select(e => CapturingSerilogSink.Show(e, TmdbHarness.BuiltInToken)).Should().BeEmpty("no Serilog event carries the token");
+    }
+
+    [Fact]
     public void Credential_descriptions_never_print_the_secret()
     {
         var v3 = TmdbCredential.From(new TmdbIntegration { Enabled = true, ApiKey = TmdbHarness.V3Key })!;
@@ -94,6 +134,29 @@ public sealed class CatalogCredentialLoggingTests
         v3.Fingerprint.Should().HaveLength(16).And.NotBe(v4.Fingerprint);
         TmdbCredential.From(new TmdbIntegration { Enabled = true, ApiKey = "two words" }).Should().BeNull();
         TmdbCredential.From(new TmdbIntegration { Enabled = true, ApiKey = "line\nbreak" }).Should().BeNull();
-        TmdbCredential.From(new TmdbIntegration { Enabled = false, ApiKey = TmdbHarness.V3Key }).Should().BeNull();
+        TmdbCredential.From(new TmdbIntegration { Enabled = false, ApiKey = TmdbHarness.V3Key })
+            .Should().NotBeNull("the key is used whether or not the transcoder's lookup is switched on");
+    }
+
+    [Fact]
+    public void A_key_of_your_own_wins_over_the_built_in_token_which_is_never_printed()
+    {
+        var v3 = TmdbCredential.Resolve(new TmdbIntegration { ApiKey = TmdbHarness.V3Key }, TmdbHarness.BuiltInToken)!;
+        var v4 = TmdbCredential.Resolve(new TmdbIntegration { ApiKey = TmdbHarness.V4Token }, TmdbHarness.BuiltInToken)!;
+        var builtIn = TmdbCredential.Resolve(new TmdbIntegration { ApiKey = "  " }, TmdbHarness.BuiltInToken)!;
+
+        (v3.IsV3Key, v3.IsBuiltIn, v3.Secret).Should().Be((true, false, TmdbHarness.V3Key));
+        (v4.IsV3Key, v4.IsBuiltIn, v4.Secret).Should().Be((false, false, TmdbHarness.V4Token));
+        (builtIn.IsV3Key, builtIn.IsBuiltIn, builtIn.Secret).Should().Be((false, true, TmdbHarness.BuiltInToken));
+        TmdbCredential.Resolve(null, TmdbHarness.BuiltInToken)!.IsBuiltIn.Should().BeTrue();
+        builtIn.ToString().Should().Be($"TMDB built-in token {builtIn.Fingerprint}").And.NotContain("synthetic-built-in-token");
+        TmdbCredential.Resolve(new TmdbIntegration { ApiKey = "two words" }, TmdbHarness.BuiltInToken)
+            .Should().BeNull("a key that can't be used is reported, never quietly replaced");
+
+        // The shipped token is a v4 read access token; the test run itself never sends it.
+        var shipped = TmdbCredential.Resolve(null, TmdbBuiltInCredential.ShippedToken)!;
+        (shipped.IsV3Key, shipped.IsBuiltIn).Should().Be((false, true));
+        TmdbBuiltInCredential.Token.Should().BeNull();
+        TmdbCredential.Resolve(new TmdbIntegration { ApiKey = "" }).Should().BeNull();
     }
 }

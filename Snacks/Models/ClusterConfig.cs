@@ -198,6 +198,20 @@ public sealed class ClusterConfig
     public string EffectivePlaybackEncoder =>
         string.Equals(PlaybackEncoder?.Trim(), PlaybackEncoderSoftware, StringComparison.OrdinalIgnoreCase) ? PlaybackEncoderSoftware : PlaybackEncoderAuto;
 
+    /// <summary>
+    ///     A shallow copy with other playback-chunk settings — the master's settings for this node laid over its own
+    ///     (<c>ClusterCapacityPolicy.OverlayMasterPlayback</c>). Never saved: <c>cluster.json</c> keeps the node's own values.
+    /// </summary>
+    /// <param name="acceptPlaybackChunks"> <see cref="AcceptPlaybackChunks"/> of the copy. </param>
+    /// <param name="playbackDevices"> <see cref="PlaybackDevices"/> of the copy. </param>
+    internal ClusterConfig WithPlayback(bool acceptPlaybackChunks, Dictionary<string, PlaybackDeviceSetting>? playbackDevices)
+    {
+        var copy = (ClusterConfig)MemberwiseClone();
+        copy.AcceptPlaybackChunks = acceptPlaybackChunks;
+        copy.PlaybackDevices      = playbackDevices;
+        return copy;
+    }
+
     /// <summary> <see cref="PlaybackEncoder"/> value: the validated hardware encoder where there is one. </summary>
     public const string PlaybackEncoderAuto = "auto";
 

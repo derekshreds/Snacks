@@ -268,6 +268,20 @@
     <div class="encoder-panel rounded mb-3">
         <h6 class="fw-bold mb-3"><i class="fas fa-film me-2 text-primary"></i>Metadata</h6>
         <div class="row g-3">
+            <div class="col-12">
+                <div class="form-check form-switch mb-1">
+                    <input class="form-check-input" type="checkbox" role="switch" id="mediaServerFetchTmdbMetadata">
+                    <label class="form-check-label" for="mediaServerFetchTmdbMetadata">Fetch titles and artwork from TMDB</label>
+                </div>
+                <div class="form-text">Off keeps everything local: titles use their folder and file names, with no posters, descriptions or cast. Uses Snacks' built-in TMDB key unless you enter your own under Settings &rarr; Connections &rarr; TMDb.</div>
+            </div>
+            <div class="col-12">
+                <div class="form-check form-switch mb-1">
+                    <input class="form-check-input" type="checkbox" role="switch" id="mediaServerFetchMusicMetadata">
+                    <label class="form-check-label" for="mediaServerFetchMusicMetadata">Fetch music info and artwork online</label>
+                </div>
+                <div class="form-text">Artist photos, biographies, genres and missing album covers from MusicBrainz, Cover Art Archive, Wikipedia and fanart.tv. Artist and album names are sent to these services. Off keeps music local: names and covers come from your files.</div>
+            </div>
             <div class="col-md-6">
                 <label class="form-label" for="mediaServerMetadataLanguage">Metadata language</label>
                 <input type="text" class="form-control form-control-sm" id="mediaServerMetadataLanguage" maxlength="5"
@@ -286,7 +300,7 @@
                 </datalist>
                 <div class="form-text">
                     Titles, descriptions and title logos are fetched from TMDB in this language, with English where a
-                    translation is missing. Matching uses the TMDB key under Settings &rarr; Integrations.
+                    translation is missing.
                 </div>
             </div>
             <div class="col-md-6">
@@ -313,6 +327,11 @@
                 <div class="form-text">Players' Home shows a genre as a row only when it has at least this many titles; thinner genres make way for the next one.</div>
             </div>
         </div>
+        <div class="tmdb-credit">
+            <img src="~/images/tmdb.svg" alt="The Movie Database (TMDB)" width="108" height="14">
+            <div class="form-text">This product uses the TMDB API but is not endorsed or certified by TMDB.</div>
+        </div>
+        <div class="form-text mt-1">Music data from MusicBrainz (genres under CC BY-NC-SA 3.0), covers from the Cover Art Archive, biographies from Wikipedia (CC BY-SA 4.0), photos from Wikimedia Commons and fanart.tv.</div>
     </div>
 
     <div class="encoder-panel rounded mb-3">

@@ -835,7 +835,8 @@ public sealed class CatalogWriter
     private static async Task UpdateAlbumFactsAsync(CatalogWriteSession session, CatalogItem albumItem, MusicAlbumClassification album,
                                                     CancellationToken cancellationToken)
     {
-        if (albumItem.MatchState == MatchState.Local && !albumItem.MatchLocked)
+        // Names follow the tags while nobody fixed the album (music matched online keeps the tag names; only a manual, locked match stays as it is).
+        if (albumItem.MatchState != MatchState.Manual && !albumItem.MatchLocked)
         {
             if (albumItem.Title != album.Title) albumItem.Title = album.Title;
             if (albumItem.NormalizedTitle != album.NormalizedTitle) albumItem.NormalizedTitle = album.NormalizedTitle;
@@ -843,6 +844,18 @@ public sealed class CatalogWriter
             if (albumItem.Year != album.Year) albumItem.Year = album.Year;
             if (album.MusicBrainzReleaseId != null && albumItem.MusicBrainzId != album.MusicBrainzReleaseId)
                 albumItem.MusicBrainzId = album.MusicBrainzReleaseId;
+            // A tagged release group is what online music metadata is fetched by; a changed one is fetched again soon.
+            if (IdentityKeys.NormalizeMusicBrainzId(album.MusicBrainzReleaseGroupId) is { } releaseGroup && albumItem.MusicBrainzMatchId != releaseGroup)
+            {
+                var refetch = albumItem.MusicBrainzMatchId != null;
+                albumItem.MusicBrainzMatchId = releaseGroup;
+                if (refetch)
+                {
+                    albumItem.MetadataRefreshedAt = null;
+                    albumItem.NextMatchAttemptAt  = null;
+                    albumItem.MatchAttempts       = 0;
+                }
+            }
         }
 
         foreach (var name in album.Genres.Take(8))

@@ -60,6 +60,15 @@ public sealed class ClusterChunkPlacementOptions
     /// </summary>
     public TimeSpan TransientExclusionLifetime { get; set; } = TimeSpan.FromMinutes(10);
 
+    /// <summary> Streams first: at most one library job stopped per device in this long. </summary>
+    public TimeSpan PreemptionInterval { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary> Streams first: a device a stream took from a library job stays held for streams until none used it for this long. </summary>
+    public TimeSpan PlaybackHoldQuiet { get; set; } = TimeSpan.FromMinutes(2);
+
+    /// <summary> Streams first: how long a stream waits for a stopped job's hardware encoder session before trying elsewhere. </summary>
+    public TimeSpan PreemptionStopWait { get; set; } = TimeSpan.FromSeconds(10);
+
     /// <summary> A node's per-chunk overhead (POST → first segment beyond its encode time) before one was measured. </summary>
     public double OverheadSeedSeconds { get; set; } = 0.8;
 
@@ -169,6 +178,7 @@ public sealed class ClusterChunkPlacement : IChunkPlacement, IRenditionProducers
     private readonly Func<ClusterPlacementSettings> _settings;
     private readonly ClusterChunkPlacementOptions _options;
     private readonly Microsoft.Extensions.Logging.ILogger? _logger;
+    private readonly Func<IStreamPreemption?> _preemption;
     /// <summary> Cooling nodes: until when, and the advertisement they had then — a new one ends it. </summary>
     private readonly Dictionary<string, (DateTime Until, string? Advert)> _cooldown = new(StringComparer.Ordinal);
 
@@ -207,7 +217,7 @@ public sealed class ClusterChunkPlacement : IChunkPlacement, IRenditionProducers
                                  MediaServerPeers? peers = null)
         : this(host, directory, encoders, LazyLedger(transcoder),
                () => new ClusterPlacementSettings(settings.Current.PlaybackLocalEncodingEnabled, settings.Current.PlaybackLocalMaxConcurrency, feature?.IsEnabled ?? true),
-               options, logger)
+               options, logger, () => transcoder.Cluster?.StreamPreemption)
     {
         // Resolved when a node card is built (the token table depends on more of the module than placement does).
         SourceMismatches = nodeId => peers?.SourceTokens is { } tokens ? tokens.LastMismatch(nodeId, options.TransientExclusionLifetime) : null;
@@ -230,9 +240,12 @@ public sealed class ClusterChunkPlacement : IChunkPlacement, IRenditionProducers
     /// <param name="settings"> Settings. </param>
     /// <param name="options"> Tunables. </param>
     /// <param name="logger"> Logger. </param>
+    /// <param name="preemption"> Streams first: stops library jobs for streams (null = never). </param>
     internal ClusterChunkPlacement(IClusterPlaybackHost host, IClusterPlaybackNodeSource nodes, PlaybackEncoderRegistry? encoders, Func<SlotLedger?> ledger,
-                                   Func<ClusterPlacementSettings> settings, ClusterChunkPlacementOptions options, Microsoft.Extensions.Logging.ILogger? logger = null)
+                                   Func<ClusterPlacementSettings> settings, ClusterChunkPlacementOptions options, Microsoft.Extensions.Logging.ILogger? logger = null,
+                                   Func<IStreamPreemption?>? preemption = null)
     {
+        _preemption = preemption ?? (() => null);
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(nodes);
         ArgumentNullException.ThrowIfNull(ledger);
@@ -417,40 +430,183 @@ public sealed class ClusterChunkPlacement : IChunkPlacement, IRenditionProducers
         {
             var now = Now;
             var candidates = CandidatesLocked(request, rung, settings, ledger, self, now, excludeNodeId: null, out var eligible);
-            foreach (var (producer, _, _, most, speed) in candidates
-                         .OrderBy(c => c.Score)
-                         .ThenBy(c => c.Producer.Remote ? 1 : 0)
-                         .ThenBy(c => c.Producer.SharedPath ? 0 : 1)
-                         .ThenByDescending(c => c.Free))
+            // Streams first: a free GPU slot anywhere, then a library job stopped on a GPU, the CPU last.
+            var ordered = candidates.OrderBy(c => c.Score)
+                                    .ThenBy(c => c.Producer.Remote ? 1 : 0)
+                                    .ThenBy(c => c.Producer.SharedPath ? 0 : 1)
+                                    .ThenByDescending(c => c.Free)
+                                    .ToList();
+            foreach (var (producer, _, _, most, speed) in ordered.Where(c => !OnCpu(c.Producer)))
+                if (TakeLocked(producer, most, speed, request, ledger, self) is { } placed) return placed;
+            if (request.MayPreempt)
             {
-                var name = Path.GetFileName(request.Rendition.Input.Path);
-                if (!producer.Remote)
-                {
-                    var booked = ledger != null && !string.IsNullOrEmpty(self) && KnowsLocalDevice(producer.ClusterDevice);
-                    if (booked && !ledger!.TryReserve(self, producer.ClusterDevice, request.ChunkId, name, SlotClass.Playback)) continue;
-                    _localRunning++;
-                    _placedLocal++;
-                    return new ChunkPlacementResult(new ChunkPlacement
-                    {
-                        Encoder = producer.Encoder, DeviceKey = producer.DeviceKey, ClusterDevice = producer.ClusterDevice, MaxSegments = most,
-                        ExpectedSpeed = speed, Reservation = new Slot(this, booked ? ledger : null, request.ChunkId, local: true, null, self, producer.ClusterDevice, name),
-                    }, false);
-                }
-                var node = producer.Node!;
-                if (ledger != null && !ledger.TryReserve(node.NodeId, producer.ClusterDevice, request.ChunkId, name, SlotClass.Playback)) continue;
-                if (ledger == null) _unbooked[producer.DeviceKey] = _unbooked.GetValueOrDefault(producer.DeviceKey) + 1;
-                _placedRemote++;
-                return new ChunkPlacementResult(new ChunkPlacement
-                {
-                    NodeId = node.NodeId, Producer = string.IsNullOrEmpty(node.Name) ? node.NodeId : node.Name, Label = ClusterPlaybackProtocol.NodeLabel(node.NodeId),
-                    Encoder = producer.Encoder,
-                    SignatureId = producer.SignatureId, ProducerId = producer.ProducerId, DeviceKey = producer.DeviceKey, ClusterDevice = producer.ClusterDevice,
-                    MaxSegments = most, NodeBaseUrl = BaseUrlOf(node), PeerAddress = node.IpAddress, SharedPath = producer.SharedPath, ExpectedSpeed = speed,
-                    Reservation = new Slot(this, ledger, request.ChunkId, local: false, ledger == null ? producer.DeviceKey : null),
-                }, false);
+                if (StreamsFirstLocked(request, rung, settings, ledger, self, now, out var waiting) is { } freed) return freed;
+                if (waiting) return new ChunkPlacementResult(null, true);    // a library job is stopping for this stream: not the CPU
             }
+            foreach (var (producer, _, _, most, speed) in ordered.Where(c => OnCpu(c.Producer)))
+                if (TakeLocked(producer, most, speed, request, ledger, self) is { } placed) return placed;
             return new ChunkPlacementResult(null, eligible);
         }
+    }
+
+    private static bool OnCpu(Producer producer) => string.Equals(producer.ClusterDevice, "cpu", StringComparison.Ordinal);
+
+    /// <summary> Reserves <paramref name="producer"/>'s slot for the request and builds its placement; null when its slot was taken. Under <c>_gate</c>. </summary>
+    private ChunkPlacementResult? TakeLocked(Producer producer, int? most, double speed, ChunkPlacementRequest request, SlotLedger? ledger, string? self)
+    {
+        var name = Path.GetFileName(request.Rendition.Input.Path);
+        if (!producer.Remote)
+        {
+            var booked = ledger != null && !string.IsNullOrEmpty(self) && KnowsLocalDevice(producer.ClusterDevice);
+            if (booked && !ledger!.TryReserve(self!, producer.ClusterDevice, request.ChunkId, name, SlotClass.Playback)) return null;
+            _localRunning++;
+            _placedLocal++;
+            _stopping.Remove((self ?? "") + "/" + producer.ClusterDevice);
+            return new ChunkPlacementResult(new ChunkPlacement
+            {
+                Encoder = producer.Encoder, DeviceKey = producer.DeviceKey, ClusterDevice = producer.ClusterDevice, MaxSegments = most,
+                ExpectedSpeed = speed, Reservation = new Slot(this, booked ? ledger : null, request.ChunkId, local: true, null, self, producer.ClusterDevice, name),
+            }, false);
+        }
+        var node = producer.Node!;
+        if (ledger != null && !ledger.TryReserve(node.NodeId, producer.ClusterDevice, request.ChunkId, name, SlotClass.Playback)) return null;
+        if (ledger == null) _unbooked[producer.DeviceKey] = _unbooked.GetValueOrDefault(producer.DeviceKey) + 1;
+        _placedRemote++;
+        _stopping.Remove(producer.DeviceKey);
+        return new ChunkPlacementResult(new ChunkPlacement
+        {
+            NodeId = node.NodeId, Producer = string.IsNullOrEmpty(node.Name) ? node.NodeId : node.Name, Label = ClusterPlaybackProtocol.NodeLabel(node.NodeId),
+            Encoder = producer.Encoder,
+            SignatureId = producer.SignatureId, ProducerId = producer.ProducerId, DeviceKey = producer.DeviceKey, ClusterDevice = producer.ClusterDevice,
+            MaxSegments = most, NodeBaseUrl = BaseUrlOf(node), PeerAddress = node.IpAddress, SharedPath = producer.SharedPath, ExpectedSpeed = speed,
+            Reservation = new Slot(this, ledger, request.ChunkId, local: false, ledger == null ? producer.DeviceKey : null),
+        }, false);
+    }
+
+    /******************************************************************
+     *  Streams first
+     ******************************************************************/
+
+    /// <summary> When each (node/device) last had a library job stopped for a stream (one per <see cref="ClusterChunkPlacementOptions.PreemptionInterval"/>). </summary>
+    private readonly Dictionary<string, DateTime> _lastPreempted = new(StringComparer.Ordinal);
+
+    /// <summary> Devices with a hardware session limit whose stopped library job has not given its session back yet: the stream waits for it. </summary>
+    private readonly Dictionary<string, DateTime> _stopping = new(StringComparer.Ordinal);
+
+    /// <summary>
+    ///     Streams first: no GPU has a free slot for a stream's chunk, so the library job with the least progress on a GPU that
+    ///     could run it is stopped (requeued as pending, not failed) and the chunk takes its slot. Only devices whose streams are
+    ///     below their Streams cap and that are full at Max encodes because of library jobs qualify; a finishing job (uploading,
+    ///     downloading, muxing, placing, ≥ 90 %) is never stopped; one stop per device per
+    ///     <see cref="ClusterChunkPlacementOptions.PreemptionInterval"/>; the device is then held for streams
+    ///     (<see cref="SlotLedger.HoldForPlayback"/>) so the stopped job does not restart there while they play. On a device with
+    ///     a hardware session limit the chunk waits for the job's session to close (<paramref name="waiting"/>) instead of
+    ///     opening one beside it. Library jobs never stop streams. Under <c>_gate</c>, in-memory only.
+    /// </summary>
+    private ChunkPlacementResult? StreamsFirstLocked(ChunkPlacementRequest request, VideoTranscodeSpec rung, ClusterPlacementSettings settings,
+                                                     SlotLedger? ledger, string? self, DateTime now, out bool waiting)
+    {
+        waiting = false;
+        var preemption = _preemption();
+        if (ledger == null || preemption == null) return null;
+
+        var gpus = new List<(Producer Producer, string NodeId)>();
+        if (settings.LocalEncodingEnabled && !string.IsNullOrEmpty(self) && _localRunning < request.LocalLimit)
+        {
+            var local = LocalProducer(rung);
+            if (!OnCpu(local) && KnowsLocalDevice(local.ClusterDevice)) gpus.Add((local, self!));
+        }
+        if (request.Rendition.IsOpen && !LocalOnlyLocked(request.Rendition.Key, request.Start, request.End, now))
+        {
+            foreach (var producer in RemoteProducersLocked(rung, now, ignoreCooldown: false))
+                if (!OnCpu(producer) && !(_busy.TryGetValue(producer.DeviceKey, out var busyUntil) && busyUntil > now))
+                    gpus.Add((producer, producer.Node!.NodeId));
+        }
+
+        // A stop already under way on a device this chunk could use: wait for it rather than stop a second job.
+        foreach (var (producer, nodeId) in gpus)
+        {
+            if (_stopping.TryGetValue(nodeId + "/" + producer.ClusterDevice, out var until) && until > now)
+            {
+                waiting = true;
+                return null;
+            }
+        }
+
+        SlotReservation? victim = null;
+        (Producer Producer, string NodeId) target = default;
+        var least = int.MaxValue;
+        var rows = ledger.EnumerateAll();
+        var why = gpus.Count == 0 ? new List<string> { "no GPU producer for this rung" } : new List<string>();
+        foreach (var (producer, nodeId) in gpus.DistinctBy(g => g.NodeId + "/" + g.Producer.ClusterDevice))
+        {
+            var device = producer.ClusterDevice;
+            var at = (nodeId == self ? "local" : nodeId) + "/" + device;
+            if (_lastPreempted.TryGetValue(nodeId + "/" + device, out var last) && now - last < _options.PreemptionInterval) { why.Add(at + ": stopped a job moments ago"); continue; }
+            var streams = ledger.UsedDeviceSlots(nodeId, device, SlotClass.Playback);
+            var streamCap = ledger.PlaybackDeviceCapacity(nodeId, device);
+            if (streams >= streamCap) { why.Add($"{at}: streams full ({streams}/{streamCap})"); continue; }   // stopping a library job frees nothing
+            var library = ledger.UsedDeviceSlots(nodeId, device, SlotClass.Batch);
+            var total = ledger.TotalDeviceCapacity(nodeId, device);
+            if (library == 0 || library + streams < total) { why.Add($"{at}: {library} library + {streams} streams of {total}"); continue; }
+            foreach (var row in rows)
+            {
+                if (row.Class != SlotClass.Batch || row.NodeId != nodeId || row.DeviceId != device) continue;
+                if (!preemption.CanPreempt(row, out var progress)) { why.Add($"{at}: {row.FileName}: {preemption.WhyNot(row)}"); continue; }
+                if (progress >= StreamPreemption.FinishingProgress) { why.Add($"{at}: {row.FileName} is finishing ({progress} %)"); continue; }
+                if (victim == null || progress < least || (progress == least && row.ReservedAt > victim.ReservedAt))
+                {
+                    victim = row;
+                    least = progress;
+                    target = (producer, nodeId);
+                }
+            }
+        }
+        if (victim == null)
+        {
+            NoStopLocked(rung, now, why);
+            return null;
+        }
+        if (!preemption.Preempt(victim)) return null;
+
+        var (gpu, gpuNode) = (target.Producer!, target.NodeId!);
+        var gpuDevice = gpu.ClusterDevice;
+        var key = gpuNode + "/" + gpuDevice;
+        if (_lastPreempted.Count >= 4096) _lastPreempted.Clear();
+        _lastPreempted[key] = now;
+        ledger.HoldForPlayback(gpuNode, gpuDevice, ledger.UsedDeviceSlots(gpuNode, gpuDevice, SlotClass.Playback) + 1, _options.PlaybackHoldQuiet);
+        _logger?.LogInformation("Streams first: stopping library job {File} ({Progress} %) on {Node}/{Device} for a stream",
+                                victim.FileName, least, gpuNode, gpuDevice);
+        if (ledger.SessionLimit(gpuNode, gpuDevice) != null)
+        {
+            // A hard encoder-session limit (NVENC): the chunk starts once the job's session has closed and its row is released.
+            _stopping[key] = now + _options.PreemptionStopWait;
+            waiting = true;
+            return null;
+        }
+        ledger.Release(victim.JobId, ReleaseReason.Preempted);
+        var (most, speed) = EstimateLocked(gpu, gpuNode, request, rung, ledger);
+        return TakeLocked(gpu, most, speed, request, ledger, self);
+    }
+
+    private DateTime _lastNoStopLog;
+
+    /// <summary> Says (at most every 30 s) why a waiting stream found every GPU full and no library job to stop. </summary>
+    private void NoStopLocked(VideoTranscodeSpec rung, DateTime now, List<string> why)
+    {
+        if (now - _lastNoStopLog < TimeSpan.FromSeconds(30)) return;
+        _lastNoStopLog = now;
+        _logger?.LogInformation("Streams first: a stream ({Encoder}) waits for a GPU and no library job can be stopped: {Why}",
+                                rung.Encoder, why.Count == 0 ? "nothing to stop" : string.Join("; ", why.Distinct()));
+    }
+
+    /// <summary> Chunk length and expected speed of <paramref name="producer"/> for the request, as <see cref="CandidatesLocked"/> scores them. </summary>
+    private (int? Most, double Speed) EstimateLocked(Producer producer, string nodeId, ChunkPlacementRequest request, VideoTranscodeSpec rung, SlotLedger ledger)
+    {
+        var used = ledger.UsedDeviceSlots(nodeId, producer.ClusterDevice, SlotClass.Playback);
+        var speed = SpeedOf(producer, request.SourceClass, rung) / (used + BatchSharing(ledger, nodeId, producer.ClusterDevice) + 1);
+        int? most = producer.Remote ? (producer.Reliable ? NodeChunkLimits.MaxSegmentsPerChunk : 1) : (producer.Reliable ? null : 1);
+        return (most, speed);
     }
 
     /// <inheritdoc/>
@@ -674,15 +830,18 @@ public sealed class ClusterChunkPlacement : IChunkPlacement, IRenditionProducers
     /// <remarks>
     ///     <see cref="TryPlace"/> reads only the rung (<see cref="RemoteProducersLocked"/>, the local producer), whether the rendition
     ///     is open, the local limit and — for the score — the source class; the range and the chunk id do not change whether a slot
-    ///     is free, except for a range kept on this host (<see cref="LocalOnlyLocked"/>), which has no shared key.
+    ///     is free, except for a range kept on this host (<see cref="LocalOnlyLocked"/>), which has no shared key. Where library jobs
+    ///     may be stopped for streams, whether the request may stop one is part of the key too (an encode-ahead's "full" must not
+    ///     stand for a waiting viewer's chunk).
     /// </remarks>
     public string? PlacementClass(ChunkPlacementRequest request)
     {
         if (request.Rendition.Transcode is not { } rung) return null;
         lock (_gate)
             if (request.Rendition.IsOpen && LocalOnlyLocked(request.Rendition.Key, request.Start, request.End, Now)) return null;
+        var stops = request.MayPreempt && _preemption() != null ? "|stops" : "";
         return string.Create(CultureInfo.InvariantCulture,
-                             $"{rung.Canonical}|open={(request.Rendition.IsOpen ? 1 : 0)}|local={request.LocalLimit}|src={request.SourceClass}");
+                             $"{rung.Canonical}|open={(request.Rendition.IsOpen ? 1 : 0)}|local={request.LocalLimit}|src={request.SourceClass}{stops}");
     }
 
     /// <inheritdoc/>
@@ -995,8 +1154,13 @@ public sealed class ClusterChunkPlacement : IChunkPlacement, IRenditionProducers
                 Used     = view.LocalRunning,
                 Capacity = view.LocalCapacity,
                 State    = "ready",
+                // A device's own Streams (the Hardware Devices dialog) bounds it below this server's playback encode limit.
                 Devices  = booked.GroupBy(r => r.DeviceId, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal)
-                                 .Select(g => new DevicePlaybackSlotUsage { DeviceId = g.Key, Used = g.Count(), Capacity = view.LocalCapacity }).ToList(),
+                                 .Select(g => new DevicePlaybackSlotUsage
+                                 {
+                                     DeviceId = g.Key, Used = g.Count(),
+                                     Capacity = Math.Min(view.LocalCapacity, ledger?.PlaybackDeviceCapacity(self, g.Key) ?? view.LocalCapacity),
+                                 }).ToList(),
             });
         }
         foreach (var node in view.Nodes)

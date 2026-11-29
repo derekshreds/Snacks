@@ -104,16 +104,29 @@ public sealed class CatalogAdminService
         return (await ViewsAsync(db, page, cancellationToken), total);
     }
 
+    /// <summary> The type of an item; <see langword="null"/> when unknown. </summary>
+    public async Task<CatalogItemType?> TypeOfAsync(int id, CancellationToken cancellationToken)
+    {
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        return await db.CatalogItems.AsNoTracking().Where(i => i.Id == id).Select(i => (CatalogItemType?)i.Type).FirstOrDefaultAsync(cancellationToken);
+    }
+
     /// <summary> Counts per match state of movie and show titles, and episodes still waiting for TMDB data. </summary>
-    public async Task<object> CountsAsync(CancellationToken cancellationToken)
+    public Task<object> CountsAsync(CancellationToken cancellationToken) => CountsAsync([CatalogItemType.Movie, CatalogItemType.Show], cancellationToken);
+
+    /// <summary>
+    ///     Counts per match state of the titles of <paramref name="types"/> (the list's type filter: movies and shows, or
+    ///     albums and artists), and episodes still waiting for TMDB data.
+    /// </summary>
+    public async Task<object> CountsAsync(IReadOnlyList<CatalogItemType> types, CancellationToken cancellationToken)
     {
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
         var groups = await db.CatalogItems.AsNoTracking()
-            .Where(i => i.IdentityKey != null && (i.Type == CatalogItemType.Movie || i.Type == CatalogItemType.Show))
+            .Where(i => i.IdentityKey != null && types.Contains(i.Type))
             .GroupBy(i => new { i.MatchState, i.MatchLocked, i.MatchIssue })
             .Select(g => new { g.Key.MatchState, g.Key.MatchLocked, g.Key.MatchIssue, Count = g.Count() })
             .ToListAsync(cancellationToken);
-        var pendingEpisodes = await (from episode in db.CatalogItems.AsNoTracking()
+        var pendingEpisodes = !types.Contains(CatalogItemType.Show) ? 0 : await (from episode in db.CatalogItems.AsNoTracking()
                                      join show in db.CatalogItems.AsNoTracking() on episode.GrandparentId equals show.Id
                                      where episode.Type == CatalogItemType.Episode && episode.MatchState == MatchState.Unmatched
                                            && (show.MatchState == MatchState.Matched || show.MatchState == MatchState.Manual)
@@ -233,6 +246,7 @@ public sealed class CatalogAdminService
                 TmdbId        = item.TmdbId,
                 ImdbId        = item.ImdbId,
                 TvdbId        = item.TvdbId,
+                MusicBrainzId = item.Type is CatalogItemType.Artist or CatalogItemType.Album ? item.MusicBrainzMatchId ?? (item.Type == CatalogItemType.Artist ? item.MusicBrainzId : null) : null,
                 PosterKey     = item.PosterKey ?? item.ThumbKey,
                 Available     = item.IsAvailable,
                 AddedAt       = DateTime.SpecifyKind(item.AddedAt, DateTimeKind.Utc),

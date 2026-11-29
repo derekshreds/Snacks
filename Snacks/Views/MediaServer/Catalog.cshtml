@@ -66,6 +66,9 @@
                 <option value="movie">Movies</option>
                 <option value="show">Shows</option>
                 <option value="album">Albums</option>
+                <option value="artist">Artists</option>
+                <option value="album,artist">Albums &amp; artists</option>
+                <option value="movie,show,album,artist">All types</option>
             </select>
             <select class="form-select form-select-sm" id="mediaServerCatalogLibraryFilter" aria-label="Library">
                 <option value="">All libraries</option>
@@ -97,7 +100,7 @@
         </div>
     </div>
 
-    <!-- Fix match: search TMDB and choose -->
+    <!-- Fix match: search TMDB (MusicBrainz for artists and albums) and choose -->
     <div class="snacks-modal-backdrop" id="mediaServerCatalogMatchModal" style="--snacks-modal-z: 9100">
         <div class="snacks-modal-wrapper">
             <div class="snacks-modal-dialog" style="max-width: 720px;">
@@ -109,15 +112,16 @@
                     <div class="small text-muted mb-2" id="mediaServerCatalogMatchCurrent"></div>
                     <form class="ms-catalog-search-form mb-2" id="mediaServerCatalogMatchForm" novalidate>
                         <input type="text" class="form-control form-control-sm" id="mediaServerCatalogMatchQuery" maxlength="200" placeholder="Title" aria-label="Title" autocomplete="off">
+                        <input type="text" class="form-control form-control-sm d-none" id="mediaServerCatalogMatchArtist" maxlength="200" placeholder="Artist" aria-label="Artist" autocomplete="off">
                         <input type="number" class="form-control form-control-sm" id="mediaServerCatalogMatchYear" min="1800" max="2200" placeholder="Year" aria-label="Year">
                         <button type="submit" class="btn btn-sm btn-primary" id="mediaServerCatalogMatchSearchBtn"><i class="fas fa-magnifying-glass me-1"></i>Search</button>
                     </form>
                     <div class="alert alert-danger small py-2 d-none" id="mediaServerCatalogMatchError" role="alert"></div>
                     <ul class="list-unstyled ms-catalog-results mb-2" id="mediaServerCatalogMatchResults"></ul>
                     <details class="small">
-                        <summary class="text-muted">Know the TMDB id?</summary>
+                        <summary class="text-muted" id="mediaServerCatalogMatchIdHint">Know the TMDB id?</summary>
                         <div class="d-flex gap-2 mt-2">
-                            <input type="number" class="form-control form-control-sm" id="mediaServerCatalogMatchId" min="1" placeholder="TMDB id" aria-label="TMDB id" style="max-width: 180px;">
+                            <input type="text" class="form-control form-control-sm" id="mediaServerCatalogMatchId" placeholder="TMDB id" aria-label="Id" autocomplete="off" spellcheck="false" style="max-width: 180px;">
                             <button type="button" class="btn btn-sm btn-outline-primary" id="mediaServerCatalogMatchIdBtn">Use this id</button>
                         </div>
                     </details>

@@ -101,7 +101,8 @@ public sealed class MediaServerFeatureTests : IDisposable
         await using var connection = new SqliteConnection($"Data Source={_ctx.DatabasePath};Pooling=False");
         await connection.OpenAsync();
         Scalar(connection, "PRAGMA journal_mode;").Should().Be("wal");
-        Scalar(connection, "SELECT MigrationId FROM __EFMigrationsHistory;").Should().EndWith("_InitialCreate");
+        Scalar(connection, "SELECT MigrationId FROM __EFMigrationsHistory ORDER BY MigrationId LIMIT 1;").Should().EndWith("_InitialCreate");
+        Scalar(connection, "SELECT MigrationId FROM __EFMigrationsHistory ORDER BY MigrationId DESC LIMIT 1;").Should().EndWith("_AddMusicMetadataColumns");
         Scalar(connection, "SELECT count(*) FROM sqlite_master WHERE name = 'CatalogItemSearch';").Should().Be("1");
     }
 

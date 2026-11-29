@@ -428,6 +428,29 @@ public sealed class NodePlaybackGateTests
     }
 
     [Fact]
+    public void A_node_enforces_the_playback_settings_its_master_pushed()
+    {
+        var local = FakeClusterPlaybackHost.OpenNode();
+        local.PlaybackDevices = new() { ["apple"] = new PlaybackDeviceSetting { MaxConcurrency = 3 } };
+        var master = new NodeSettings { DeviceSettings = new() { ["apple"] = new DeviceConcurrencySetting { Streams = 1 } } };
+        var config = Snacks.Services.ClusterCapacityPolicy.OverlayMasterPlayback(local, master);   // what ClusterService.GetPlaybackConfig returns
+        var slots = new NodePlaybackSlots(() => config, () => [new HardwareDevice { DeviceId = "apple" }]);
+
+        slots.TryAcquire("apple", ChunkWork.NewId()).Should().NotBeNull();
+        slots.TryAcquire("apple", ChunkWork.NewId()).Should().BeNull("the master set Streams 1 over the node's own 3");
+        NodePlaybackGate.Evaluate(config).Should().BeTrue();
+
+        master.AcceptPlaybackChunks = false;
+        config = Snacks.Services.ClusterCapacityPolicy.OverlayMasterPlayback(local, master);
+        NodePlaybackGate.ClosedReason(config).Should().Be("accepting playback chunks is off", "the master switched it off");
+        local.AcceptPlaybackChunks.Should().BeTrue("the node's own cluster.json is untouched");
+
+        master.AcceptPlaybackChunks = true;
+        NodePlaybackGate.Evaluate(Snacks.Services.ClusterCapacityPolicy.OverlayMasterPlayback(local.WithPlayback(false, null), master))
+            .Should().BeTrue("the master can turn a node's chunks on");
+    }
+
+    [Fact]
     public void The_media_servers_chunk_ids_are_what_the_ledger_books_as_playback()
     {
         for (var i = 0; i < 200; i++) SlotLedger.IsPlaybackJobId(ChunkWork.NewId()).Should().BeTrue();

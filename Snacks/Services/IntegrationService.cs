@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using Snacks.Models;
+using Snacks.Services.Tmdb;
 
 namespace Snacks.Services;
 
@@ -1227,9 +1228,33 @@ public sealed class IntegrationService
         return Array.Empty<ArrCatalogEntry>();
     }
 
+    /// <summary>
+    ///     The built-in TMDB token the original-language lookup and the TMDb test fall back to;
+    ///     <see langword="null"/> = <see cref="TmdbBuiltInCredential.Token"/>.
+    ///     Tests set a stand-in so they never send Snacks' real token.
+    /// </summary>
+    internal string? TmdbBuiltInToken { get; set; }
+
+    /// <summary>
+    ///     A TMDB GET with the resolved credential: the user's v3 key in <c>api_key</c>, or a v4 token (the user's or
+    ///     Snacks' built-in one) as <c>Authorization: Bearer</c>. <paramref name="pathAndQuery"/> carries no credential.
+    /// </summary>
+    private static HttpRequestMessage TmdbRequest(string pathAndQuery, TmdbCredential credential)
+    {
+        var url = "https://api.themoviedb.org" + pathAndQuery
+                + (credential.IsV3Key ? (pathAndQuery.Contains('?') ? "&" : "?") + "api_key=" + Uri.EscapeDataString(credential.Secret) : "");
+        var request = new HttpRequestMessage(HttpMethod.Get, url);
+        if (!credential.IsV3Key)
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", credential.Secret);
+        return request;
+    }
+
     private async Task<string?> LookupTmdbLangAsync(string filePath, TmdbIntegration tmdb, MediaTypeDetector.MediaKind kind, CancellationToken ct)
     {
-        if (!tmdb.Enabled || string.IsNullOrWhiteSpace(tmdb.ApiKey)) return null;
+        // The lookup switch keeps its meaning; the key is optional (Snacks' built-in token otherwise).
+        if (!tmdb.Enabled) return null;
+        var credential = TmdbCredential.Resolve(tmdb, TmdbBuiltInToken);
+        if (credential == null) return null;
 
         string query, searchPath;
         int? year;
@@ -1248,9 +1273,8 @@ public sealed class IntegrationService
 
         var http     = _httpClientFactory.CreateClient();
         http.Timeout = TimeSpan.FromSeconds(10);
-        var url = $"https://api.themoviedb.org{searchPath}?api_key={Uri.EscapeDataString(tmdb.ApiKey)}&query={Uri.EscapeDataString(query)}"
-                + (year.HasValue ? $"&year={year.Value}" : "");
-        using var resp = await http.GetAsync(url, ct);
+        using var request = TmdbRequest($"{searchPath}?query={Uri.EscapeDataString(query)}" + (year.HasValue ? $"&year={year.Value}" : ""), credential);
+        using var resp = await http.SendAsync(request, ct);
         if (!resp.IsSuccessStatusCode) return null;
         var json = await resp.Content.ReadAsStringAsync(ct);
         using var doc = JsonDocument.Parse(json);
@@ -1330,19 +1354,31 @@ public sealed class IntegrationService
         return token;
     }
 
-    /// <summary> Probes TMDb with the configured key. </summary>
+    /// <summary>
+    ///     Probes TMDb with the key or token from the form (v3 key or v4 token), or with Snacks' built-in token when
+    ///     the field is empty. The answer never contains the credential.
+    /// </summary>
     public async Task<(bool ok, string message)> TestTmdbAsync(string apiKey)
     {
-        if (string.IsNullOrWhiteSpace(apiKey)) return (false, "API key required");
+        var credential = TmdbCredential.Resolve(new TmdbIntegration { ApiKey = apiKey ?? "" }, TmdbBuiltInToken);
+        if (credential == null)
+            return (false, string.IsNullOrWhiteSpace(apiKey) ? "No built-in TMDb key is available; enter your own." : "The key contains characters a key can't have.");
         try
         {
             var http = _httpClientFactory.CreateClient();
             http.Timeout = TimeSpan.FromSeconds(10);
-            var url = $"https://api.themoviedb.org/3/configuration?api_key={Uri.EscapeDataString(apiKey)}";
-            using var resp = await http.GetAsync(url);
-            return resp.IsSuccessStatusCode ? (true, "TMDb connection OK") : (false, $"HTTP {(int)resp.StatusCode}");
+            using var request = TmdbRequest("/3/configuration", credential);
+            using var resp = await http.SendAsync(request);
+            if (resp.IsSuccessStatusCode)
+                return (true, credential.IsBuiltIn ? "TMDb connection OK (Snacks' built-in key)" : "TMDb connection OK");
+            return (false, credential.IsBuiltIn && (int)resp.StatusCode is 401 or 403
+                ? TmdbBuiltInCredential.RejectedMessage
+                : $"HTTP {(int)resp.StatusCode}");
         }
-        catch (Exception ex) { return (false, ex.Message); }
+        catch (Exception ex)
+        {
+            return (false, ex is TaskCanceledException ? "TMDb did not answer in time." : "Could not reach TMDb.");
+        }
     }
 
     /// <summary> Probes TVDB login with the configured key (and optional PIN). </summary>

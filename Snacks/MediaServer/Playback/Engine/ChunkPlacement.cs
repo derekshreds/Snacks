@@ -104,7 +104,13 @@ public readonly record struct PlaybackProducerSegments(PlaybackProducerKey Key, 
 /// <param name="Urgent"> A first chunk after open/seek or a requested segment (the fastest free slot wins). </param>
 /// <param name="SourceClass"> The session's source class (speed key), if known. </param>
 /// <param name="LocalLimit"> This host's playback encode limit (<c>PlaybackLocalMaxConcurrency</c>). </param>
-public readonly record struct ChunkPlacementRequest(string ChunkId, RenditionDescriptor Rendition, int Start, int End, bool Urgent, string? SourceClass, int LocalLimit);
+/// <param name="MayPreempt">
+///     Streams first: a chunk a viewer waits for (<paramref name="Urgent"/>: a start, a seek or a requested segment) may stop a
+///     library job when every GPU is full, before the CPU is used. Encode-ahead never does: it waits for its stream's own slot
+///     (a stream's next chunk usually follows its current one within a second), and becomes urgent if a viewer catches up with it.
+/// </param>
+public readonly record struct ChunkPlacementRequest(string ChunkId, RenditionDescriptor Rendition, int Start, int End, bool Urgent, string? SourceClass, int LocalLimit,
+                                                    bool MayPreempt = false);
 
 /// <summary> Placement's answer. </summary>
 /// <param name="Placement"> Where the chunk runs, or null. </param>
