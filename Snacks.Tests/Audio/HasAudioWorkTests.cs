@@ -178,6 +178,56 @@ public sealed class HasAudioWorkTests
         new object[] { "aac",  "Source", "ac3", 6, true  },
     };
 
+    /// <summary>Rows: (source kb/s, source profile, re-encode above bitrate, AAC profiles, expected work?).</summary>
+    [Theory]
+    [InlineData(256L,  "LC",     false, null, false)]   // default: matching AAC copies at any bitrate
+    [InlineData(256L,  "LC",     true,  null, true )]   // opt-in: known and above 128 × 1.05
+    [InlineData(130L,  "LC",     true,  null, false)]
+    [InlineData(null,  "LC",     true,  null, false)]   // unknown bitrate (rows stored before bitrates) copies
+    [InlineData(128L,  "HE-AAC", false, "LC", true )]   // profile not in the list
+    [InlineData(128L,  "LC",     false, "LC", false)]
+    public void Matching_track_copy_rules_decide_work(long? sourceKbps, string profile, bool reencodeAbove, string? aacProfile, bool expected)
+    {
+        var opts = new EncoderOptions
+        {
+            PreserveOriginalAudio             = true,
+            AudioOutputs                      = new() { new AudioOutputProfile { Codec = "aac", Layout = "Stereo", BitrateKbps = 128 } },
+            AudioLanguagesToKeep              = new() { "en" },
+            ReencodeMatchingAudioAboveBitrate = reencodeAbove,
+            CopyAacProfiles                   = aacProfile == null ? new() : new() { aacProfile },
+        };
+        var source = new AudioStreamSummary { CodecName = "aac", Channels = 2, Language = "eng", BitrateKbps = sourceKbps, Profile = profile };
+
+        TranscodingService.HasAudioWork(opts, new[] { source }).Should().Be(expected);
+    }
+
+    [Fact]
+    public void Audio_summaries_keep_bitrate_and_profile_from_the_probe()
+    {
+        var probe = new Snacks.Tests.Fixtures.ProbeBuilder().Video()
+            .Audio(codec: "aac", channels: 2, profile: "LC", bitRate: 128_400)
+            .Audio(codec: "aac", channels: 2, profile: "HE-AAC", bpsTag: 64_000)
+            .Audio(codec: "ac3", channels: 6)
+            .Build();
+
+        var json = MuxStreamSummary.Serialize(TranscodingService.ProjectAudioSummaries(probe));
+        var back = MuxStreamSummary.DeserializeAudio(json);
+
+        back.Select(s => (s.BitrateKbps, s.Profile)).Should().Equal((128L, "LC"), (64L, "HE-AAC"), ((long?)null, (string?)null));
+        MuxStreamSummary.DeserializeAudio("""[{"l":"eng","c":"aac","ch":2}]""").Single().BitrateKbps.Should().BeNull("rows stored before bitrates read as unknown");
+    }
+
+    [Fact]
+    public void Matching_audio_choices_reach_workers_through_clone()
+    {
+        var clone = new EncoderOptions { ReencodeMatchingAudioAboveBitrate = true, CopyAacProfiles = new() { "LC" } }.Clone();
+
+        clone.ReencodeMatchingAudioAboveBitrate.Should().BeTrue();
+        clone.CopyAacProfiles.Should().Equal("LC");
+        new EncoderOptions().ReencodeMatchingAudioAboveBitrate.Should().BeFalse();
+        new EncoderOptions().CopyAacProfiles.Should().BeEmpty();
+    }
+
     [Theory]
     [MemberData(nameof(ProfileWorkRows))]
     public void Profile_dedup_decides_work(string profileCodec, string profileLayout, string sourceCodec, int sourceChannels, bool expected)
@@ -269,16 +319,16 @@ public sealed class HasAudioWorkTests
     //  ⇒ work" rule over-reported when the planner's empty-language safeguard
     //  (FfprobeService.MapAudio) would have copied the highest-channel kept
     //  track unchanged. These tests pin the corrected behavior:
-    //    • non-empty AudioOutputs ⇒ work (drops or re-encodes)
+    //    • non-empty AudioOutputs ⇒ work when the plan drops, encodes or reorders a
+    //      track; a plan that copies every source track in order is no work
     //    • empty AudioOutputs + 1 track per language ⇒ no work (safeguard copies)
     //    • empty AudioOutputs + multi-track per language ⇒ work (siblings dropped)
     // ---------------------------------------------------------------------
 
     [Fact]
-    public void Preserve_off_with_audio_outputs_is_work()
+    public void Preserve_off_with_audio_outputs_that_encode_is_work()
     {
-        // The planner emits one encode (or codec-deduped copy) per profile and
-        // drops everything else. Either way the output differs from the source.
+        // The planner encodes the 5.1 AC3 track to stereo AAC: the output differs from the source.
         var opts = new EncoderOptions
         {
             PreserveOriginalAudio = false,
@@ -343,5 +393,77 @@ public sealed class HasAudioWorkTests
             Sum("ac3", 6, "eng"),
             Sum("ac3", 6, "fre"),
         }).Should().BeFalse();
+    }
+
+
+    // ---------------------------------------------------------------------
+    //  Preserve=off + outputs: work only when the planned audio differs from
+    //  the source's. A plan that copies every track in order is no work, so
+    //  Hybrid / MuxOnly / Process Item don't queue a copy-only remux.
+    // ---------------------------------------------------------------------
+
+    private static EncoderOptions AacStereoOnly(params string[] keep) => new()
+    {
+        PreserveOriginalAudio = false,
+        AudioOutputs          = new() { new AudioOutputProfile { Codec = "aac", Layout = "Stereo", BitrateKbps = 128 } },
+        AudioLanguagesToKeep  = keep.ToList(),
+    };
+
+    [Fact]
+    public void A_plan_that_copies_every_track_unchanged_is_not_work()
+    {
+        TranscodingService.HasAudioWork(AacStereoOnly("en"), new[] { Sum("aac", 2, "eng") }).Should().BeFalse();
+        TranscodingService.HasAudioWork(AacStereoOnly("en", "fr"), new[] { Sum("aac", 2, "eng"), Sum("aac", 2, "fre") }).Should().BeFalse();
+        TranscodingService.HasAudioWork(AacStereoOnly(), new[] { Sum("aac", 2, "eng") }).Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_dropped_commentary_track_is_work()
+    {
+        TranscodingService.HasAudioWork(AacStereoOnly("en"), new[] { Sum("aac", 2, "eng"), Sum("aac", 2, "eng", title: "Director's Commentary") })
+            .Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_surround_track_encoded_to_stereo_is_work()
+    {
+        TranscodingService.HasAudioWork(AacStereoOnly("en"), new[] { Sum("ac3", 6, "eng") }).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_copied_track_beside_a_dropped_or_encoded_one_is_work()
+    {
+        // English AAC stereo copies; the English 5.1 sibling is dropped.
+        TranscodingService.HasAudioWork(AacStereoOnly("en"), new[] { Sum("aac", 2, "eng"), Sum("ac3", 6, "eng") }).Should().BeTrue();
+        // English copies; French 5.1 is encoded to stereo.
+        TranscodingService.HasAudioWork(AacStereoOnly("en", "fr"), new[] { Sum("aac", 2, "eng"), Sum("ac3", 6, "fre") }).Should().BeTrue();
+        // A track MP4 cannot carry is encoded even though nothing else changes.
+        var mp4 = AacStereoOnly("en");
+        mp4.AudioOutputs[0].Codec = "opus";
+        mp4.Format = "mp4";
+        TranscodingService.HasAudioWork(mp4, new[] { Sum("opus", 2, "eng") }).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_copy_only_audio_plan_still_lets_a_container_change_queue_a_remux()
+    {
+        var opts = AacStereoOnly("en");
+        opts.Format       = "mp4";
+        opts.EncodingMode = EncodingMode.Hybrid;
+        opts.TargetBitrate = 3500;
+        opts.SubtitleLanguagesToKeep = new();
+        var mf = new MediaFile
+        {
+            FilePath     = "/lib/Movie.mkv",
+            Codec        = "hevc",
+            IsHevc       = true,
+            Bitrate      = 3000,
+            Height       = 1080,
+            AudioStreams = MuxStreamSummary.Serialize(new[] { Sum("aac", 2, "eng") }),
+        };
+
+        TranscodingService.HasAudioWork(opts, new[] { Sum("aac", 2, "eng") }).Should().BeFalse();
+        TranscodingService.WouldSkipUnderOptions(mf, opts, forceMux: true).Should().BeFalse("the mkv → mp4 container change is still work");
+        TranscodingService.WouldSkipUnderOptions(mf, opts, forceMux: false).Should().BeTrue("nothing else to do: no copy-only remux is queued");
     }
 }

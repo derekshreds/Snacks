@@ -24,6 +24,12 @@ public sealed class SlotReservation
     /// </summary>
     public required string DeviceId { get; init; }
 
+    /// <summary>
+    ///     Batch encode or playback chunk (<see cref="SlotClass"/>). Immutable — a reservation never changes class; every
+    ///     row created through the Snacks 2.x API is <see cref="SlotClass.Batch"/>.
+    /// </summary>
+    public SlotClass Class { get; init; } = SlotClass.Batch;
+
     /// <summary> File name for display in the queue UI; may be null on early-recovery rows. </summary>
     public string? FileName { get; set; }
 

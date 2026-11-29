@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Snacks.Models;
 using Snacks.Services;
+using Snacks.Services.Hardware;
 using Xunit;
 
 namespace Snacks.Tests.Cluster;
@@ -67,6 +68,131 @@ public sealed class ClusterCapacityPolicyTests
     public void DispatchableStates_AreExplicit(NodeStatus status, bool expected)
     {
         ClusterCapacityPolicy.IsDispatchableStatus(status).Should().Be(expected);
+    }
+
+    /// <summary>
+    ///     A setting saved before cards existed (keyed by vendor) applies to every card of that vendor; a card's own entry
+    ///     wins over it; the NVIDIA session default follows the vendor.
+    /// </summary>
+    [Fact]
+    public void Vendor_settings_cover_cards_until_a_card_has_its_own()
+    {
+        var settings = Settings("nvidia", enabled: true, maxConcurrency: 3);
+        settings.DeviceSettings!["nvidia:1"] = new DeviceConcurrencySetting { Enabled = false };
+
+        ClusterCapacityPolicy.EffectiveDeviceCapacity(new HardwareDevice { DeviceId = "nvidia:0", DefaultConcurrency = 1 }, settings, false, null)
+            .Should().Be(3);
+        ClusterCapacityPolicy.IsDeviceEnabled(settings, "nvidia:0").Should().BeTrue();
+        ClusterCapacityPolicy.IsDeviceEnabled(settings, "nvidia:1").Should().BeFalse();
+        ClusterCapacityPolicy.IsDeviceEnabled(settings, "intel:00:02.0").Should().BeTrue();
+
+        var playback = new Dictionary<string, PlaybackDeviceSetting> { ["intel"] = new() { MaxConcurrency = 2, MaxSessions = 4 } };
+        ClusterCapacityPolicy.PlaybackDeviceCapacity(new HardwareDevice { DeviceId = "intel:00:02.0" }, playback).Should().Be(2);
+        ClusterCapacityPolicy.PlaybackSessionLimit(playback, "intel:03:00.0").Should().Be(4);
+        ClusterCapacityPolicy.PlaybackSessionLimit(null, "nvidia:1").Should().Be(ClusterCapacityPolicy.DefaultNvidiaSessionLimit);
+        ClusterCapacityPolicy.PlaybackSessionLimit(null, "intel:00:02.0").Should().BeNull();
+    }
+
+    private static HardwareDevice Card(string id, int concurrency = 1, params string[] codecs) => new()
+    {
+        DeviceId = id,
+        Vendor = HardwareCards.VendorOf(id),
+        DisplayName = HardwareCards.VendorOf(id).ToUpperInvariant(),
+        SupportedCodecs = codecs.Length > 0 ? codecs.ToList() : ["h264", "h265"],
+        Encoders = (codecs.Length > 0 ? codecs : ["h264", "h265"]).Select(c => (c == "h265" ? "hevc" : c) + "_x").ToList(),
+        DefaultConcurrency = concurrency,
+        IsHardware = true,
+    };
+
+    /// <summary>
+    ///     A worker maps the device a master named: its own card when it has it; a vendor id (an older master) or a card it
+    ///     no longer has to the card of that vendor with the most free slots that can encode the job; nothing otherwise.
+    /// </summary>
+    [Fact]
+    public void Worker_maps_vendor_ids_to_a_free_capable_card()
+    {
+        var igpu = Card("intel:00:02.0");
+        var arc  = Card("intel:03:00.0", 1, "h264", "h265", "av1");
+        var cpu  = new HardwareDevice { DeviceId = "cpu", SupportedCodecs = ["h264", "h265", "av1"], IsHardware = true };
+        var devices = new List<HardwareDevice> { igpu, arc, cpu };
+        var free = new Dictionary<string, int> { ["intel:00:02.0"] = 0, ["intel:03:00.0"] = 1 };
+
+        var exact = HardwareCards.ResolveWorkerCard("intel:00:02.0", devices, "h265", null, d => free[d.DeviceId])!;
+        exact.Card.Should().BeSameAs(igpu);
+        exact.Exact.Should().BeTrue();
+
+        var mapped = HardwareCards.ResolveWorkerCard("intel", devices, "h265", null, d => free[d.DeviceId])!;
+        mapped.Card.Should().BeSameAs(arc, "the card with a free slot takes it");
+        mapped.Exact.Should().BeFalse();
+        mapped.Candidates.Should().Be(2);
+
+        HardwareCards.ResolveWorkerCard("intel", devices, "av1", null, _ => 5)!.Card.Should().BeSameAs(arc, "only that card encodes AV1");
+        HardwareCards.ResolveWorkerCard("intel:04:00.0", devices, "h264", null, _ => 0)!.Card.Should().BeSameAs(igpu, "ties go to detection order");
+        HardwareCards.ResolveWorkerCard("cpu", devices, "h264", null, _ => 0)!.Card.Should().BeSameAs(cpu);
+        HardwareCards.ResolveWorkerCard("nvidia", devices, "h264", null, _ => 1).Should().BeNull();
+        HardwareCards.ResolveWorkerCard("intel", devices, "h264", "h264_qsv", _ => 1).Should().BeNull("no card lists the pinned encoder");
+        HardwareCards.ResolveWorkerCard("intel", devices, "h264", null, _ => throw new InvalidOperationException()).Should().NotBeNull();
+    }
+
+    /// <summary>
+    ///     Older masters get one device per vendor: the cards folded together (codec and encoder union, summed slots), and
+    ///     a single-card host's entry carries exactly the fields it always did.
+    /// </summary>
+    [Fact]
+    public void Legacy_device_list_folds_cards_per_vendor()
+    {
+        var a = Card("intel:00:02.0");
+        a.DevicePath = "/dev/dri/renderD128";
+        a.Model = "Intel GPU 8086:4680";
+        var b = Card("intel:03:00.0", 2, "h264", "h265", "av1");
+        var gpu = Card("nvidia:0");
+        var cpu = new HardwareDevice { DeviceId = "cpu", DisplayName = "CPU", SupportedCodecs = ["h264"], Encoders = ["libx264"], IsHardware = true };
+
+        var legacy = HardwareCards.LegacyVendorDevices([a, b, gpu, cpu]);
+
+        legacy.Select(d => d.DeviceId).Should().Equal("intel", "nvidia", "cpu");
+        legacy[0].DefaultConcurrency.Should().Be(3);
+        legacy[0].SupportedCodecs.Should().Equal("h264", "h265", "av1");
+        legacy[0].DevicePath.Should().Be("/dev/dri/renderD128");
+        legacy.Should().AllSatisfy(d =>
+        {
+            d.Vendor.Should().BeNull();
+            d.Model.Should().BeNull();
+            d.Api.Should().BeNull();
+        });
+    }
+
+    /// <summary>
+    ///     On the wire a worker sends both lists; a master of this build reads the cards as its device list, a payload
+    ///     without cards (an older worker) reads as before, and the per-vendor entries carry only the members older builds
+    ///     know.
+    /// </summary>
+    [Fact]
+    public void Masters_read_cards_when_sent_and_vendor_devices_otherwise()
+    {
+        var options = new System.Text.Json.JsonSerializerOptions
+        {
+            PropertyNameCaseInsensitive = true,
+            PropertyNamingPolicy        = System.Text.Json.JsonNamingPolicy.CamelCase,
+        };
+        var cpu = new HardwareDevice { DeviceId = "cpu", DisplayName = "CPU", SupportedCodecs = ["h264"], Encoders = ["libx264"], IsHardware = true };
+        var cards = new List<HardwareDevice> { Card("nvidia:0"), Card("nvidia:1"), cpu };
+        cards[0].Model = "NVIDIA GeForce RTX 3080";
+        var sent = new WorkerCapabilities { Devices = HardwareCards.LegacyVendorDevices(cards), Cards = cards };
+
+        var read = System.Text.Json.JsonSerializer.Deserialize<WorkerCapabilities>(System.Text.Json.JsonSerializer.Serialize(sent, options), options)!;
+        read.Devices.Select(d => d.DeviceId).Should().Equal("nvidia:0", "nvidia:1", "cpu");
+        read.Devices[0].Model.Should().Be("NVIDIA GeForce RTX 3080");
+
+        var older = System.Text.Json.JsonSerializer.Deserialize<WorkerCapabilities>(
+            """{"devices":[{"deviceId":"nvidia","supportedCodecs":["h265"],"defaultConcurrency":1,"isHardware":true}]}""", options)!;
+        older.Devices.Single().DeviceId.Should().Be("nvidia");
+        older.Cards.Should().BeNull();
+
+        using var legacy = System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(sent.Devices[0], options));
+        legacy.RootElement.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
+            "deviceId", "displayName", "supportedCodecs", "encoders", "defaultConcurrency", "isHardware", "devicePath");
+        System.Text.Json.JsonSerializer.Serialize(new WorkerCapabilities(), options).Should().NotContain("\"cards\"");
     }
 
     private static NodeSettings Settings(string id, bool enabled, int? maxConcurrency) =>

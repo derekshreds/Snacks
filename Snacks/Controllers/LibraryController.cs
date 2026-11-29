@@ -19,6 +19,8 @@ public sealed class LibraryController : ControllerBase
     private readonly LibraryAnalysisJobService _analysisJobs;
     private readonly MediaFileRepository       _mediaFileRepo;
     private readonly FileHealthService         _fileHealth;
+    private readonly IMediaFileEvents          _mediaFileEvents;
+    private readonly IPlaybackLeaseRegistry    _playbackLeases;
 
     public LibraryController(
         FileService fileService,
@@ -26,7 +28,9 @@ public sealed class LibraryController : ControllerBase
         AutoScanService autoScanService,
         LibraryAnalysisJobService analysisJobs,
         MediaFileRepository mediaFileRepo,
-        FileHealthService fileHealth)
+        FileHealthService fileHealth,
+        IMediaFileEvents? mediaFileEvents = null,
+        IPlaybackLeaseRegistry? playbackLeases = null)
     {
         ArgumentNullException.ThrowIfNull(fileService);
         ArgumentNullException.ThrowIfNull(transcodingService);
@@ -40,6 +44,8 @@ public sealed class LibraryController : ControllerBase
         _analysisJobs       = analysisJobs;
         _mediaFileRepo      = mediaFileRepo;
         _fileHealth         = fileHealth;
+        _mediaFileEvents    = mediaFileEvents ?? new NullMediaFileEvents();
+        _playbackLeases     = playbackLeases ?? new NullPlaybackLeaseRegistry();
     }
 
     /******************************************************************
@@ -213,16 +219,31 @@ public sealed class LibraryController : ControllerBase
      ******************************************************************/
 
     /// <summary>
-    ///     Enqueues all video files in the given directory (optionally recursive) using the
-    ///     supplied encoder options.
+    ///     How the queue and analyze endpoints read <c>options</c>; shown in their OpenAPI descriptions.
+    ///     See <see cref="RequestEncoderOptions"/>.
     /// </summary>
-    /// <param name="request"> Directory path, encoder options, and recursion flag. </param>
+    private const string RequestOptionsNote =
+        "options is optional; when omitted, the server's saved settings are used (what GET /api/settings returns), "
+        + "and null or {} mean the same. That includes where the output goes: outputDirectory, encodeDirectory and "
+        + "deleteOriginalFile come from the saved settings. Supplied options are used as given; members they leave out "
+        + "take their defaults. Folder overrides apply either way. Legacy audio fields (twoChannelAudio, audioCodec, "
+        + "audioBitrateKbps) are translated into audioOutputs when audioOutputs is absent; twoChannelAudio: true with "
+        + "audioCodec copy means stereo AAC. When audioOutputs is present, even [], it wins and the legacy fields are ignored.";
+
+    /// <summary>
+    ///     Enqueues all video files in the given directory (optionally recursive). <c>options</c>
+    ///     is optional; when omitted, the server's saved settings are used.
+    /// </summary>
+    /// <param name="request"> Directory path, optional encoder options, and recursion flag. </param>
     [HttpPost("process-directory")]
+    [RequestEncoderOptions]
+    [EndpointDescription("Queues the allowed media under a directory as explicit jobs. " + RequestOptionsNote
+        + " With tagHevcAsHvc1 on and an MP4 format, HEVC files tagged hev1 are queued for a retag-only remux to hvc1 "
+        + "(video copied, never re-encoded); this is how an existing library gets retagged, since the tag is read only when a file is probed.")]
     public async Task<IActionResult> ProcessDirectory([FromBody] ProcessDirectoryRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (string.IsNullOrEmpty(request.DirectoryPath)) return BadRequest("Directory path is required");
-        if (request.Options == null) return BadRequest("Encoder options are required");
         if (!Directory.Exists(request.DirectoryPath)) return BadRequest($"Directory does not exist: {request.DirectoryPath}");
         if (!_fileService.IsPathAllowed(request.DirectoryPath))
             return BadRequest("Directory is not within allowed library path");
@@ -231,9 +252,15 @@ public sealed class LibraryController : ControllerBase
         // checks and treat every file as a Hybrid mux pass, so already-at-target files
         // get remuxed (audio/subs re-applied, container normalized) instead of skipped.
         var result = await _transcodingService.AddDirectoryAsync(
-            request.DirectoryPath, request.Options, request.Recursive, force: true, forceMux: true);
+            request.DirectoryPath, ResolveRequestOptions(request.Options), request.Recursive, force: true, forceMux: true);
         return new JsonResult(new { success = true, message = result });
     }
+
+    /// <summary> The options a queue or analyze request runs with: the caller's, or the saved settings when it sent none. </summary>
+    /// <param name="bound"> The request's bound <c>options</c> member. </param>
+    private EncoderOptions ResolveRequestOptions(EncoderOptions? bound)
+        => RequestEncoderOptions.Resolve(bound, RequestEncoderOptions.RawOptions(ControllerContext.HttpContext),
+                                         () => SettingsController.LoadSavedOptions(_fileService));
 
     /// <summary>
     ///     Starts a dry-run preview as a background job: per-file Queue/Mux/Skip predictions
@@ -242,20 +269,21 @@ public sealed class LibraryController : ControllerBase
     ///     this request and time out on large libraries. The UI polls
     ///     <c>analyze-status</c> and fetches <c>analyze-results</c> when the job completes.
     /// </summary>
-    /// <param name="request"> Directory path, encoder options, and recursion flag. </param>
+    /// <param name="request"> Directory path, optional encoder options (saved settings when omitted), and recursion flag. </param>
     [HttpPost("analyze-directory")]
+    [RequestEncoderOptions]
+    [EndpointDescription("Starts a dry-run analysis of a directory; returns {success, jobId}. " + RequestOptionsNote)]
     public IActionResult AnalyzeDirectory([FromBody] ProcessDirectoryRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (string.IsNullOrEmpty(request.DirectoryPath)) return BadRequest("Directory path is required");
-        if (request.Options == null) return BadRequest("Encoder options are required");
         if (!Directory.Exists(request.DirectoryPath)) return BadRequest($"Directory does not exist: {request.DirectoryPath}");
         if (!_fileService.IsPathAllowed(request.DirectoryPath))
             return BadRequest("Directory is not within allowed library path");
 
         try
         {
-            var job = _analysisJobs.Start(request.DirectoryPath, request.Options, request.Recursive);
+            var job = _analysisJobs.Start(request.DirectoryPath, ResolveRequestOptions(request.Options), request.Recursive);
             return new JsonResult(new { success = true, jobId = job.Id });
         }
         catch (InvalidOperationException ex)
@@ -311,14 +339,18 @@ public sealed class LibraryController : ControllerBase
     public IActionResult AnalyzeCancel(string jobId)
         => new JsonResult(new { success = _analysisJobs.Cancel(jobId) });
 
-    /// <summary> Enqueues a single video file using the supplied encoder options. </summary>
-    /// <param name="request"> File path and encoder options. </param>
+    /// <summary>
+    ///     Enqueues a single video file. <c>options</c> is optional; when omitted, the server's
+    ///     saved settings are used, including the output location.
+    /// </summary>
+    /// <param name="request"> File path and optional encoder options. </param>
     [HttpPost("process-file")]
+    [RequestEncoderOptions]
+    [EndpointDescription("Queues one file as an explicit job. " + RequestOptionsNote)]
     public async Task<IActionResult> ProcessFile([FromBody] ProcessFileRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (string.IsNullOrEmpty(request.FilePath)) return BadRequest("File path is required");
-        if (request.Options == null) return BadRequest("Encoder options are required");
         if (!System.IO.File.Exists(request.FilePath)) return BadRequest($"File does not exist: {request.FilePath}");
         if (!_fileService.IsFilePathAllowed(request.FilePath))
             return BadRequest("File is not within allowed library path");
@@ -331,7 +363,7 @@ public sealed class LibraryController : ControllerBase
         // Manual "Process Item" is an explicit user action: force past DB status checks
         // and treat it as a Hybrid mux pass so an at-target file gets remuxed (audio/subs
         // re-applied, container normalized) instead of being skipped.
-        var workItemId = await _transcodingService.AddFileAsync(request.FilePath, request.Options, force: true, forceMux: true);
+        var workItemId = await _transcodingService.AddFileAsync(request.FilePath, ResolveRequestOptions(request.Options), force: true, forceMux: true);
         return new JsonResult(new { success = true, workItemId });
     }
 
@@ -536,8 +568,19 @@ public sealed class LibraryController : ControllerBase
             return false;
         try
         {
+            // A playback reading the file defers the delete (bounded, then it proceeds and the player's session
+            // ends). A file nobody plays never waits.
+            if (_playbackLeases.IsLeased(filePath))
+            {
+                try { await _playbackLeases.WaitForReleaseAsync(filePath, PlaybackLeaseWait.Ceiling); }
+                catch (Exception ex) { Log.Warning(ex, "The playback lease registry failed; deleting without waiting"); }
+            }
             await _fileService.FileDeleteAsync(filePath);
             if (System.IO.File.Exists(filePath)) return false;   // delete didn't take — keep the row
+            // Tell an optional consumer (the media server's library index) the file is gone.
+            // Guarded: a faulty consumer must never turn a successful delete into a failure.
+            try { _mediaFileEvents.FileDeleted(filePath); }
+            catch (Exception ex) { Log.Warning(ex, "A media file event consumer threw; the event was dropped"); }
             await _mediaFileRepo.RemoveByPathAsync(Path.GetFullPath(filePath));
             return true;
         }

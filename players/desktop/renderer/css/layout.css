@@ -1,0 +1,358 @@
+/* ==========================================================================
+   Layout: app shell (top bar, banner, view outlet, dock), layers, page scaffolding.
+   ========================================================================== */
+
+/* ---- Boot splash (static markup in index.html until main.js renders) ---- */
+.boot-splash {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(60% 50% at 50% 45%, rgb(106 43 217 / 0.16), transparent 70%), var(--c-canvas);
+}
+.boot-splash img {
+  width: 72px;
+  height: 72px;
+  box-shadow: 0 18px 50px rgb(106 43 217 / 0.35);
+  border-radius: 22%;
+  /* Opacity only: a scaling raster would soften the mark. */
+  animation: splash-breathe 1.8s var(--ease-in-out) infinite alternate;
+}
+@keyframes splash-breathe { from { opacity: 0.8; } to { opacity: 1; } }
+
+/* ---- App shell ---- */
+.app {
+  position: relative;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  isolation: isolate;
+}
+
+/* The sticky chrome: top bar plus the status banner that slides out beneath it. */
+.app-chrome {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-topbar);
+}
+/* Bare routes (Now Playing, profiles, connect) hide the chrome but keep its top-bar height in the flow, so the
+   outlet never moves between routes (no layout shift on a navigation made from code); the bare view slides
+   under it like an overlay page, and main.js makes the hidden chrome inert. */
+html[data-chrome="bare"] .app-chrome { visibility: hidden; max-height: var(--topbar-h); overflow: clip; }
+
+.topbar {
+  position: relative;
+  height: var(--topbar-h);
+  padding: var(--safe-top) var(--gutter-px) 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-7);
+  /* The solid state fades in as one opaque layer (::after, opacity only): no backdrop blur. */
+  border-bottom: 1px solid transparent;
+  isolation: isolate;
+}
+.topbar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--surface-e3);
+  border-bottom: 1px solid var(--c-hairline);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--t-slide) var(--ease-out);
+}
+/* Transparent over a hero; a soft top scrim keeps nav text legible. */
+.topbar::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 -2.5rem 0;
+  background: var(--scrim-top);
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity var(--t-slide) var(--ease-out);
+  z-index: -1;
+}
+/* Solid (opaque e3) once scrolled, or always on pages without a hero. */
+html[data-topbar="solid"] .topbar::after,
+html[data-scrolled] .topbar::after { opacity: 1; }
+html[data-topbar="solid"] .topbar::before,
+html[data-scrolled] .topbar::before { opacity: 0; }
+/* TV mode: the canvas colour, so nothing ghosts through the bar. */
+html[data-tv] .topbar::after { background: var(--c-canvas); }
+
+.topbar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-sans);
+  font-weight: var(--fw-heavy);
+  font-size: 1.3rem;
+  letter-spacing: -0.04em;
+  color: var(--c-text);
+}
+.topbar-brand img {
+  /* The owner's hand-made mark (assets/snacks-mark.png, 256 px — never redraw it) at an even CSS size per root step, so it is always drawn smaller than its pixels, never upscaled. */
+  width: var(--brand-mark);
+  height: var(--brand-mark);
+  border-radius: 24%;
+  box-shadow: 0 4px 14px rgb(106 43 217 / 0.35);
+}
+
+/* Route tabs: one sliding platter behind them (core/platter.js). Nothing may clip it, so no overflow here. */
+.topbar-nav {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  isolation: isolate;
+}
+.topbar-link {
+  position: relative;
+  z-index: 1;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  color: var(--c-text-2);
+  white-space: nowrap;
+  /* Leaving: the label turns white at once; arriving: dark once the white platter is under it. */
+  transition: color var(--t-label) var(--ease-out);
+}
+.topbar-link[aria-current="page"] { color: var(--c-text); }
+.topbar-link[data-current] {
+  color: var(--on-current-platter);
+  transition: color var(--t-label) var(--ease-out) var(--t-label-delay);
+}
+.topbar-link:active { transform: scale(0.97); transition: transform var(--t-press-in) var(--ease-out); }
+
+.topbar-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: none;
+}
+
+.topbar-search {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control-h);
+  padding: 0 var(--space-3) 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  color: var(--c-text-2);
+  font-size: var(--fs-body-sm);
+  transition: color var(--t-label) var(--ease-out);
+}
+/* Button recipe: a resting platter (::before) and the white current platter (::after) fading over it. */
+.topbar-search::before,
+.topbar-search::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+}
+.topbar-search::before { background: var(--platter-rest); box-shadow: inset 0 0 0 1px var(--c-hairline); }
+.topbar-search::after { background: var(--current-platter); opacity: 0; transition: opacity var(--t-focus-out) var(--ease-out); }
+/* On the search route the pill is the selected tab: a clearly brighter platter (its rest is already a platter, so the
+   tabs' --platter-selected would not read) and a white label, never the white current platter. */
+.topbar-search[aria-current="page"] { color: var(--c-text); }
+.topbar-search[aria-current="page"]::before { background: rgb(255 255 255 / 0.24); box-shadow: none; }
+.topbar-search[data-current] { color: var(--on-current-platter); }
+.topbar-search[data-current]::after { opacity: 1; transition-duration: var(--t-focus-in); }
+.topbar-search[data-current] kbd { color: rgb(10 11 16 / 0.6); border-color: rgb(10 11 16 / 0.25); }
+.topbar-search .icon { width: var(--icon-inline); height: var(--icon-inline); }
+.topbar-search kbd {
+  font-family: var(--font-text);
+  font-size: var(--fs-micro);
+  color: var(--c-text-3);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--c-hairline-strong);
+  border-radius: var(--radius-xs);
+  line-height: 1.4;
+}
+html[data-tv] .topbar-search kbd { display: none; }
+
+/* Avatar: lifts (rest smaller and dimmer, current full size with the lift shadow). No ring, no glow. */
+.topbar-account {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 2px;
+  border-radius: var(--radius-pill);
+}
+.topbar-account .avatar {
+  transform: scale(var(--lift-rest-scale-avatar));
+  opacity: 0.85;
+  transition: transform var(--t-focus-out) var(--ease-out), opacity var(--t-focus-out) var(--ease-out);
+}
+.topbar-account::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  box-shadow: var(--lift-shadow);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--t-focus-out) var(--ease-out);
+}
+.topbar-account[data-current] .avatar { transform: none; opacity: 1; transition-duration: var(--t-focus-in); }
+.topbar-account[data-current]::after { opacity: 1; transition-duration: var(--t-focus-in); }
+
+@media (max-width: 1100px) {
+  .topbar { gap: var(--space-4); }
+  .topbar-brand span { display: none; }
+  .topbar-search-label, .topbar-search kbd { display: none; }
+  .topbar-search { width: var(--control-h); padding: 0; justify-content: center; }
+}
+@media (max-width: 760px) {
+  .topbar-link { padding: var(--space-2); font-size: var(--fs-body-sm); }
+}
+
+/* ---- Status banner: an overlay under the bar (or above the dock), out of the page's flow — opening or closing it moves
+   nothing on the page, and never the window's scroll. It fades in; under full motion it also slides
+   6 px from the side it sits on (opacity and transform only). components/banner.js places it. ---- */
+.banner-slot {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+}
+.banner-slot[data-place="bottom"] {
+  position: fixed;
+  top: auto;
+  bottom: var(--dock-h);
+}
+.banner-slot[data-open] .banner { pointer-events: auto; animation: banner-in var(--t-panel-in) var(--ease-out) both; }
+.banner-slot[data-place="bottom"] .banner { --banner-from: 6px; }
+html[data-motion="reduced"] .banner-slot[data-open] .banner { animation: fade-in 120ms linear both; }
+@keyframes banner-in { from { opacity: 0; translate: 0 var(--banner-from, -6px); } to { opacity: 1; translate: 0 0; } }
+
+/* ---- View outlet ---- */
+.view-outlet {
+  position: relative;
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: calc(var(--dock-h) + var(--space-10));
+}
+.view-outlet:focus { outline: none; }
+/* Hero pages slide under the transparent top bar. */
+/* On the view root, not the outlet: the outlet never moves between routes (no layout shift). */
+html[data-topbar="overlay"] .view-outlet > .view { margin-top: calc(-1 * var(--topbar-h)); }
+html[data-chrome="bare"] .view-outlet { padding-bottom: 0; }
+html[data-chrome="bare"] .view-outlet > .view { margin-top: calc(-1 * var(--topbar-h)); }
+
+.view {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  /* `backwards`, not `both`: the end state equals the base style, and a finished animation that keeps
+     filling leaves the view composited as an effect node. Route-in: 220 ms. */
+  animation: view-enter var(--t-route-in) var(--ease-out) backwards;
+}
+/* Opacity only. A transform here (it was a 6px rise) re-layerizes the whole view
+   on every animation frame: ~70–100 ms per frame over the 3,200-cell Movies grid, so the entrance ran at
+   ~10 fps and produced 4–7 long tasks per visit. An opacity fade is composited for free. */
+@keyframes view-enter { from { opacity: 0; } to { opacity: 1; } }
+/* Reduced motion (the app setting or the OS): an instant swap. The global 1 ms rule (base.css) would keep the
+   animation, and its backwards fill painted every route change's first frame at opacity 0. Nothing
+   waits for this animation's end. */
+:root[data-motion="reduced"] .view, :root[data-reduce-motion] .view { animation: none; }
+@media (prefers-reduced-motion: reduce) { .view { animation: none; } }
+
+/* Music mini player dock (music/index.js mounts the mini player here; it sets --dock-h on <html>). */
+.dock-slot {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--z-dock);
+  pointer-events: none;
+}
+.dock-slot > * { pointer-events: auto; }
+
+/* ---- Layers ---- */
+.layer { position: fixed; inset: 0; pointer-events: none; }
+.layer:empty { display: none; }
+.layer > * { pointer-events: auto; }
+.layer-search { z-index: var(--z-search); }
+.layer-overlay { z-index: var(--z-overlay); }
+.layer-player { z-index: var(--z-player); background: #000; pointer-events: auto; }
+.layer-modal { z-index: var(--z-modal); }
+.layer-toast {
+  z-index: var(--z-toast);
+  inset: auto 0 0 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--gutter) calc(var(--dock-h) + var(--space-6));
+}
+html[data-player-open] .layer-toast { padding-bottom: var(--space-12); }
+/* With the player's controls up, sit above its control row (scrubber + buttons), like the Skip/Up
+   Next pills do. player.js publishes the row's height as --player-bottom-h. */
+html[data-player-open][data-player-controls] .layer-toast { padding-bottom: calc(var(--player-bottom-h, 8.5rem) + var(--space-4)); }
+
+/* ---- Page scaffolding (non-hero pages) ---- */
+.page {
+  width: 100%;
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding: var(--space-7) var(--gutter) 0;
+}
+.page-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-5);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-6);
+}
+.page-title {
+  font-size: var(--fs-title-lg);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--tracking-display);
+  line-height: var(--lh-tight);
+}
+.page-subtitle { color: var(--c-text-2); font-size: var(--fs-body); margin-top: var(--space-1); }
+
+.section { margin-top: var(--section-gap); }
+.section:first-child { margin-top: 0; }
+.section-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-3);
+}
+.section-title {
+  font-size: var(--fs-title-sm);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--tracking-title);
+}
+
+/* Utility stacks */
+.stack { display: flex; flex-direction: column; gap: var(--stack-gap, var(--space-4)); }
+.cluster { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cluster-gap, var(--space-3)); }
+.spacer { flex: 1; }
+
+/* Top-of-document sentinel for the scrolled top bar state. */
+.scroll-sentinel { position: absolute; top: 0; left: 0; width: 1px; height: 24px; pointer-events: none; }
+
+/* ---- View Transitions: the card → detail morph is gone (it upscaled a poster snapshot ~8×).
+   Route changes are the view's own fade above. ---- */
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}

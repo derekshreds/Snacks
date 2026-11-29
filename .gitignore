@@ -405,3 +405,36 @@ Snacks/tools/wordlists/*.txt
 # scripts themselves (e2e/*.sh, scenarios/) ARE tracked.
 e2e/.build/
 e2e/.runs/
+
+# The players (players/{platform}): their dependencies, build outputs, generated and local files, and any signing
+# key or its properties (the Fire TV release key lives in ~/.snacks-firetv, never in the repo).
+players/**/node_modules/
+players/**/dist/
+players/**/.demo/
+players/**/.dev-profile/
+# The demo's downloaded artwork (TMDB posters, backdrops, logos, stills, cast portraits, album covers: about 100 MB of
+# third-party images) and its page cache. demo/fixtures/source-tmdb.py and demo/fetch-music.py fetch them again;
+# the fixtures, scripts and media plan beside them stay tracked.
+players/desktop/demo/artwork/
+players/desktop/demo/sources/
+players/desktop/demo/fixtures/*-provenance.md
+players/desktop/renderer/vendor/
+players/firetv/build/
+players/firetv/app/build/
+players/firetv/.gradle/
+players/firetv/.kotlin/
+players/firetv/.idea/
+players/**/*.iml
+players/**/local.properties
+players/**/*.jks
+players/**/*.keystore
+players/**/*.p12
+players/**/*.pem
+players/**/*signing*.properties
+
+# Server tarballs for the in-container updater (build-server-tarballs.sh) and the collected release (build-release.sh).
+dist-server/
+release-out/
+
+# Local developer tooling kept beside the repo, never committed: the Fire TV test tools, release check scripts, notes
+.dev-local/

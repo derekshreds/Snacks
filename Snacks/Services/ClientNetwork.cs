@@ -7,7 +7,8 @@ namespace Snacks.Services;
 
 /// <summary>
 ///     Classifies where an HTTP request came from. Shared by the remote-access gate in
-///     <see cref="AuthMiddleware"/>, the login rate limiter, and <see cref="LocalNetworkOnlyFilter"/>.
+///     <see cref="AuthMiddleware"/>, the login rate limiter, <see cref="LocalNetworkOnlyFilter"/>, and the
+///     cluster's address checks (<see cref="ForwardedClientAddress(HttpContext, bool)"/>).
 /// </summary>
 /// <remarks>
 ///     Forwarding headers are only ever used to make a request <em>less</em> trusted. A client
@@ -20,13 +21,21 @@ internal static class ClientNetwork
     /// <summary> Extra CIDR ranges to treat as local, e.g. "203.0.113.0/24, 2001:db8:1::/48". </summary>
     public const string LocalNetworksVariable = "SNACKS_LOCAL_NETWORKS";
 
+    /// <summary>
+    ///     Reverse proxies whose <c>X-Forwarded-For</c> is believed, as CIDR ranges or addresses, e.g.
+    ///     "172.17.0.2, 10.0.5.0/24": by <see cref="GetTrustedClientKey(HttpContext)"/> (which also trusts loopback) and by
+    ///     the cluster's address checks (<see cref="ForwardedClientAddress(HttpContext, bool)"/>, listed proxies only).
+    /// </summary>
+    public const string TrustedProxiesVariable = "SNACKS_TRUSTED_PROXIES";
+
     private static readonly string[] ForwardingHeaders =
     {
         "X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP", "True-Client-IP", "Forwarded",
     };
 
-    private static readonly IReadOnlyList<IPNetwork> ConfiguredNetworks =
-        ParseNetworks(Environment.GetEnvironmentVariable(LocalNetworksVariable));
+    private static readonly IReadOnlyList<IPNetwork> ConfiguredNetworks = FromEnvironment(LocalNetworksVariable);
+
+    private static readonly IReadOnlyList<IPNetwork> TrustedProxies = FromEnvironment(TrustedProxiesVariable);
 
     private static IReadOnlyList<IPNetwork> _interfaceNetworks = [];
     private static long _interfaceNetworksRefreshed;   // Environment.TickCount64 of the last scan; 0 = never
@@ -126,11 +135,19 @@ internal static class ClientNetwork
     }
 
     /// <summary>
+    ///     The CIDR list in environment variable <paramref name="variable"/> (<see cref="ParseNetworks"/>); a malformed
+    ///     entry's warning names that variable.
+    /// </summary>
+    /// <param name="variable"> <see cref="LocalNetworksVariable"/> or <see cref="TrustedProxiesVariable"/>. </param>
+    internal static IReadOnlyList<IPNetwork> FromEnvironment(string variable) =>
+        ParseNetworks(Environment.GetEnvironmentVariable(variable), variable);
+
+    /// <summary>
     ///     Parses a comma/semicolon/space separated CIDR list. A bare address counts as a single
     ///     host, host bits in "192.168.1.5/24" are masked off, and malformed entries are skipped
-    ///     with a warning.
+    ///     with a warning that names <paramref name="variable"/>, the setting they came from.
     /// </summary>
-    internal static IReadOnlyList<IPNetwork> ParseNetworks(string? value)
+    internal static IReadOnlyList<IPNetwork> ParseNetworks(string? value, string variable = LocalNetworksVariable)
     {
         var networks = new List<IPNetwork>();
         foreach (var entry in (value ?? "").Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -148,7 +165,7 @@ internal static class ClientNetwork
                     continue;
                 }
             }
-            Log.Warning("{Variable}: ignoring '{Entry}' — not an address or CIDR range", LocalNetworksVariable, entry);
+            Log.Warning("{Variable}: ignoring '{Entry}' — not an address or CIDR range", variable, entry);
         }
         return networks;
     }
@@ -239,6 +256,79 @@ internal static class ClientNetwork
 
         return remote?.ToString() ?? "unknown";
     }
+
+    /// <summary>
+    ///     Client identity for throttles a client must not be able to dodge by forging <c>X-Forwarded-For</c> (the media
+    ///     server's player sign-in throttle). Unlike <see cref="GetRateLimitKey"/>, which believes the header from any
+    ///     local peer, the header is believed only from a trusted reverse proxy — loopback, or a range listed in
+    ///     <see cref="TrustedProxiesVariable"/> — and then the right-most entry that is not itself a trusted proxy is the
+    ///     client. From any other peer the socket address is the key, whatever the header says. An IPv6 client is keyed by
+    ///     its /64 prefix (<c>2001:db8:1:2::/64</c>): one host routinely holds a whole /64 and could otherwise rotate
+    ///     addresses to mint fresh keys; IPv4 clients keep their full address.
+    /// </summary>
+    public static string GetTrustedClientKey(HttpContext ctx) =>
+        GetTrustedClientKey(ctx.Connection.RemoteIpAddress, ctx.Request.Headers, TrustedProxies);
+
+    /// <summary> Testable core of <see cref="GetTrustedClientKey(HttpContext)"/> with an explicit proxy list. </summary>
+    internal static string GetTrustedClientKey(IPAddress? remote, IHeaderDictionary headers, IReadOnlyList<IPNetwork> trustedProxies)
+    {
+        var client = ForwardedClientAddress(remote, headers, trustedProxies, trustLoopback: true);
+        return client == null ? "unknown" : ClientKey(Normalize(client));
+    }
+
+    /// <summary> The throttle key of a (normalized) client address: IPv4 as is, IPv6 as its /64 prefix (any scope id dropped). </summary>
+    private static string ClientKey(IPAddress ip)
+    {
+        if (ip.AddressFamily != AddressFamily.InterNetworkV6) return ip.ToString();
+        var bytes = ip.GetAddressBytes();
+        Array.Clear(bytes, 8, 8);
+        return new IPAddress(bytes) + "/64";
+    }
+
+    /******************************************************************
+     *  Forwarded Client Address
+     ******************************************************************/
+
+    /// <summary>
+    ///     The address a request came from, seen through the reverse proxies listed in <see cref="TrustedProxiesVariable"/>:
+    ///     the socket peer, unless it is a trusted proxy — then the right-most <c>X-Forwarded-For</c> entry that is not itself
+    ///     a trusted proxy. An entry that does not parse stops the walk at the proxy that vouched for it. Any other peer's
+    ///     header is ignored, so a client can only name itself through a proxy the operator listed. The cluster's address
+    ///     checks (the handshake's node address, media-source reads, completion reports) pass
+    ///     <paramref name="trustLoopback"/> <see langword="false"/>: a loopback peer then counts as a proxy only when it is
+    ///     listed, so another process on the master cannot speak for a node, and with the variable unset the result is
+    ///     exactly the socket peer.
+    /// </summary>
+    /// <param name="ctx"> The request. </param>
+    /// <param name="trustLoopback"> Whether a loopback peer is a trusted proxy without being listed. </param>
+    /// <returns> The client address (the socket peer itself when no trusted proxy is involved); null without a peer. </returns>
+    public static IPAddress? ForwardedClientAddress(HttpContext ctx, bool trustLoopback) =>
+        ForwardedClientAddress(ctx.Connection.RemoteIpAddress, ctx.Request.Headers, TrustedProxies, trustLoopback);
+
+    /// <summary> Testable core of <see cref="ForwardedClientAddress(HttpContext, bool)"/> with an explicit proxy list. </summary>
+    internal static IPAddress? ForwardedClientAddress(IPAddress? remote, IHeaderDictionary headers, IReadOnlyList<IPNetwork> trustedProxies,
+                                                      bool trustLoopback)
+    {
+        if (remote == null) return null;
+        var peer = Normalize(remote);
+        if (!IsTrustedProxy(peer, trustedProxies, trustLoopback)) return remote;
+
+        var hops = headers["X-Forwarded-For"].ToString().Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        for (var i = hops.Length - 1; i >= 0; i--)
+        {
+            // An entry a trusted proxy did not vouch for cannot be parsed: stop at the proxy itself.
+            if (!TryParseAddress(hops[i], out var hop)) return peer;
+            hop = Normalize(hop);
+            if (!IsTrustedProxy(hop, trustedProxies, trustLoopback)) return hop;
+            peer = hop;
+        }
+        return peer;
+    }
+
+    private static bool IsTrustedProxy(IPAddress ip, IReadOnlyList<IPNetwork> trustedProxies, bool trustLoopback)
+        => (trustLoopback && IPAddress.IsLoopback(ip)) || InNetworks(ip, trustedProxies);
+
+    private static IPAddress Normalize(IPAddress ip) => ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
 
     /******************************************************************
      *  Helpers

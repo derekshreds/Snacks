@@ -27,6 +27,9 @@ public sealed class HardwareAccelerationNormalizationTests
     [InlineData("amd",    "amd")]
     [InlineData("nvidia", "nvidia")]
     [InlineData("apple",  "apple")]
+    [InlineData("rkmpp",  "rockchip")]
+    [InlineData("Rockchip", "rockchip")]
+    [InlineData("rockchip", "rockchip")]
     [InlineData("none",   "none")]
     [InlineData("auto",   "auto")]
     public void Setter_normalizes_legacy_aliases(string stored, string expected)

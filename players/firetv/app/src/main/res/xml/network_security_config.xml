@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    A Snacks server is self-hosted and usually reached over plain http on the local network
+    (http://<server>:6767), with HTTPS only behind the owner's own reverse proxy. Android cannot
+    scope cleartext to "private addresses", and the server's address is typed by the user, so
+    cleartext is allowed here; the app only ever talks to the one server the user entered.
+    Certificates come from the system store only (no user CAs, no pinning).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

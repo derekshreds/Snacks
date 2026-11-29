@@ -15,6 +15,13 @@ using System.Text.Json;
 /// </summary>
 public sealed class ClusterFileTransferService
 {
+    /// <summary>
+    ///     The <c>X-Duration</c> header's text — the work item's length in seconds, round-trip and culture-invariant
+    ///     (<c>1234.5</c> on a decimal-comma host too). The node parses it invariant (<c>ClusterController.ReceiveFile</c>).
+    /// </summary>
+    /// <param name="seconds"> The length. </param>
+    internal static string DurationHeaderValue(double seconds) => seconds.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+
     /******************************************************************
      *  Constants
      ******************************************************************/
@@ -138,7 +145,7 @@ public sealed class ClusterFileTransferService
             request.Headers.Add("X-Original-FileName", Uri.EscapeDataString(workItem.FileName ?? ""));
             request.Headers.Add("X-Total-Size",        totalSize.ToString());
             request.Headers.Add("X-Bitrate",           workItem.Bitrate.ToString());
-            request.Headers.Add("X-Duration",          workItem.Length.ToString());
+            request.Headers.Add("X-Duration",          DurationHeaderValue(workItem.Length));   // one wire format for every node's culture
             request.Headers.Add("Range",               $"bytes={totalSize}-");
 
             try
@@ -218,7 +225,7 @@ public sealed class ClusterFileTransferService
                     request.Headers.Add("X-Original-FileName", Uri.EscapeDataString(workItem.FileName ?? ""));
                     request.Headers.Add("X-Total-Size",        totalSize.ToString());
                     request.Headers.Add("X-Bitrate",           workItem.Bitrate.ToString());
-                    request.Headers.Add("X-Duration",          workItem.Length.ToString());
+                    request.Headers.Add("X-Duration",          DurationHeaderValue(workItem.Length));   // one wire format for every node's culture
                     request.Headers.Add("Range",               $"bytes={offset}-");
                     request.Headers.Add("X-Chunk-Hash",        chunkHash);
 

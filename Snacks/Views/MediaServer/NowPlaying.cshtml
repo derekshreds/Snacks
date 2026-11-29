@@ -1,0 +1,78 @@
+@{
+    ViewData["Title"] = "Now playing";
+    ViewData["Page"]  = "media-server-now-playing";
+    Layout = "~/Views/Shared/_Layout.cshtml";
+}
+
+@*
+    Media Server → Now playing (optional module). Rendered by wwwroot/js/media-server/now-playing.js from
+    GET /api/media-server/sessions: read on open, again when the MediaServerPlaybackStatus SignalR event says sessions
+    started or ended, and every 2 s while sessions exist and the tab is visible (never while hidden). Every id starts with
+    "mediaServer" (main.js NON_ENCODER_ID_PREFIXES keeps the settings auto-save away from it). Titles, profile and device
+    names are untrusted text: the script escapes all of it.
+         *@
+<div class="media-server-page ms-np-page">
+
+    <div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
+        <div>
+            <h3 class="mb-0"><i class="fas fa-tower-broadcast me-2 text-primary"></i>Now playing</h3>
+            <small class="text-muted">Who is watching what, and how this server delivers it: quality, encoder, speed and buffer.</small>
+        </div>
+        <div class="d-flex gap-2">
+            <button id="mediaServerNowPlayingRefreshBtn" class="btn btn-sm btn-outline-secondary" title="Refresh"><i class="fas fa-arrows-rotate"></i><span class="d-none d-sm-inline ms-1">Refresh</span></button>
+        </div>
+    </div>
+
+    <div id="mediaServerNowPlayingAuthOff" class="alert alert-info small d-none" role="status">
+        <i class="fas fa-lock-open me-1"></i>
+        <strong>Visible to your whole network.</strong> Control-panel sign-in is off, so anyone on your network can open this page and
+        see what every profile is watching (and end it).
+        <button type="button" class="btn btn-link btn-sm p-0 align-baseline" id="mediaServerNowPlayingSecurityLink">Turn sign-in on under Settings &rarr; System &rarr; Security</button>.
+    </div>
+
+    <div id="mediaServerNowPlayingError" class="alert alert-danger small d-none" role="alert"></div>
+
+    <div id="mediaServerNowPlayingOff" class="card d-none">
+        <div class="card-body text-center py-5 px-3">
+            <div class="ms-libraries-empty-icon mb-3"><i class="fas fa-power-off"></i></div>
+            <h5 class="mb-2">The media server is off</h5>
+            <p class="text-muted mb-0">Turn it on under Settings &rarr; Media Server to see what players are watching.</p>
+        </div>
+    </div>
+
+    <div id="mediaServerNowPlayingLoading" class="text-center text-muted py-5">
+        <div class="spinner-border spinner-border-sm" role="status"></div>
+        <div class="mt-2 small">Loading playback…</div>
+    </div>
+
+    <div id="mediaServerNowPlayingContent" class="d-none">
+        <div class="ms-np-summary mb-3" id="mediaServerNowPlayingSummary"></div>
+
+        <div class="row g-3">
+            <div class="col-12 col-xl-8">
+                <div id="mediaServerNowPlayingEmpty" class="card d-none">
+                    <div class="card-body text-center py-5 px-3">
+                        <div class="ms-libraries-empty-icon mb-3"><i class="fas fa-couch"></i></div>
+                        <h5 class="mb-2">Nothing is playing</h5>
+                        <p class="text-muted mb-0 mx-auto" style="max-width: 520px;">
+                            When someone watches in the Snacks Player, their stream shows up here at once: what they watch, on which
+                            device, whether it plays directly or is encoded (and by which encoder or cluster node), how fast, and how
+                            far ahead this server is.
+                        </p>
+                    </div>
+                </div>
+                <div id="mediaServerNowPlayingList" class="ms-np-list"></div>
+            </div>
+            <div class="col-12 col-xl-4">
+                <div class="card mb-3">
+                    <div class="card-header"><h6 class="mb-0"><i class="fas fa-gauge-high me-2"></i>Capacity</h6></div>
+                    <div class="card-body" id="mediaServerNowPlayingCapacity"></div>
+                </div>
+                <div class="card d-none" id="mediaServerNowPlayingClusterCard">
+                    <div class="card-header"><h6 class="mb-0"><i class="fas fa-network-wired me-2"></i>Playback encoders in the cluster</h6></div>
+                    <div class="card-body" id="mediaServerNowPlayingCluster"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

@@ -9,8 +9,9 @@ End users installing a published desktop package or Docker image do not need the
 |---|---|---|
 | ASP.NET Core web app | Windows, macOS, or Linux | `dotnet run` or a published backend directory |
 | Windows desktop | Windows x64 | NSIS installer under `electron-app/dist/` |
-| macOS desktop | Apple silicon macOS 11+ | DMG under `electron-app/dist/` |
-| Docker / NAS | Docker Buildx host | Linux container image |
+| macOS desktop | Apple silicon macOS 11+ | DMG (and the ZIP macOS self-update uses) under `electron-app/dist/` |
+| Linux desktop | Linux x64 or arm64, or macOS with Docker | AppImage, deb and tar.gz (x64 and arm64) under `electron-app/dist/` |
+| Docker / NAS | Docker Buildx host | Multi-arch Linux container image (amd64 + arm64) |
 
 The backend targets .NET 10 and the desktop wrapper uses Electron 43. Use Node.js 22 LTS
 or newer for repository tooling.
@@ -36,6 +37,11 @@ npm --prefix electron-app run check
 
 `npm run check` validates the Electron entry points, browser modules, HTML/API documentation,
 and release-version synchronization.
+
+Tests that need FFmpeg (real encodes, the optional media server's playback engine, its thumbnails and previews) skip
+without one. Point `FFMPEG_PATH` and `FFPROBE_PATH` at a full build to run them, for example the bundled
+`electron-app/ffmpeg/ffmpeg` on macOS, or the Docker image's jellyfin-ffmpeg (`/usr/lib/jellyfin-ffmpeg/ffmpeg`) on
+Linux, which is what CI installs.
 
 ## Run the web application
 
@@ -74,12 +80,19 @@ node scripts/validate-openapi.mjs http://127.0.0.1:16767/openapi/v1.json
 - gyan.dev's FFmpeg 8.1.x `full_build` (8.1.2 or newer), e.g. `ffmpeg-8.1.2-full_build.zip` from
   the [release archive](https://github.com/GyanD/codexffmpeg/releases)
 
-Place both executables here:
+Place both executables and the zip's licence files here (all four ship in the app's `resources\ffmpeg\`):
 
 ```text
 electron-app/ffmpeg/ffmpeg.exe
 electron-app/ffmpeg/ffprobe.exe
+electron-app/ffmpeg/LICENSE        (the zip may name it LICENSE.txt)
+electron-app/ffmpeg/README.txt
 ```
+
+Both build scripts stop when LICENSE or README.txt is missing and write a `SOURCE.txt` beside them
+(`electron-app/scripts/ffmpeg-notices-win.bat`: the version and where its source is). On macOS,
+`bundle-ffmpeg-mac.sh` writes the Mac FFmpeg's `LICENSE.txt` (GPL-3.0), `SOURCE.txt` and `licenses/`
+(each bundled Homebrew library's licence files) the same way.
 
 Use a numbered 8.1.x release, not gyan.dev's `ffmpeg-release-full` link or a git build:
 `release-full` is now FFmpeg 9, which the desktop build has not been validated against.
@@ -211,6 +224,102 @@ xcrun stapler validate electron-app/dist/Snacks-*-arm64.dmg
 
 Never commit `.env.mac.local`, certificates, passwords, or notarization credentials.
 
+## Linux desktop build
+
+`build-linux.sh` builds tar.gz, deb and AppImage packages for x64 and arm64, for the Snacks server app and for
+Snacks Player (`players/desktop`, skipped when absent):
+
+```bash
+./build-linux.sh                    # both apps, x64 and arm64
+./build-linux.sh snacks arm64       # one app, one architecture
+```
+
+- **On a Linux host** (x64 or arm64) it runs directly. It needs Node.js 22+ and the .NET 10 SDK; electron-builder
+  brings its own fpm for the .deb on both architectures.
+- **On macOS** it publishes the backend on the Mac (dotnet cross-publishes for `linux-x64` and `linux-arm64`) and
+  packages in the `electronuserland/builder:22` container, on a copy of the app, so the Mac's `node_modules` are never
+  replaced. Docker is required; the container is amd64 and runs emulated on Apple silicon.
+
+The server app's backend is a self-contained publish for `linux-<arch>` staged in `electron-app/stage/linux-<arch>/`
+(gitignored), so the macOS/Windows staging in `electron-app/backend` and `electron-app/ffmpeg` is never touched.
+
+Its FFmpeg is the Docker image's: jellyfin-ffmpeg 7.1.4-3, Jellyfin's portable GPL builds (`linux64`, `linuxarm64`).
+`electron-app/scripts/fetch-ffmpeg-linux.sh <arch>` downloads it into a new temporary folder, checks it against the
+SHA-256 pinned in the script (taken from Jellyfin's published checksums), copies `ffmpeg`, `ffprobe`, a `SOURCE.txt`
+(the GPL notice and where the source is) and a `LICENSE.txt` (the GPL-3.0 text, `electron-app/licenses/GPL-3.0.txt`,
+gnu.org's copy, checked against its SHA-256) into `electron-app/ffmpeg-linux/<arch>/` (gitignored), and deletes the
+download; the packages carry both files beside the binaries. `build-linux.sh` runs it when that folder is empty, checks the version, filters, encoders and the `vaapi`
+hwaccel where the binary can run (natively, or in an amd64 or arm64 container on a Mac), and deletes the fetched FFmpeg
+and the staging folder once the packages are built; an FFmpeg you stage there yourself is used and kept. Three pins move
+together: the script's `JELLYFIN_FFMPEG_VERSION` (with its SHA-256 values), `Snacks/Dockerfile`'s and
+`.github/workflows/ci.yml`'s `jellyfin-ffmpeg7=7.1.4-3*`. The app passes the bundled `ffmpeg` and `ffprobe` to the
+backend as it does on Windows and macOS; `FFMPEG_PATH` and `FFPROBE_PATH` in the app's environment take precedence.
+
+Subtitle OCR uses the distribution's Tesseract and Leptonica (`libtesseract5`, which the .deb recommends); without them
+only OCR is unavailable. Outputs go to `electron-app/dist/` and `players/desktop/dist/`, with the update metadata
+(`latest-linux.yml`, `latest-linux-arm64.yml`; `player-linux.yml`, `player-linux-arm64.yml`).
+
+## Desktop updates and release metadata
+
+Both desktop apps update through electron-updater from the releases of `derekshreds/Snacks`, and every release
+carries both apps:
+
+| App | Update files in each release | How it finds the update |
+|---|---|---|
+| Snacks (server app) | `latest.yml`, `latest-mac.yml`, `latest-linux.yml`, `latest-linux-arm64.yml` | The backend's release check names the version; the app downloads exactly that release (on a cluster worker, the master's target). |
+| Snacks Player | `player.yml`, `player-mac.yml`, `player-linux.yml`, `player-linux-arm64.yml` (publish channel `player`) | GitHub's latest release, then its `player*.yml`. |
+
+Every release must therefore include the Player's `player*.yml` files, even when the Player did not change, or Player
+updates stop until the next release that has them. All builds run electron-builder with `--publish never`; the publish
+configuration only creates draft releases, and uploading is done by hand (or by the `Release` workflow, which also
+creates a draft only).
+
+Automatic installing is opt-in in both apps. Where an app cannot replace itself it shows the update notice with a
+download link instead:
+
+- **macOS:** only builds signed with a Developer ID update themselves (macOS also needs the `.zip` beside the DMG).
+- **Windows:** on (`"snacksUpdater": { "windowsSelfUpdate": true }` in both apps' `package.json`, the one switch). An
+  update is installed only when it is signed by the same certificate as the running app (`windows-signature.js`): its
+  thumbprint, or one listed in `snacksUpdater.windowsSignerThumbprints` (list a renewed certificate there one release
+  before it signs anything). Windows' verdict may be Valid or, for the self-signed certificate, untrusted root; the
+  latter also needs the app's own Authenticode check (image hash and PKCS#7 signature, no trust store) to pass. Unsigned
+  and development builds only show the notice. The server app is a per-machine install, so it installs only after a
+  person clicks **Restart**: it starts the installer elevated first (Windows' administrator prompt, every update) and
+  quits only once the installer started; a refused prompt leaves Snacks running. A Windows worker reports "needs a
+  click" to its master. The Player installs per user without a prompt; an all-users install follows the server app's rule.
+- **Linux:** the AppImage and the .deb update themselves (the .deb asks for an administrator password); the tar.gz
+  only shows the notice. The AppImage uses electron-builder's static runtime (`toolsets.appimage`), so it needs neither
+  libfuse2 nor zlib's development files on the user's system. The .deb installs electron-builder's AppArmor profile
+  (`/etc/apparmor.d/snacks`, `snacks-player`: `userns` for the app) where AppArmor supports it, so the Chromium sandbox
+  works on Ubuntu 24.04. The AppImage cannot install one, so there electron-builder's launcher starts it with
+  `--no-sandbox`; both apps then start normally and say so once, with the fix (`linux-sandbox.js`; README, "Linux:
+  AppImage and AppArmor"). The apps never add `--no-sandbox` themselves.
+
+Before an update installs, the server app winds down: once the download is ready and the install is due (a click on
+Restart, or a worker under a master that allows automatic updates), no new local encode starts, a master dispatches
+nothing, and a worker refuses new jobs and reports "updating". Running encodes, transfers and playback finish; the
+install follows the last one at once. Switching automatic updates off, or the target going away, lifts the hold.
+
+The server app's release check (GitHub's "latest release", at most every 12 hours) runs on standalone instances and
+masters only; set `SNACKS_UPDATE_CHECK=false` for test, CI and e2e instances that must make no outbound request.
+
+### Container updates (no new image)
+
+Docker and Unraid containers install server releases themselves (`ContainerUpdateService`; the entrypoint's supervisor,
+`Snacks/supervisor-lib.sh`). Each release carries, per architecture, `snacks-server-<version>-linux-<arch>.tar.gz`, its
+`.manifest.json` (size, SHA-256, and what it needs from the image: `SNACKS_IMAGE_LEVEL` and `JELLYFIN_FFMPEG_VERSION`
+from `Snacks/Dockerfile`, the .NET major version) and `.manifest.json.sig`. `./build-server-tarballs.sh` builds them into
+`dist-server/`; the `Release` workflow does too and attaches them to the draft.
+
+- **Signing key (once, by the owner):** `openssl ecparam -name prime256v1 -genkey -noout -out snacks-release.key`, then
+  `openssl ec -in snacks-release.key -pubout -out Snacks/release-signing.pub`. Commit `Snacks/release-signing.pub` (the
+  image pins it; while it is empty, containers only show the notice). Store the private key's PEM as the repository
+  secret `SNACKS_RELEASE_SIGNING_KEY` (or `SNACKS_RELEASE_SIGNING_KEY` / `SNACKS_RELEASE_SIGNING_KEY_FILE` for a local
+  build) and keep `snacks-release.key` out of the repository.
+- **Image level:** raise `SNACKS_IMAGE_LEVEL` in the Dockerfile whenever the image changes in a way a release may depend
+  on; older images then ask for a new image instead of installing it.
+- **Turning it off:** `SNACKS_CONTAINER_UPDATES=false` (the image's own app runs; the notice gives the image command).
+
 ## Docker image and NAS deployment
 
 Build a local image without publishing it:
@@ -224,23 +333,45 @@ docker buildx build \
   -f Snacks/Dockerfile .
 ```
 
+The published image is multi-arch: `linux/amd64` and `linux/arm64`. `TARGETARCH` selects the architecture-specific
+lines: on arm64 the image installs Jellyfin's arm64 FFmpeg and leaves out the Intel VAAPI drivers, which exist for amd64
+only. The SDK stage runs on the build machine's own platform (`--platform=$BUILDPLATFORM`) and publishes portable IL, so
+a multi-arch build compiles once natively and only the runtime stage runs under emulation for the other architecture.
+
+To build both architectures without publishing (needs a `docker-container` buildx builder, which the script creates):
+
+```bash
+./build-and-export.sh           # Step 1: linux/amd64 + linux/arm64, cache only, nothing pushed
+./build-and-export.sh load      # this machine's architecture only, loaded as derekshreds/snacks-docker:local
+```
+
 Use `deploy-compose.yml` as the maintained QNAP-oriented deployment example. Change the media,
 config, and log host paths before starting it. `unraid/snacks.xml` and `unraid/README.md` contain
 the Unraid-specific template and GPU instructions.
 
 ### Maintainer publishing script
 
-```cmd
-build-and-export.bat
+```bash
+./build-and-export.sh push      # macOS / Linux
 ```
 
-This is a publishing operation, not a local build shortcut. After an explicit `YES` confirmation,
-it builds and pushes both `latest` and the project version to:
+```cmd
+build-and-export.bat push       :: Windows (build-and-export.bat alone runs Step 1)
+```
+
+Step 2 is the publishing operation. After an explicit `PUSH` confirmation it builds both architectures (from Step 1's
+cache) and pushes one multi-arch manifest per tag, `latest` and the project version, to:
 
 - `derekshreds/snacks-docker`
 - `derekshreds/snacksweb`
 
-Authenticate with `docker login` first and confirm the version synchronization check passes.
+Authenticate with `docker login` first and confirm the version synchronization check passes. Both scripts use the
+buildx builder `snacks-builder` (`SNACKS_BUILDX_BUILDER` names another). Check the pushed manifest with
+`docker buildx imagetools inspect derekshreds/snacks-docker:<version>`.
+
+**Dev tag only:** `./build-and-export-dev.sh` (macOS / Linux) or `build-and-export-dev.bat` (Windows) builds and pushes
+`derekshreds/snacks-docker:dev` and nothing else, for testing on a NAS before a release. The `.sh` builds amd64 by
+default; pass `arm64` or `all` for the other architecture or both.
 
 ## Versioning
 
@@ -294,8 +425,40 @@ Snacks/
 ├── deploy-compose.yml          QNAP/NAS deployment example
 ├── build-installer.bat         Windows installer build
 ├── build-mac.sh                Apple silicon DMG build
-└── build-and-export.bat         Maintainer Docker publish workflow
+├── build-linux.sh              Linux packages (AppImage, deb, tar.gz) for x64 and arm64
+├── build-server-tarballs.sh    Signed server releases for the Docker image's in-container updater
+├── build-release.sh            Every Mac-buildable release package into release-out/<version>/
+├── build-release.bat           Both Windows installers into release-out\<version>\
+├── build-and-export.sh          Docker multi-arch build (Step 1) and publish (Step 2, macOS/Linux)
+├── build-and-export.bat         The same for Windows
+├── build-and-export-dev.sh      Build and push only the :dev tag (macOS/Linux)
+└── build-and-export-dev.bat     The same for Windows
 ```
+
+## Releasing
+
+1. **On the Mac:** bump the version (`node scripts/sync-version.mjs`, and the Player's `version` in
+   `players/desktop/package.json` when it changed), write `release-notes/vX.Y.Z.md`, commit and push.
+2. **`./build-release.sh`** builds everything a Mac can into `release-out/<version>/`: the Mac apps (arm64), both apps'
+   Linux packages (x64 and arm64), the server tarballs for the in-container updater, the Fire TV APK
+   (`Snacks-FireTV-<its versionName>.apk`, signed builds only), and checks the Docker image (cache only). It checks
+   tools, versions, disk and which signing material is present first (never its contents), flags what is unsigned,
+   and prints each step's time and peak disk. `--only mac|linux|docker|tarballs|firetv` re-runs one step;
+   `--skip-firetv` leaves the APK out.
+   The Linux step peaks at about 8 GB of disk. The Docker step's 8 GB is a lower bound (the arm64 image alone); a
+   two-arch Docker build on a Mac needs at least about 10 GB free.
+3. **On Windows: `build-release.bat`** builds and signs both Windows installers into its own `release-out\<version>\`.
+4. **On GitHub:** upload every file of both folders to the `vX.Y.Z` release, names unchanged, with the release notes as
+   its description; push the Docker image (`./build-release.sh --only docker --push`); check the draft and publish.
+
+Both folders are flat, hold only files that belong on the release (packages, `latest*.yml` and `player*.yml`,
+`*.blockmap`, the server tarballs with their manifests and signatures, the Fire TV APK), and share no file name: the checksums are
+`SHA256SUMS-mac-linux.txt` and `SHA256SUMS-windows.txt`. Every release carries both apps' update files for every
+platform, the Player's included even when it did not change. `--publish` on either script does the upload instead,
+with the one draft rule `scripts/release-draft.sh` (and the `.bat`'s copy of it) applies: a published `vX.Y.Z` stops
+it; otherwise it creates the draft "Snacks X.Y.Z" with the notes file, or refreshes an existing draft's notes, and
+uploads with `--clobber`, so the Mac, Windows and the `Release` workflow (the optional backup for Linux and Docker) can
+run in any order.
 
 ## Release checklist
 
@@ -309,4 +472,9 @@ Snacks/
 8. Publish only after inspecting the final version, generated filenames, and repository status.
 
 The GitHub Actions workflow in `.github/workflows/ci.yml` repeats the portable build, test,
-security, documentation, and OpenAPI checks for pushes and pull requests.
+security, documentation, and OpenAPI checks for pushes and pull requests. Its test step runs on Ubuntu 24.04 with the
+Docker image's jellyfin-ffmpeg7 installed, so the FFmpeg-backed tests run there against the FFmpeg Linux installs use.
+The workflow and `Snacks/Dockerfile` pin the same package version (`jellyfin-ffmpeg7=7.1.4-3*`): change both together,
+and expect both to fail the day Jellyfin's noble repository no longer lists it. The workflow trusts Jellyfin's signing
+key only when its fingerprint is the one pinned in the step (`JELLYFIN_KEY_FINGERPRINT`; update it there if Jellyfin
+rotates the key), and refreshes only the Ubuntu archive and Jellyfin's apt source.

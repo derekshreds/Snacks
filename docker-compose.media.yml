@@ -1,0 +1,53 @@
+## Optional media server override. Transcoder-only installs do not need this file.
+##
+##   docker compose -f docker-compose.yml -f docker-compose.media.yml up -d
+##   docker compose -f docker-compose.yml -f docker-compose.gpu.yml -f docker-compose.media.yml up -d
+##
+## Players (the Snacks Player app) connect to the web port, 6767; host networking needs no extra port. For players
+## outside your network, enable control-panel sign-in, set SNACKS_MEDIA_AllowRemotePlayers=true and publish 6767 only
+## through your own HTTPS reverse proxy that sends X-Forwarded-For (a proxy without it makes every client look local).
+## SNACKS_TRUSTED_PROXIES lets sign-in throttling (and a cluster master, for nodes behind it) see the real client.
+## Media libraries must be inside /app/work/uploads: mount extra shares below it, read-only is fine, e.g.
+##   - /mnt/movies:/app/work/uploads/movies:ro
+## The database (mediaserver.db) and the artwork/metadata folder live in /app/work/config, already persisted.
+##
+## Cluster playback: other Snacks nodes can encode this server's playback chunks. A node uses the plain transcoder
+## compose file (never this override, never SNACKS_MEDIA_*); turn on Settings → Cluster → "Accept playback chunks" on
+## it (off by default, saved in its config/cluster.json; there is no environment variable). Nodes need no extra port:
+## the master reaches them on 6767 and they read sources from this server's 6767 unless shared storage is on.
+
+services:
+  snacks:
+    environment:
+      # Pins the media server on (the GUI switch shows a lock). Remove it to switch the module in
+      # Settings → Media Server instead. Any mediaserver.json property can be pinned as SNACKS_MEDIA_<Property>.
+      - SNACKS_MEDIA_Enabled=true
+      # - SNACKS_MEDIA_TranscodeCacheMaxGb=20
+      # - SNACKS_MEDIA_AllowRemotePlayers=false
+      # - SNACKS_MEDIA_MaxSessionsPerAccount=3
+      # - SNACKS_MEDIA_PlaybackLocalMaxConcurrency=2
+      # Send every playback transcode to cluster nodes that accept playback chunks (keeps this server's encoders for batch):
+      # - SNACKS_MEDIA_PlaybackLocalEncodingEnabled=false
+      # - SNACKS_MEDIA_PlaybackEgressLimitMbps=0
+      # - SNACKS_MEDIA_MetadataLanguage=en-US
+      # - SNACKS_MEDIA_RatingCountry=US
+      # Extra address ranges treated as local, and reverse proxies whose X-Forwarded-For sign-in throttling believes (the
+      # proxy container's own address, or its network — not the bridge gateway 172.17.0.1):
+      # - SNACKS_LOCAL_NETWORKS=192.168.50.0/24
+      # - SNACKS_TRUSTED_PROXIES=172.17.0.0/16
+    volumes:
+      # Disposable transcode segment cache (<work>/transcode-cache), limited by TranscodeCacheMaxGb. Keep it out of
+      # the container's writable layer: a dedicated folder on a fast disk, or the tmpfs alternative below.
+      - ./data/transcode-cache:/app/work/transcode-cache
+    # tmpfs alternative (RAM) — remove the volume line above when using it, and keep TranscodeCacheMaxGb below the
+    # tmpfs size (the cache evicts only above its limit; it does not watch free space):
+    # tmpfs:
+    #   - /app/work/transcode-cache:size=8g
+    # environment (add to the list above):
+    #   - SNACKS_MEDIA_TranscodeCacheMaxGb=6
+    #
+    # Batch encodes yield the CPU to playback while someone watches only when Snacks may raise their priority again:
+    # root in the container with CAP_SYS_NICE. No effect with PUID/PGID (the entrypoint drops capabilities when it
+    # switches user). Without it batch encodes keep their priority (logged once).
+    # cap_add:
+    #   - SYS_NICE

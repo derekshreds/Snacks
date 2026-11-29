@@ -60,6 +60,31 @@
                     <i class="fas fa-plus"></i> Add output
                 </button>
             </div>
+
+            <div class="form-check mt-3 mb-3">
+                <input class="form-check-input" type="checkbox" id="@(formPrefix)ReencodeMatchingAudioAboveBitrate" name="ReencodeMatchingAudioAboveBitrate">
+                <label class="form-check-label" for="@(formPrefix)ReencodeMatchingAudioAboveBitrate"><i class="fas fa-compress-alt me-1"></i> Re-encode above the output bitrate</label>
+                <div class="form-text">A source track that already matches a row (same codec and layout) is copied at any bitrate. With this on, one whose known bitrate is more than 5% above the row's is re-encoded to it instead. Tracks of unknown bitrate (most MKVs) are still copied.</div>
+            </div>
+
+            <div class="mb-2">
+                <label class="form-label mb-1"><i class="fas fa-filter me-1"></i> AAC profiles to copy</label>
+                <div class="d-flex flex-wrap gap-3">
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="@(formPrefix)CopyAacProfileLc" data-aac-profile="LC">
+                        <label class="form-check-label" for="@(formPrefix)CopyAacProfileLc">LC</label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="@(formPrefix)CopyAacProfileHeAac" data-aac-profile="HE-AAC">
+                        <label class="form-check-label" for="@(formPrefix)CopyAacProfileHeAac">HE-AAC</label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="@(formPrefix)CopyAacProfileHeAacV2" data-aac-profile="HE-AACv2">
+                        <label class="form-check-label" for="@(formPrefix)CopyAacProfileHeAacV2">HE-AACv2</label>
+                    </div>
+                </div>
+                <div class="form-text">Leave all unchecked to copy any matching AAC track. Check LC to re-encode matching HE-AAC tracks instead of copying them.</div>
+            </div>
         </div>
     </div>
 </div>

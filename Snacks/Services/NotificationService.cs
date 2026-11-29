@@ -108,6 +108,46 @@ public sealed class NotificationService
             $"Node online: {nodeName}",
             new { node = nodeName });
 
+    /// <summary> Waits before the second and third attempt of a file event that a destination did not take. </summary>
+    internal IReadOnlyList<TimeSpan> FileEventRetryDelays { get; set; } = [TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5)];
+
+    /// <summary> Whether a <c>FileReplaced</c> notification would go anywhere, so callers can skip measuring the output. </summary>
+    public bool WantsFileReplaced()
+    {
+        NotificationConfig config;
+        lock (_lock) config = _config;
+        return config.Events.FileReplaced && config.Destinations.Any(d => d.Enabled && !string.IsNullOrWhiteSpace(d.Url));
+    }
+
+    /// <summary>
+    ///     Dispatches a file-replaced notification: an output replaced its original (<c>action: "replaced"</c>)
+    ///     or was written beside it (<c>"written"</c>). A webhook gets every field of <paramref name="notice"/>
+    ///     in <c>payload</c>; a destination that fails or answers 408, 429 or 5xx is tried twice more, after 2 s
+    ///     and 5 s. Callers fire and forget: nothing here holds up or fails the job.
+    /// </summary>
+    /// <param name="notice"> The placed output. </param>
+    public Task NotifyFileReplacedAsync(FileReplacedNotice notice)
+    {
+        ArgumentNullException.ThrowIfNull(notice);
+        return DispatchIfEnabledAsync(
+            c => c.FileReplaced,
+            "FileReplaced",
+            $"{(notice.Action == FileReplacedNotice.Replaced ? "Replaced" : "Written")}: {notice.OutputPath}",
+            new
+            {
+                jobId          = notice.JobId,
+                sourcePath     = notice.SourcePath,
+                outputPath     = notice.OutputPath,
+                action         = notice.Action,
+                sourceSize     = notice.SourceSize,
+                outputSize     = notice.OutputSize,
+                sourceDuration = notice.SourceDurationSeconds,
+                outputDuration = notice.OutputDurationSeconds,
+                codec          = notice.Codec,
+            },
+            FileEventRetryDelays);
+    }
+
     /// <summary>
     ///     Sends a test notification directly to ONE destination without touching
     ///     the live config. The controller's previous approach — temporarily
@@ -133,7 +173,8 @@ public sealed class NotificationService
         Func<NotificationEventToggles, bool> eventCheck,
         string eventName,
         string message,
-        object payload)
+        object payload,
+        IReadOnlyList<TimeSpan>? retryDelays = null)
     {
         NotificationConfig config;
         lock (_lock) config = _config;
@@ -146,7 +187,9 @@ public sealed class NotificationService
 
         var tasks = new List<Task>();
         foreach (var dest in config.Destinations.Where(d => d.Enabled && !string.IsNullOrWhiteSpace(d.Url)))
-            tasks.Add(SendAsync(http, dest, eventName, message, payload));
+            tasks.Add(retryDelays is { Count: > 0 }
+                ? SendWithRetryAsync(http, dest, eventName, message, payload, retryDelays)
+                : SendAsync(http, dest, eventName, message, payload));
 
         try
         {
@@ -158,7 +201,21 @@ public sealed class NotificationService
         }
     }
 
-    private static async Task SendAsync(
+    /// <summary> <see cref="SendAsync"/>, tried again after each of <paramref name="delays"/> while the failure is worth retrying. </summary>
+    private static async Task SendWithRetryAsync(
+        HttpClient http,
+        NotificationDestination dest,
+        string eventName,
+        string message,
+        object payload,
+        IReadOnlyList<TimeSpan> delays)
+    {
+        for (int attempt = 0; await SendAsync(http, dest, eventName, message, payload) && attempt < delays.Count; attempt++)
+            await Task.Delay(delays[attempt]);
+    }
+
+    /// <summary> Sends one notification. Returns whether the failure is worth retrying (no answer, 408, 429 or 5xx). </summary>
+    private static async Task<bool> SendAsync(
         HttpClient http,
         NotificationDestination dest,
         string eventName,
@@ -253,12 +310,15 @@ public sealed class NotificationService
             }
 
             using var response = await http.SendAsync(request);
-            if (!response.IsSuccessStatusCode)
-                Log.Warning($"Notification {eventName} → {url} failed: {(int)response.StatusCode}");
+            if (response.IsSuccessStatusCode) return false;
+            Log.Warning($"Notification {eventName} → {url} failed: {(int)response.StatusCode}");
+            int status = (int)response.StatusCode;
+            return status is 408 or 429 or >= 500;
         }
         catch (Exception ex)
         {
             Log.Warning($"Notification dispatch error ({dest.Url}): {ex.Message}");
+            return true;
         }
     }
 

@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Snacks.Models;
 using Snacks.Services;
+using Snacks.Tests.Pipeline;
 using Xunit;
 using Stream = Snacks.Models.Stream;
 
@@ -1089,5 +1090,258 @@ public sealed class EncodeSkipPredicateTests
         var item = new WorkItem { Bitrate = 97, IsHevc = false, Is4K = false, Probe = probe };
 
         TranscodingService.MeetsBitrateTarget(item, opts).Should().BeTrue();
+    }
+
+
+    // =====================================================================
+    //  Target codec from the encoder name — hardware HEVC/AV1 encoders name
+    //  the codec as "hevc_*" / "av1_*", not "265". The forced Hybrid pass
+    //  ("Process Item") must encode an under-target H.264 source with them,
+    //  not copy it.
+    // =====================================================================
+
+    public static IEnumerable<object[]> HevcEncoders() => new[]
+    {
+        new object[] { "libx265" },
+        new object[] { "hevc_videotoolbox" },
+        new object[] { "hevc_nvenc" },
+        new object[] { "hevc_qsv" },
+        new object[] { "hevc_vaapi" },
+        new object[] { "hevc_amf" },
+    };
+
+    private static EncoderOptions ForcedHybridOpts(string encoder, string format = "mkv") => new()
+    {
+        Codec                   = "h265",
+        Encoder                 = encoder,
+        Format                  = format,
+        TargetBitrate           = 3500,
+        SkipPercentAboveTarget  = 20,
+        EncodingMode            = EncodingMode.Hybrid,   // what forceMux turns Simple Transcode into
+        PreserveOriginalAudio   = true,
+        AudioOutputs            = new(),
+        AudioLanguagesToKeep    = new(),
+        SubtitleLanguagesToKeep = new(),
+    };
+
+    [Theory]
+    [MemberData(nameof(HevcEncoders))]
+    public void Forced_hybrid_encodes_an_under_target_h264_source_with_any_hevc_encoder(string encoder)
+    {
+        // mp4 source → mkv output: the container change is real mux work, so only the codec
+        // check stands between this file and a video-copy pass.
+        var opts = ForcedHybridOpts(encoder);
+        var item = MakeMuxWorkItem("/lib/movie.mp4", bitrate: 2000, isHevc: false, forceMux: true);
+
+        TranscodingService.MeetsBitrateTarget(item, opts).Should().BeFalse();
+        TranscodingService.IsMuxPass(opts, item).Should().BeFalse();
+        TranscodingService.CalculateBitrates(item, opts).copy.Should().BeFalse();
+    }
+
+    [Theory]
+    [MemberData(nameof(HevcEncoders))]
+    public void Forced_hybrid_still_copies_an_hevc_source_that_meets_the_target(string encoder)
+    {
+        var opts = ForcedHybridOpts(encoder);
+        var item = MakeMuxWorkItem("/lib/movie.mp4", bitrate: 3000, isHevc: true, forceMux: true);
+
+        TranscodingService.MeetsBitrateTarget(item, opts).Should().BeTrue();
+        TranscodingService.IsMuxPass(opts, item).Should().BeTrue();
+    }
+
+    [Theory]
+    [MemberData(nameof(HevcEncoders))]
+    public void Scan_does_not_skip_an_under_target_h264_source_for_any_hevc_encoder(string encoder)
+    {
+        var opts = ForcedHybridOpts(encoder);
+        opts.EncodingMode = EncodingMode.Transcode;
+        var mf = MakeMediaFile(bitrate: 2000, isHevc: false, is4K: false, codec: "h264");
+        mf.FilePath = "/lib/movie.mkv";
+
+        TranscodingService.WouldSkipUnderOptions(mf, opts).Should().BeFalse();
+        TranscodingService.WouldSkipUnderOptions(mf, opts, forceMux: true).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Videotoolbox_hevc_at_3500k_encodes_a_3417k_1080p_h264_source_on_process_item()
+    {
+        // POST /api/library/process-file: codec h265, encoder hevc_videotoolbox, target 3500 kbps,
+        // a 1080p H.264 source measured at 3417 kbps. Process Item forces Hybrid.
+        var opts = ForcedHybridOpts("hevc_videotoolbox");
+        var item = MakeMuxWorkItem("/lib/movie.mp4", bitrate: 3417, isHevc: false, forceMux: true);
+
+        TranscodingService.TargetCodecFlags(opts).Should().Be((true, false));
+        TranscodingService.MeetsBitrateTarget(item, opts).Should().BeFalse();
+        TranscodingService.IsMuxPass(opts, item).Should().BeFalse();       // not "-c:v copy"
+        TranscodingService.CalculateBitrates(item, opts).copy.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("av1_nvenc")]
+    [InlineData("av1_qsv")]
+    [InlineData("av1_vaapi")]
+    [InlineData("av1_amf")]
+    [InlineData("libsvtav1")]
+    [InlineData("libaom-av1")]
+    [InlineData("librav1e")]
+    public void Av1_encoders_make_an_av1_target(string encoder)
+    {
+        var opts = new EncoderOptions { Codec = "h265", Encoder = encoder };
+        TranscodingService.TargetCodecFlags(opts).Should().Be((false, true));
+
+        // An HEVC source under the target is still re-encoded toward AV1, not copied.
+        var item = MakeWorkItem(bitrate: 2000, isHevc: true, is4K: false);
+        opts.TargetBitrate = 3500;
+        TranscodingService.MeetsBitrateTarget(item, opts).Should().BeFalse();
+    }
+
+    /// <summary>Rows: (encoder, configured codec, expected HEVC, expected AV1).</summary>
+    [Theory]
+    [InlineData("h264_nvenc",        "h265", false, false)]   // the encoder name decides over Codec
+    [InlineData("libx264",           "h265", false, false)]
+    [InlineData("HEVC_VideoToolbox", "h264", true,  false)]   // case-insensitive
+    [InlineData("",                  "h265", true,  false)]   // no name → Codec
+    [InlineData(null,                "av1",  false, true )]
+    [InlineData("my_custom_encoder", "hevc", true,  false)]
+    [InlineData("my_custom_encoder", "vp9",  false, false)]   // neither names a family → H.264 rank, as before
+    public void Target_codec_comes_from_the_encoder_name_then_the_codec(string? encoder, string codec, bool hevc, bool av1)
+    {
+        var opts = new EncoderOptions { Codec = codec, Encoder = encoder! };
+        TranscodingService.TargetCodecFlags(opts).Should().Be((hevc, av1));
+    }
+
+
+    // =====================================================================
+    //  "Tag HEVC as hvc1": an hev1-tagged HEVC source bound for MP4 gets a
+    //  retag-only mux pass (video copied), even with nothing else to do.
+    // =====================================================================
+
+    private static WorkItem HevcItem(string tag, string path = "/lib/movie.mp4", bool forceMux = true, AdvancedVideoAction? action = null) => new()
+    {
+        Path      = path,
+        Bitrate   = 3000,
+        IsHevc    = true,
+        ForceMux  = forceMux,
+        Probe     = new Snacks.Tests.Fixtures.ProbeBuilder().Video(codec: "hevc", codecTag: tag).Build(),
+        VideoPlan = action == null ? null : new VideoJobPlan { Action = action.Value },
+    };
+
+    private static EncoderOptions RetagOpts(bool tagHvc1, string format = "mp4", EncodingMode mode = EncodingMode.Hybrid)
+    {
+        var opts = MuxOpts(format, mode);
+        opts.TagHevcAsHvc1 = tagHvc1;
+        return opts;
+    }
+
+    [Theory]
+    [InlineData("mp4", "hevc", "hev1", true)]
+    [InlineData("mp4", "hevc", "HEV1", true)]
+    [InlineData("mp4", "hevc", "hvc1", false)]
+    [InlineData("mkv", "hevc", "hev1", false)]    // only MP4 outputs carry the sample entry
+    [InlineData("mp4", "h264", "avc1", false)]
+    public void Hvc1_retag_is_needed_only_for_hev1_hevc_into_mp4(string format, string codec, string tag, bool expected)
+    {
+        var probe = new Snacks.Tests.Fixtures.ProbeBuilder().Video(codec: codec, codecTag: tag).Build();
+        TranscodingService.NeedsHvc1Retag(new EncoderOptions { Format = format }, probe).Should().Be(expected);
+    }
+
+    [Fact]
+    public void Tag_hvc1_option_makes_an_at_target_hev1_file_a_video_copy_pass()
+    {
+        var item = HevcItem("hev1");
+
+        TranscodingService.IsMuxPass(RetagOpts(tagHvc1: true), item).Should().BeTrue();
+        TranscodingService.IsMuxPass(RetagOpts(tagHvc1: false), item).Should().BeFalse("without the option there is nothing to do");
+    }
+
+    [Fact]
+    public void A_mux_only_rule_retags_hev1_without_the_simple_option()
+    {
+        var item = HevcItem("hev1", forceMux: false, action: AdvancedVideoAction.MuxOnly);
+
+        TranscodingService.IsMuxPass(RetagOpts(tagHvc1: false, mode: EncodingMode.MuxOnly), item).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_retagged_output_fed_back_has_nothing_left_to_do()
+    {
+        var opts = RetagOpts(tagHvc1: true);
+        var retagged = HevcItem("hvc1");
+
+        TranscodingService.NeedsHvc1Retag(opts, retagged.Probe).Should().BeFalse();
+        TranscodingService.IsMuxPass(opts, retagged).Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_same_size_retag_output_is_kept_as_a_remux_and_passes_the_size_check()
+    {
+        var opts = RetagOpts(tagHvc1: true);
+        opts.CheckOutputSize = true;
+        var item = HevcItem("hev1");
+        item.Size = 1_000_000_000;
+
+        TranscodingService.ShouldKeepEncodedOutput(opts, item, 1_000_000_000, 1_000_400_000).Should().Be((true, "remux"));
+        TranscodingService.OutputSanityProblem(opts, 3600, 3600, 1_000_000_000, 1_000_400_000).Should().BeNull();
+    }
+
+    [Fact]
+    public void An_above_target_hev1_file_still_encodes_rather_than_copies()
+    {
+        var item = HevcItem("hev1");
+        item.Bitrate = 9000;
+
+        TranscodingService.IsMuxPass(RetagOpts(tagHvc1: true), item).Should().BeFalse();
+    }
+
+    [FfmpegFact]
+    public async Task A_real_hev1_mp4_copy_with_the_mp4_tag_arguments_comes_out_hvc1()
+    {
+        var dir = Directory.CreateTempSubdirectory("snacks-hvc1-").FullName;
+        try
+        {
+            string source = Path.Combine(dir, "source.mp4"), output = Path.Combine(dir, "output.mp4");
+            Snacks.Tests.Pipeline.FfmpegTestSupport.Run("-y", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "testsrc2=s=320x180:d=2", "-c:v", "libx265", "-preset", "ultrafast", "-tag:v", "hev1", source);
+            var ffprobe = new FfprobeService();
+            var probe   = await ffprobe.ProbeAsync(source);
+            TranscodingService.NeedsHvc1Retag(new EncoderOptions { Format = "mp4", TagHevcAsHvc1 = true }, probe).Should().BeTrue();
+
+            var tagArgs = TranscodingService.GetVideoTagArguments("mp4", isVideoCopy: true, "copy", probe);
+            Snacks.Tests.Pipeline.FfmpegTestSupport.Run(["-y", "-hide_banner", "-loglevel", "error", "-i", source, "-c", "copy", .. tagArgs, output]);
+
+            var outProbe = await ffprobe.ProbeAsync(output);
+            outProbe.Streams.First(s => s.CodecType == "video").CodecTagString.Should().Be("hvc1");
+            TranscodingService.NeedsHvc1Retag(new EncoderOptions { Format = "mp4", TagHevcAsHvc1 = true }, outProbe).Should().BeFalse();
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public void A_worker_copies_a_4k_hev1_retag_job_even_without_the_force_mux_flag()
+    {
+        // A cluster worker's item carries no ForceMux; the master sends the job as Hybrid. A 4K
+        // HEVC file at 10 Mb/s is far above target + 700, so only the mux-pass decision keeps it a copy.
+        var item = HevcItem("hev1", forceMux: false);
+        item.Bitrate = 10_000;
+        item.Is4K    = true;
+        item.Probe   = new Snacks.Tests.Fixtures.ProbeBuilder().Video(codec: "hevc", codecTag: "hev1", width: 3840, height: 2160).Build();
+        var opts = RetagOpts(tagHvc1: true);
+
+        TranscodingService.CalculateBitrates(item, opts).copy.Should().BeFalse("the bitrate path alone would re-encode it");
+        TranscodingService.IsMuxPass(opts, item).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_queued_hevc_mp4_retag_row_is_not_skipped_by_database_re_evaluation()
+    {
+        // The row has no codec tag; a force-mux HEVC row bound for MP4 is left for the dispatch
+        // check, which probes, instead of being dropped from the queue.
+        var opts = RetagOpts(tagHvc1: true);
+        var mf   = MakeMediaFile(bitrate: 3000, isHevc: true, is4K: false);
+        mf.FilePath = "/lib/movie.mp4";
+
+        TranscodingService.WouldSkipUnderOptions(mf, opts, forceMux: true).Should().BeFalse();
+        TranscodingService.WouldSkipUnderOptions(mf, opts, forceMux: false).Should().BeTrue();
+        TranscodingService.WouldSkipUnderOptions(mf, RetagOpts(tagHvc1: false), forceMux: true).Should().BeTrue();
     }
 }

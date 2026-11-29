@@ -113,6 +113,7 @@ async function load() {
         set('notifEventScanCompleted',   ev.scanCompleted);
         set('notifEventNodeOffline',     ev.nodeOffline     ?? true);
         set('notifEventNodeOnline',      ev.nodeOnline      ?? true);
+        set('notifEventFileReplaced',    ev.fileReplaced);
 
         render();
     } catch { /* auth-gated */ }
@@ -133,6 +134,7 @@ async function save() {
             scanCompleted:   chk('notifEventScanCompleted'),
             nodeOffline:     chk('notifEventNodeOffline'),
             nodeOnline:      chk('notifEventNodeOnline'),
+            fileReplaced:    chk('notifEventFileReplaced'),
         },
     };
 

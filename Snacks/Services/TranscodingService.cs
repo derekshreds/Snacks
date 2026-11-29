@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Snacks.Data;
 using Snacks.Hubs;
 using Snacks.Models;
+using Snacks.Services.Hardware;
 using Snacks.Services.Slots;
 using System.Collections.Concurrent;
 using System.Diagnostics;
@@ -330,6 +331,27 @@ public class TranscodingService
     public bool IsPaused => _isPaused;
 
     /// <summary>
+    ///     The update wind-down (<see cref="Updates.UpdateHold"/>): while active the scheduler starts no new encode and
+    ///     leaves the queue exactly as it is. Separate from <see cref="IsPaused"/>, which it never changes.
+    /// </summary>
+    private readonly Updates.UpdateHold _updateHold = new();
+
+    /// <inheritdoc cref="_updateHold"/>
+    public Updates.UpdateHold UpdateHold => _updateHold;
+
+    /// <summary> Restarts the scheduler after a lifted wind-down (it idles while the hold lasts; this wakes or starts it). </summary>
+    private void ResumeAfterUpdateHold()
+    {
+        WakeScheduler();
+        if (_lastOptions == null || _isPaused || _localEncodingPaused) return;
+        _ = Task.Run(async () =>
+        {
+            try { await ProcessQueueAsync(_lastOptions); }
+            catch (Exception ex) { Log.Warning($"Error in ProcessQueueAsync after the update wind-down lifted: {ex.Message}"); }
+        });
+    }
+
+    /// <summary>
     ///     Pauses or resumes the encoding queue. When resuming, restarts the processing loop
     ///     if <see cref="_lastOptions"/> is available.
     /// </summary>
@@ -441,6 +463,28 @@ public class TranscodingService
     private readonly EncodeHistoryRepository? _encodeHistoryRepo;
 
     /// <summary>
+    ///     Receiver of on-disk file changes (replace, keep-both output, see <see cref="IMediaFileEvents"/>).
+    ///     The no-op <see cref="NullMediaFileEvents"/> unless an optional consumer (the media server)
+    ///     registered one. Every raise goes through <see cref="RaiseFileEvent"/>, so a faulty
+    ///     consumer can never fail a transcode.
+    /// </summary>
+    private readonly IMediaFileEvents _mediaFileEvents;
+
+    /// <summary>
+    ///     Files a playback currently reads (see <see cref="IPlaybackLeaseRegistry"/>). The no-op
+    ///     <see cref="NullPlaybackLeaseRegistry"/> unless the optional media server registered its lease table.
+    ///     <see cref="ReplaceOriginalAsync"/> consults it before parking the original; a path that is not leased
+    ///     never waits and logs nothing extra.
+    /// </summary>
+    private readonly IPlaybackLeaseRegistry _playbackLeases;
+
+    /// <summary>
+    ///     Priority of batch encodes while playback is active (see <see cref="IBatchProcessPriority"/>). The no-op default does
+    ///     nothing; the optional media server lowers batch ffmpeg while it plays. Never changes what is written.
+    /// </summary>
+    private readonly IBatchProcessPriority _batchPriority;
+
+    /// <summary>
     ///     The master's own (NodeId, Hostname) for stamping local encode-history
     ///     rows. Set by <see cref="ClusterService"/> at startup so the dashboard
     ///     can attribute "encoded on this machine" without depending on
@@ -520,7 +564,10 @@ public class TranscodingService
         SubtitleExtractionService? subtitleExtractionService = null,
         EncodeHistoryRepository? encodeHistoryRepo = null,
         ILogger<TranscodingService>? logger = null,
-        FfmpegCapabilityService? ffmpegCapabilities = null)
+        FfmpegCapabilityService? ffmpegCapabilities = null,
+        IMediaFileEvents? mediaFileEvents = null,
+        IPlaybackLeaseRegistry? playbackLeases = null,
+        IBatchProcessPriority? batchPriority = null)
     {
         _fileService               = fileService;
         _ffprobeService            = ffprobeService;
@@ -532,7 +579,17 @@ public class TranscodingService
         _encodeHistoryRepo         = encodeHistoryRepo;
         _log                       = logger;
         _ffmpegCapabilities        = ffmpegCapabilities ?? new FfmpegCapabilityService();
+        _mediaFileEvents           = mediaFileEvents ?? new NullMediaFileEvents();
+        _playbackLeases            = playbackLeases ?? new NullPlaybackLeaseRegistry();
+        _batchPriority             = batchPriority ?? NullBatchProcessPriority.Instance;
         _ffmpegPath          = Environment.GetEnvironmentVariable("FFMPEG_PATH") ?? "ffmpeg";
+
+        // The update wind-down: a lifted hold (the update was cancelled) lets the queue carry on at once.
+        _updateHold.Changed += active =>
+        {
+            if (active) WakeScheduler();
+            else ResumeAfterUpdateHold();
+        };
 
         // Periodic memory sweep — releases probe data on finished items and caps
         // how many terminal items stay resident. The service is an app-lifetime
@@ -792,8 +849,7 @@ public class TranscodingService
             };
 
             // Don't add items that already meet the requirements.
-            bool targetIsHevc = options.Encoder.Contains("265", StringComparison.OrdinalIgnoreCase);
-            bool targetIsAv1 = options.Encoder.Contains("av1", StringComparison.OrdinalIgnoreCase) || options.Encoder.Contains("svt", StringComparison.OrdinalIgnoreCase);
+            var (targetIsHevc, targetIsAv1) = TargetCodecFlags(options);
             bool isAv1 = sourceCodec == "av1";
             // H.264 targets must match the actual source codec — "not HEVC" would
             // misclassify MPEG-2/VC-1/XviD/VP9 sources as already-H.264 and skip them.
@@ -853,11 +909,7 @@ public class TranscodingService
             // Target codec is profile-dependent. Recompute the legacy ladder inputs after
             // policy resolution so its Simple arm remains unchanged while Advanced profiles
             // do not accidentally inherit the caller's global codec.
-            targetIsHevc = effectiveOptions.Encoder.Contains("265", StringComparison.OrdinalIgnoreCase)
-                           || VideoSourceFacts.NormalizeCodec(effectiveOptions.Codec) == "h265";
-            targetIsAv1 = effectiveOptions.Encoder.Contains("av1", StringComparison.OrdinalIgnoreCase)
-                          || effectiveOptions.Encoder.Contains("svt", StringComparison.OrdinalIgnoreCase)
-                          || VideoSourceFacts.NormalizeCodec(effectiveOptions.Codec) == "av1";
+            (targetIsHevc, targetIsAv1) = TargetCodecFlags(effectiveOptions);
             alreadyTargetCodec = SourceCodecMeetsTarget(isAv1, isHevc, isH264, targetIsHevc, targetIsAv1);
 
             async Task MarkSkippedInDb()
@@ -905,6 +957,16 @@ public class TranscodingService
             // mux pass (audio/subs re-applied, container normalized) instead of being skipped.
             // Above-target / wrong-codec files still re-encode through the normal ladder below.
             // Cloned so the caller's options object isn't mutated.
+            // "Tag HEVC as hvc1": an hev1-tagged HEVC source bound for MP4 is queued like a
+            // force-mux item, so dispatch runs it as a video-copy mux pass (the copy writes hvc1)
+            // instead of skipping it — or, above the target, re-encodes it as usual.
+            bool retag = WantsHvc1Retag(effectiveOptions, probe, policy.Plan.Action);
+            if (retag && !forceMux && policy.Plan.Action == AdvancedVideoAction.UseSimpleSettings)
+            {
+                forceMux = true;
+                workItem.ForceMux = true;
+            }
+
             if (forceMux && policy.Plan.Action == AdvancedVideoAction.UseSimpleSettings
                          && effectiveOptions.EncodingMode == EncodingMode.Transcode)
             {
@@ -915,10 +977,11 @@ public class TranscodingService
             // Bypass the skip gate only when a non-Transcode mode has actual work to do on
             // this file. A pointless remux of a file that already matches every audio/subtitle
             // setting is never what the user wants. For a force-mux item, a container change
-            // (source extension != the configured output Format) also counts as work.
-            bool hasMuxableWork       = HasMuxableWork(effectiveOptions, probe);
+            // (source extension != the configured output Format) or an hev1 → hvc1 retag also
+            // counts as work.
+            bool hasMuxableWork       = HasMuxableWork(effectiveOptions, probe, filePath);
             bool needsContainerChange = (forceMux || policy.Plan.Action == AdvancedVideoAction.MuxOnly)
-                                        && NeedsContainerChange(effectiveOptions, filePath);
+                                        && (NeedsContainerChange(effectiveOptions, filePath) || retag);
             bool bypassSkip = (effectiveOptions.EncodingMode != EncodingMode.Transcode && hasMuxableWork)
                               || needsContainerChange;
 
@@ -977,7 +1040,7 @@ public class TranscodingService
             // running ffmpeg just produces a near-identical output. Skip it instead.
             if (!forceProfileTranscode && !bypassSkip && WouldEncodeBeNoOp(
                     effectiveOptions, bitrate, isHevc, videoStream?.Height ?? 0, FfprobeService.IsHdr(probe),
-                    ProjectAudioSummaries(probe), ProjectSubtitleSummaries(probe)))
+                    ProjectAudioSummaries(probe), ProjectSubtitleSummaries(probe), filePath))
             {
                 Log.Information($"Skipping {workItem.FileName}: no work to do (video would copy, no audio/sub changes, no filters)");
                 await MarkSkippedInDb();
@@ -1601,8 +1664,7 @@ public class TranscodingService
             }
             options = WithOriginalLanguageMerged(options, originalLanguage);
 
-            bool targetIsHevc = options.Encoder.Contains("265", StringComparison.OrdinalIgnoreCase);
-            bool targetIsAv1 = options.Encoder.Contains("av1", StringComparison.OrdinalIgnoreCase) || options.Encoder.Contains("svt", StringComparison.OrdinalIgnoreCase);
+            var (targetIsHevc, targetIsAv1) = TargetCodecFlags(options);
             // Match the actual source codec for H.264 targets — see AddFileAsync.
             bool isH264 = sourceCodec.Equals("h264", StringComparison.OrdinalIgnoreCase)
                        || sourceCodec.Equals("avc", StringComparison.OrdinalIgnoreCase);
@@ -1699,10 +1761,14 @@ public class TranscodingService
                 audioStreams    = MuxStreamSummary.DeserializeAudio(dbFile?.AudioStreams);
                 subtitleStreams = MuxStreamSummary.DeserializeSubtitle(dbFile?.SubtitleStreams);
             }
-            bool hasMuxableWork = HasMuxableWork(options, audioStreams, subtitleStreams);
-            bool advancedMuxContainerWork = policy.Plan.Action == AdvancedVideoAction.MuxOnly
-                                            && NeedsContainerChange(options, filePath);
-            bool bypassSkip = options.EncodingMode != EncodingMode.Transcode
+            bool hasMuxableWork = HasMuxableWork(options, audioStreams, subtitleStreams, filePath);
+            // An hev1 → hvc1 retag is queued like a force-mux item (see AddFileAsync); it needs the
+            // probe, so a DB-only analysis cannot see it.
+            bool retag = WantsHvc1Retag(options, probe, policy.Plan.Action);
+            bool advancedMuxContainerWork = (policy.Plan.Action == AdvancedVideoAction.MuxOnly
+                                             && NeedsContainerChange(options, filePath))
+                                            || retag;
+            bool bypassSkip = (options.EncodingMode != EncodingMode.Transcode || retag)
                               && (hasMuxableWork || advancedMuxContainerWork);
 
             if (options.EncodingMode == EncodingMode.MuxOnly && !hasMuxableWork && !advancedMuxContainerWork)
@@ -1757,7 +1823,7 @@ public class TranscodingService
             // AddFileAsync would queue for transcode (active filter forces re-encode).
             int sourceHeight = height;
             bool isHdr = sourceHdr;
-            if (!forceProfileTranscode && !bypassSkip && WouldEncodeBeNoOp(options, bitrate, isHevc, sourceHeight, isHdr, audioStreams, subtitleStreams))
+            if (!forceProfileTranscode && !bypassSkip && WouldEncodeBeNoOp(options, bitrate, isHevc, sourceHeight, isHdr, audioStreams, subtitleStreams, filePath))
             {
                 result.Decision = "Skip";
                 result.Reason   = $"Already {sourceCodecLabel} at {bitrate}kbps · no audio/subtitle changes · no filters — nothing to do.";
@@ -1779,14 +1845,16 @@ public class TranscodingService
             // MuxOnly), the encoder runs with -c:v copy. Otherwise replicate CalculateBitrates.
             bool meetsBitrateTarget = alreadyTargetCodec && bitrate > 0
                 && bitrate <= (isHighDef ? skipCeiling4K : skipCeilingHd);
-            bool isMuxPass = options.EncodingMode != EncodingMode.Transcode
+            bool isMuxPass = (options.EncodingMode != EncodingMode.Transcode || retag)
                 && (hasMuxableWork || advancedMuxContainerWork)
                 && (options.EncodingMode == EncodingMode.MuxOnly || meetsBitrateTarget);
             if (isMuxPass)
             {
                 result.EncodeTargetKbps = 0;
                 result.Decision = "Mux";
-                result.Reason   = options.EncodingMode == EncodingMode.MuxOnly
+                result.Reason   = retag && !hasMuxableWork
+                    ? $"Retag · HEVC {bitrate}kbps tagged hev1 → hvc1 for Apple devices — copy video and audio."
+                    : options.EncodingMode == EncodingMode.MuxOnly
                     ? $"MuxOnly · {targetCodecLabel} {bitrate}kbps — copy video, apply container/audio/subtitle work."
                     : $"Hybrid mux pass · already {targetCodecLabel} at {bitrate}kbps — copy video, mux audio/subs.";
                 return result;
@@ -2541,7 +2609,9 @@ public class TranscodingService
                     : 0,
                 DurationSeconds     = workItem.Length,
                 EncodeSeconds       = (DateTime.UtcNow - encodeStart).TotalSeconds,
-                DeviceId            = string.IsNullOrEmpty(deviceId) ? "cpu" : deviceId,
+                // Stats group by vendor, as they always have (a card id would split one
+                // GPU's history at the upgrade and per card).
+                DeviceId            = string.IsNullOrEmpty(deviceId) ? "cpu" : HardwareCards.VendorOf(deviceId),
                 NodeId              = _localNodeIdentity.NodeId,
                 NodeHostname        = _localNodeIdentity.Hostname,
                 WasRemote           = false,
@@ -2786,6 +2856,18 @@ public class TranscodingService
                     // when the master's schedule reopens.
                     if (_localScheduleGate != null && !_localScheduleGate())
                         break;
+
+                    // Winding down for an update (Updates.UpdateHold): start nothing new and leave the queue as it is
+                    // while running encodes finish. The loop idles here rather than exiting, so a lifted hold (the
+                    // update cancelled) carries on at once; after an install the restarted app resumes the queue.
+                    if (_updateHold?.IsActive == true)
+                    {
+                        inflight.RemoveAll(t => t.IsCompleted);
+                        var holdWake = _schedulerWake.Task;
+                        if (inflight.Count > 0) await Task.WhenAny(Task.WhenAny(inflight), holdWake, Task.Delay(2000));
+                        else await Task.WhenAny(holdWake, Task.Delay(2000));
+                        continue;
+                    }
 
                     // Reap completed inflight tasks before checking for queue-empty exit.
                     inflight.RemoveAll(t => t.IsCompleted);
@@ -3104,8 +3186,11 @@ public class TranscodingService
                         // Item left the window — flag it so refill tops up from the DB.
                         Interlocked.Exchange(ref _queueWindowDirty, 1);
 
-                        perJobOptions.HardwareAcceleration = deviceId == "cpu" ? "none" : deviceId;
+                        // The slot is a card: the job runs on that card's vendor, and the card
+                        // id carries the node, index and driver its commands need.
+                        perJobOptions.HardwareAcceleration = deviceId == "cpu" ? "none" : HardwareCards.VendorOf(deviceId);
                         perJobOptions.HardwareDevicePath   = deviceId == "cpu" ? null : GetDevicePathForDeviceId(deviceId);
+                        perJobOptions.HardwareCardId       = HardwareCards.IsCardId(deviceId) ? deviceId : null;
 
                         // Force-mux items ("Process Item" / "Process Directory") dispatch as Hybrid even
                         // when the global mode is Transcode, so an at-target file is mux-passed instead of
@@ -3286,6 +3371,9 @@ public class TranscodingService
         var cutoff = DateTime.UtcNow - grace;
         foreach (var r in _slotLedger.EnumerateAll())
         {
+            // Playback chunk reservations belong to the media server's chunk executor, which always releases them;
+            // they never have an _activeLocalJobs entry and must never be reaped as leaked batch slots.
+            if (r.Class != SlotClass.Batch) continue;
             if (!string.Equals(r.NodeId, _localNodeId, StringComparison.Ordinal)) continue;
             if (_activeLocalJobs.ContainsKey(r.JobId)) continue;
             if (r.ReservedAt > cutoff || r.PhaseEnteredAt > cutoff) continue;
@@ -3367,10 +3455,12 @@ public class TranscodingService
         // either way CPU becomes an eligible software fallback below.
         bool selectedVendorCanEncode = devices.Any(d =>
             d.DeviceId != "cpu"
-            && string.Equals(d.DeviceId, hwPref, StringComparison.OrdinalIgnoreCase)
+            && HardwareCards.MatchesPreference(d.DeviceId, hwPref)
             && DeviceCanEncode(d.DeviceId, workItem, options));
 
-        foreach (var device in devices)
+        // Most free slots first (ties in detection order) — the cluster router's headroom
+        // rule — so jobs spread across cards instead of filling the first one.
+        foreach (var device in OrderByFreeLocalSlots(devices))
         {
             if (!string.IsNullOrWhiteSpace(exactEncoder))
             {
@@ -3464,7 +3554,7 @@ public class TranscodingService
         if (specificVendor && isCpu) return !selectedVendorCanEncode;              // Specific vendor ⇒ CPU only as a fallback when that vendor can't serve the codec
         if (hwPref == "auto" && isCpu && hasHardwareThatCanEncode) return false;   // Auto with usable HW ⇒ never CPU
         if (specificVendor && !isCpu
-            && !string.Equals(hwPref, deviceId, StringComparison.OrdinalIgnoreCase)) return false; // Specific vendor must match
+            && !HardwareCards.MatchesPreference(deviceId, hwPref)) return false;     // Specific vendor (or card) must match
         return true;
     }
 
@@ -3473,11 +3563,49 @@ public class TranscodingService
     ///     the current options. Validates codec support: hardware devices may
     ///     not advertise every codec, but CPU always does. Wraps the codec
     ///     name aliasing the rest of the codebase uses (h265/hevc, h264/avc).
+    ///     Also keeps an HDR source off a device that would lose its HDR (Rockchip
+    ///     MPP is 8-bit only) while tone mapping is off.
     /// </summary>
     private bool DeviceCanEncode(string deviceId, WorkItem workItem, EncoderOptions options)
     {
         var device = GetDetectedDevices().FirstOrDefault(d => d.DeviceId == deviceId);
-        return CanDeviceEncodeCodec(device, deviceId, options.Codec);
+        return CanDeviceServeItem(device, deviceId, options.Codec, workItem.SourceIsHdr, options.TonemapHdrToSdr,
+                                  exactEncoderPinned: !string.IsNullOrWhiteSpace(workItem.VideoPlan?.ExplicitEncoder));
+    }
+
+    /// <summary>
+    ///     Pure form of <see cref="DeviceCanEncode"/>: the codec match, and — unless the user
+    ///     pinned an exact encoder, which is never second-guessed — no HDR source with tone
+    ///     mapping off on an 8-bit-only device.
+    /// </summary>
+    internal static bool CanDeviceServeItem(HardwareDevice? device, string deviceId, string? codec,
+                                            bool sourceIsHdr, bool tonemapHdrToSdr, bool exactEncoderPinned) =>
+        CanDeviceEncodeCodec(device, deviceId, codec)
+        && (device == null || exactEncoderPinned || HardwareCards.KeepsSourceDynamicRange(device, sourceIsHdr, tonemapHdrToSdr));
+
+    /// <summary>
+    ///     <paramref name="devices"/> ordered by free local batch slots, most first, ties in
+    ///     detection order. Capacity is the configured cap (card setting, else its vendor's,
+    ///     else the device default; 0 when disabled; CPU 1) — what the ledger enforces.
+    /// </summary>
+    internal IEnumerable<HardwareDevice> OrderByFreeLocalSlots(List<HardwareDevice> devices)
+    {
+        int Free(HardwareDevice device)
+        {
+            int capacity;
+            if (device.DeviceId == "cpu") capacity = 1;
+            else
+            {
+                var (enabled, maxOverride) = _localDeviceSettingsProvider?.Invoke(device.DeviceId) ?? (true, (int?)null);
+                capacity = !enabled ? 0 : Math.Max(0, maxOverride ?? device.DefaultConcurrency);
+            }
+            return capacity - (_slotLedger?.UsedDeviceSlots(_localNodeId, device.DeviceId) ?? 0);
+        }
+        return devices.Select((device, order) => (device, order, free: Free(device)))
+                      .OrderByDescending(entry => entry.free)
+                      .ThenBy(entry => entry.order)
+                      .Select(entry => entry.device)
+                      .ToList();
     }
 
     /// <summary>
@@ -3939,9 +4067,12 @@ public class TranscodingService
         //   MuxOnly — mux pass for every file with muxable work (files without work were
         //             already force-skipped upstream; video is never re-encoded).
         bool isMuxPass = options.EncodingMode != EncodingMode.Transcode &&
-            (HasMuxableWork(options, workItem.Probe!)
+            (HasMuxableWork(options, workItem.Probe!, workItem.Path)
                 || ((workItem.ForceMux || workItem.VideoPlan?.Action == AdvancedVideoAction.MuxOnly)
-                    && NeedsContainerChange(options, workItem.Path))) &&
+                    && NeedsContainerChange(options, workItem.Path))
+                // Not gated on ForceMux: a cluster worker's item does not carry it, and the
+                // master already sent the retag job as Hybrid.
+                || WantsHvc1Retag(options, workItem.Probe, workItem.VideoPlan?.Action)) &&
             (options.EncodingMode == EncodingMode.MuxOnly || MeetsBitrateTarget(workItem, options));
         bool doAudioWork    = !isMuxPass || options.MuxStreams is MuxStreams.Audio     or MuxStreams.Both;
         bool doSubtitleWork = !isMuxPass || options.MuxStreams is MuxStreams.Subtitles or MuxStreams.Both;
@@ -3952,12 +4083,11 @@ public class TranscodingService
         }
 
         // Resolve the actual encoder — verify it works, fall back to software if not
-        string encoder = videoCopy ? "copy" : RequirePlainEncoder(exactEncoder ?? GetEncoder(options));
+        string encoder = videoCopy ? "copy" : RequirePlainEncoder(exactEncoder ?? CardEncoder(options));
         string hwAccel = options.HardwareAcceleration;
         if (!videoCopy && VideoEncoderRegistry.Describe(encoder, options.Codec).DeviceId != "cpu" && encoder != "copy")
         {
-            string testHwFlags = GetInitFlags(hwAccel, options.HardwareDevicePath);
-            if (!await TestEncoderAsync(testHwFlags, encoder))
+            if (!await TestEncoderOnCardAsync(hwAccel, options, encoder))
             {
                 if (!string.IsNullOrWhiteSpace(exactEncoder))
                     throw new InvalidOperationException($"Exact encoder {exactEncoder} is not available on the assigned device; no fallback is permitted.");
@@ -3968,6 +4098,7 @@ public class TranscodingService
                 hwAccel = "none"; // Don't use hardware init flags with software encoder
             }
         }
+        (encoder, hwAccel) = await KeepHdrOffEightBitEncoderAsync(workItem, options, exactEncoder, encoder, hwAccel);
         bool useVaapi = !videoCopy && encoder.Contains("vaapi");
 
         // VAAPI on Elkhart Lake (J6412) only supports CQP reliably.
@@ -4049,6 +4180,10 @@ public class TranscodingService
             int maxBitrateVal = int.Parse(maxBitrate.TrimEnd('k'));
             compressionFlags = $"-g {gop} -b:v {targetBitrate} -maxrate {maxBitrate} -bufsize {maxBitrateVal * 2}k ";
         }
+        else if (encoder.Contains("rkmpp"))
+        {
+            compressionFlags = RkmppCompressionFlags(gop, targetBitrate, maxBitrate);
+        }
         else
         {
             // Software encoders (libx264, libx265) — standard VBR with maxrate enforcement.
@@ -4081,11 +4216,10 @@ public class TranscodingService
             await LogAsync(workItem.Id,
                 "Active filter (crop/downscale/tonemap) — re-encoding despite videoCopy eligibility.");
             videoCopy = false;
-            encoder = RequirePlainEncoder(exactEncoder ?? GetEncoder(options));
+            encoder = RequirePlainEncoder(exactEncoder ?? CardEncoder(options));
             if (VideoEncoderRegistry.Describe(encoder, options.Codec).DeviceId != "cpu" && encoder != "copy")
             {
-                string testHwFlags = GetInitFlags(hwAccel, options.HardwareDevicePath);
-                if (!await TestEncoderAsync(testHwFlags, encoder))
+                if (!await TestEncoderOnCardAsync(hwAccel, options, encoder))
                 {
                     if (!string.IsNullOrWhiteSpace(exactEncoder))
                         throw new InvalidOperationException($"Exact encoder {exactEncoder} is not available on the assigned device; no fallback is permitted.");
@@ -4095,6 +4229,7 @@ public class TranscodingService
                     hwAccel = "none";
                 }
             }
+            (encoder, hwAccel) = await KeepHdrOffEightBitEncoderAsync(workItem, options, exactEncoder, encoder, hwAccel);
             useVaapi = encoder.Contains("vaapi");
             // Calibration didn't run on this path (videoCopy skipped it), so useLowPower
             // still holds its initial value. LP entrypoints are Intel-only
@@ -4125,7 +4260,7 @@ public class TranscodingService
         // init arm in GetInitFlags is unreachable and the forceSwDecode retry re-runs
         // the exact command that just failed.
         bool useQsv = !videoCopy && encoder.Contains("qsv");
-        bool canHwDecode = !forceSwDecode && CanVaapiDecode(workItem.Probe);
+        bool canHwDecode = !forceSwDecode && CanVaapiDecode(workItem.Probe, CardDecodeCodecs(options));
         if ((useVaapi || useQsv) && hasFilter) canHwDecode = false;
         bool profileBlocksHwDecode = !IsHwDecodableVideoProfile(
             workItem.Probe?.Streams?.FirstOrDefault(s => s.CodecType == "video"));
@@ -4139,8 +4274,8 @@ public class TranscodingService
         }
 
         string initFlags = useVaapi || useQsv
-            ? GetInitFlags(hwAccel, options.HardwareDevicePath, canHwDecode)
-            : GetInitFlags(hwAccel, options.HardwareDevicePath);
+            ? CardInitFlags(hwAccel, options, canHwDecode)
+            : CardInitFlags(hwAccel, options);
 
         // Explicitly select the NVDEC (cuvid) decoder on the nvidia path. `-hwaccel cuda` alone
         // is just a hint — on some driver/setup combinations (datacenter Windows drivers, vGPU
@@ -4176,6 +4311,21 @@ public class TranscodingService
         bool isAmf    = encoder.Contains("amf");
         bool isVideoToolbox = encoder.Contains("videotoolbox");
         bool isNvenc  = encoder.Contains("nvenc");
+        bool isRkmpp  = !videoCopy && encoder.EndsWith("_rkmpp", StringComparison.Ordinal);
+
+        // Rockchip MPP (experimental): MPP decode and RGA scaling where the source allows,
+        // software decode plus the usual chain otherwise; every shape hands the encoder 8-bit
+        // frames (RockchipVideoGraph).
+        if (isRkmpp)
+        {
+            var rockchip = RockchipVideoGraph.Build(
+                workItem.Probe?.Streams?.FirstOrDefault(s => s.CodecType == "video"), CardFor(options, hwAccel), forceSwDecode,
+                cropExpr, scaleExpr, fpsExpr, tonemap, advancedProfile?.AdditionalVideoFilters is { Count: > 0 }, is10Bit, vfFlag);
+            initFlags = rockchip.InitFlags;
+            vfFlag = rockchip.Filter == null ? "" : "-vf " + rockchip.Filter;
+            await LogAsync(workItem.Id,
+                $"Rockchip MPP (experimental): shape {rockchip.Shape} — {(rockchip.UsesHardwarePath ? "MPP decode" : "software decode")} + MPP encode");
+        }
 
         // The preset reaches the string fragments below from settings, imported presets,
         // per-request options, and cluster job metadata. A value that isn't one plain token
@@ -4195,6 +4345,8 @@ public class TranscodingService
             // before the encoder opens (masked by TestEncoderAsync, which never sends
             // a preset, so detection reports VT as working).
             : isVideoToolbox ? ""
+            // Neither rkmpp encoder has a preset option either.
+            : isRkmpp ? ""
             : isSvtAv1 ? $"-preset {MapSvtAv1Preset(qualityPreset)} "
             : isAmf    ? $"-quality {MapAmfPreset(qualityPreset)} "
             : isNvenc  ? $"-preset {MapNvencPreset(qualityPreset)} "
@@ -4232,7 +4384,7 @@ public class TranscodingService
         }
         string videoFlags = videoCopy ?
             $"{_ffprobeService.MapVideo(workItem.Probe!)} -c:v copy " :
-            $"{_ffprobeService.MapVideo(workItem.Probe!)} -c:v {encoder} {presetFlag}{profileLevel}";
+            $"{_ffprobeService.MapVideo(workItem.Probe!)} -c:v {encoder} {presetFlag}{GetEncoderDeviceArgs(encoder, CardFor(options, hwAccel))}{profileLevel}";
 
         // Keep the complete filter graph as one literal ArgumentList token. In
         // particular, drawtext expressions and Unicode labels may contain spaces;
@@ -4275,7 +4427,9 @@ public class TranscodingService
             doAudioWork ? options.AudioOutputs : null,
             options.Format,
             out var audioWarnings,
-            autoSetDefault: doAudioWork && options.AutoSetDefaultTrack) + " ";
+            autoSetDefault: doAudioWork && options.AutoSetDefaultTrack,
+            reencodeAboveBitrate: options.ReencodeMatchingAudioAboveBitrate,
+            copyAacProfiles: options.CopyAacProfiles) + " ";
 
         foreach (var w in audioWarnings)
             await LogAsync(workItem.Id, w);
@@ -4332,7 +4486,10 @@ public class TranscodingService
                 options.ConvertImageSubtitlesToSrt,
                 options.ExcludeSdhSubtitles,
                 msg => LogAsync(workItem.Id, msg),
-                cancellationToken);
+                cancellationToken,
+                twoLetterTags:   string.Equals(options.SidecarLanguageTag, "TwoLetter", StringComparison.OrdinalIgnoreCase),
+                bestPerLanguage: options.SidecarBestTrackPerLanguage,
+                skipLanguages:   options.SkipExistingSidecars ? ExistingSidecars.ForSource(workItem.Path, options.OutputDirectory) : null);
             stripSubtitles = true;
         }
         else if (doSubtitleWork && options.ConvertImageSubtitlesToSrt && !stripSubtitles && _subtitleExtractionService != null)
@@ -4502,7 +4659,7 @@ public class TranscodingService
         // Run FFmpeg — catch failures so we can retry and clean up
         try
         {
-            await RunFfmpegAsync(command, workItem, cancellationToken);
+            await RunFfmpegAsync(command, workItem, cancellationToken, CardEnvironment(CardFor(options, hwAccel)));
         }
         catch (OperationCanceledException)
         {
@@ -4636,6 +4793,48 @@ public class TranscodingService
         catch { /* best-effort — dir is under SNACKS_WORK_DIR/tmp, not user-facing */ }
     }
 
+    /// <summary> Plans audio for the predicates; <see cref="FfprobeService.MapAudio"/> reads no instance state. </summary>
+    private static readonly FfprobeService _audioPlanner = new();
+
+    /// <summary>
+    ///     Whether the audio planner, run on these source tracks under <paramref name="options"/>,
+    ///     reproduces them exactly: every track copied (<c>-c:a copy</c>), none added or dropped, in
+    ///     source order, with no metadata rewritten. Runs <see cref="FfprobeService.MapAudio"/> itself
+    ///     on a probe rebuilt from the summaries, so the predicate and the planner cannot disagree.
+    ///     Dispositions are not compared: the summaries do not store them.
+    /// </summary>
+    internal static bool AudioPlanCopiesSourceUnchanged(EncoderOptions options, IReadOnlyList<AudioStreamSummary> audioStreams)
+    {
+        var probe = new ProbeResult
+        {
+            Streams = audioStreams.Select((s, i) => new Models.Stream
+            {
+                Index     = i,
+                CodecType = "audio",
+                CodecName = s.CodecName ?? "",
+                Channels  = s.Channels,
+                Profile   = s.Profile,
+                BitRate   = s.BitrateKbps is > 0 ? (s.BitrateKbps.Value * 1000).ToString(CultureInfo.InvariantCulture) : null,
+                Tags      = new Tags { Language = s.Language, Title = s.Title },
+            }).ToArray(),
+        };
+
+        var plan = _audioPlanner.MapAudio(
+            probe,
+            options.AudioLanguagesToKeep,
+            options.PreserveOriginalAudio,
+            options.AudioOutputs,
+            options.Format,
+            out _,
+            autoSetDefault: false,
+            reencodeAboveBitrate: options.ReencodeMatchingAudioAboveBitrate,
+            copyAacProfiles: options.CopyAacProfiles);
+
+        var unchanged = string.Concat(Enumerable.Range(0, audioStreams.Count).Select(i => $"-map 0:{i} "))
+                      + string.Concat(Enumerable.Range(0, audioStreams.Count).Select(i => $"-c:a:{i} copy "));
+        return string.Equals(plan, unchanged.TrimEnd(), StringComparison.Ordinal);
+    }
+
     /// <summary>
     ///     Returns <see langword="true"/> when audio settings would change the output
     ///     (language drop, commentary drop, dropped source on Preserve=off, or any output
@@ -4670,13 +4869,15 @@ public class TranscodingService
         foreach (var s in kept)
             if (FfprobeService.IsCommentaryTitle(s.Title)) return true;
 
-        // Preserve=off + AudioOutputs profiles: the planner emits encoded (or codec-deduped
-        // copy) outputs for the matched sources and DROPS every other source — that's work
-        // either way.
+        // Preserve=off + AudioOutputs profiles: the planner emits the outputs (encodes, or
+        // copies of sources that already match) and drops every other source. That is work
+        // only when the plan differs from the source's audio — a track encoded, dropped,
+        // added or reordered. A plan that copies every source track in order (each track
+        // already matches an output) changes nothing, so it must not queue a remux.
         if (!options.PreserveOriginalAudio
             && options.AudioOutputs is { Count: > 0 })
         {
-            return true;
+            return !AudioPlanCopiesSourceUnchanged(options, audioStreams);
         }
 
         // Preserve=off + empty AudioOutputs: the empty-language safeguard in
@@ -4728,7 +4929,9 @@ public class TranscodingService
 
                 bool deduped = kept.Any(s =>
                     string.Equals(s.CodecName, p.Codec, StringComparison.OrdinalIgnoreCase)
-                    && (targetCh == null || s.Channels == targetCh.Value));
+                    && (targetCh == null || s.Channels == targetCh.Value)
+                    && FfprobeService.CopiesMatchingTrack(s.CodecName, s.Profile, s.BitrateKbps, p,
+                           options.ReencodeMatchingAudioAboveBitrate, options.CopyAacProfiles));
 
                 if (!deduped) return true;
             }
@@ -4743,7 +4946,11 @@ public class TranscodingService
     ///     drop that fires when <c>PassThroughImageSubtitlesMkv</c> is off and the format
     ///     is Matroska) versus a straight copy.
     /// </summary>
-    internal static bool HasSubtitleWork(EncoderOptions options, IReadOnlyList<SubtitleStreamSummary> subStreams)
+    /// <param name="sourcePath">
+    ///     The source file, when known: with <see cref="EncoderOptions.SkipExistingSidecars"/> on, sidecar
+    ///     extraction counts as work only for a language that has no sidecar on disk yet.
+    /// </param>
+    internal static bool HasSubtitleWork(EncoderOptions options, IReadOnlyList<SubtitleStreamSummary> subStreams, string? sourcePath = null)
     {
         if (subStreams.Count == 0) return false;
 
@@ -4764,8 +4971,11 @@ public class TranscodingService
             if (WouldReorder(subLangs, subStreams.Select(s => (s.Language, s.Title)))) return true;
         }
 
-        // Sidecar extraction with any text (or OCR-able bitmap) track present?
-        if (options.ExtractSubtitlesToSidecar && subStreams.Count > 0) return true;
+        // Sidecar extraction with any text (or OCR-able bitmap) track present? With
+        // SkipExistingSidecars, only a language that has no sidecar yet is work.
+        if (options.ExtractSubtitlesToSidecar && subStreams.Count > 0
+            && (!options.SkipExistingSidecars || sourcePath == null || SidecarStillMissing(options, subStreams, sourcePath)))
+            return true;
 
         // OCR requested and a bitmap track is actually present to OCR?
         if (options.ConvertImageSubtitlesToSrt)
@@ -4800,10 +5010,12 @@ public class TranscodingService
         probe.Streams.Where(s => s.CodecType == "audio")
             .Select(s => new AudioStreamSummary
             {
-                Language  = s.Tags?.Language,
-                CodecName = s.CodecName,
-                Channels  = s.Channels,
-                Title     = s.Tags?.Title,
+                Language    = s.Tags?.Language,
+                CodecName   = s.CodecName,
+                Channels    = s.Channels,
+                Title       = s.Tags?.Title,
+                BitrateKbps = FfprobeService.StreamKbps(s),
+                Profile     = s.Profile,
             })
             .ToList();
 
@@ -4870,13 +5082,31 @@ public class TranscodingService
     }
 
     /// <summary>
+    ///     Whether some subtitle language sidecar extraction would write has no sidecar on disk yet
+    ///     (<see cref="ExistingSidecars.ForSource"/>). Mirrors <see cref="FfprobeService.SelectSidecarStreams"/>:
+    ///     SDH tracks drop out with <see cref="EncoderOptions.ExcludeSdhSubtitles"/>, image tracks count only with OCR on.
+    /// </summary>
+    private static bool SidecarStillMissing(EncoderOptions options, IReadOnlyList<SubtitleStreamSummary> keptStreams, string sourcePath)
+    {
+        var existing = ExistingSidecars.ForSource(sourcePath, options.OutputDirectory);
+        foreach (var s in keptStreams)
+        {
+            if (options.ExcludeSdhSubtitles && s.Sdh) continue;
+            if (!options.ConvertImageSubtitlesToSrt && FfprobeService._bitmapSubCodecs.Contains(s.CodecName ?? "")) continue;
+            var lang = LanguageMatcher.ToTwoLetter(s.Language) ?? LanguageMatcher.InferFromTitle(s.Title) ?? "und";
+            if (!existing.Contains(lang)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
     ///     Returns <see langword="true"/> when <see cref="EncoderOptions.MuxStreams"/> selects a
     ///     non-video branch that has work to do on this file. Drives the skip-gate bypass so
     ///     at-target files still get a video-copy mux pass when their audio or subs need attention.
     ///     Always <see langword="false"/> in <see cref="EncodingMode.Transcode"/>.
     /// </summary>
-    private static bool HasMuxableWork(EncoderOptions options, ProbeResult probe) =>
-        HasMuxableWork(options, ProjectAudioSummaries(probe), ProjectSubtitleSummaries(probe));
+    private static bool HasMuxableWork(EncoderOptions options, ProbeResult probe, string? sourcePath = null) =>
+        HasMuxableWork(options, ProjectAudioSummaries(probe), ProjectSubtitleSummaries(probe), sourcePath);
 
     /// <summary>
     ///     Returns <see langword="true"/> when the source file's container differs from the
@@ -4886,6 +5116,29 @@ public class TranscodingService
     ///     to be normalized to current settings. <c>mp4</c> and <c>m4v</c> are treated as the
     ///     same container so an existing <c>.m4v</c> isn't needlessly rewritten under Format=mp4.
     /// </summary>
+    /// <summary>
+    ///     Whether a video copy into the configured output would rewrite the source's HEVC sample entry
+    ///     from <c>hev1</c> to <c>hvc1</c>: an MP4 output of an HEVC stream the probe tags <c>hev1</c>
+    ///     (the MP4 copy path writes <c>-tag:v hvc1</c>, see <see cref="GetVideoTagArguments"/>).
+    /// </summary>
+    internal static bool NeedsHvc1Retag(EncoderOptions options, ProbeResult? probe)
+    {
+        if (!FfprobeService.IsMp4(options.Format)) return false;
+        var video = probe?.Streams?.FirstOrDefault(s => s.CodecType == "video");
+        return video != null
+            && string.Equals(video.CodecName, "hevc", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(video.CodecTagString, "hev1", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    ///     Whether an <c>hev1</c> → <c>hvc1</c> retag counts as work for this file: it is needed
+    ///     (<see cref="NeedsHvc1Retag"/>) and asked for, by <see cref="EncoderOptions.TagHevcAsHvc1"/> or by an
+    ///     Advanced Video rule whose action is <see cref="AdvancedVideoAction.MuxOnly"/>. Like a container change,
+    ///     it is remux work: the video is copied, never re-encoded for it.
+    /// </summary>
+    internal static bool WantsHvc1Retag(EncoderOptions options, ProbeResult? probe, AdvancedVideoAction? action) =>
+        (options.TagHevcAsHvc1 || action == AdvancedVideoAction.MuxOnly) && NeedsHvc1Retag(options, probe);
+
     internal static bool NeedsContainerChange(EncoderOptions options, string sourcePath)
     {
         var ext    = System.IO.Path.GetExtension(sourcePath).TrimStart('.').ToLowerInvariant();
@@ -4902,11 +5155,12 @@ public class TranscodingService
     public static bool HasMuxableWork(
         EncoderOptions options,
         IReadOnlyList<AudioStreamSummary> audioStreams,
-        IReadOnlyList<SubtitleStreamSummary> subtitleStreams)
+        IReadOnlyList<SubtitleStreamSummary> subtitleStreams,
+        string? sourcePath = null)
     {
         if (options.EncodingMode == EncodingMode.Transcode) return false;
         return (options.MuxStreams is MuxStreams.Audio     or MuxStreams.Both && HasAudioWork(options, audioStreams))
-            || (options.MuxStreams is MuxStreams.Subtitles or MuxStreams.Both && HasSubtitleWork(options, subtitleStreams));
+            || (options.MuxStreams is MuxStreams.Subtitles or MuxStreams.Both && HasSubtitleWork(options, subtitleStreams, sourcePath));
     }
 
     /// <summary>
@@ -4923,7 +5177,8 @@ public class TranscodingService
         int sourceHeight,
         bool isHdr,
         IReadOnlyList<AudioStreamSummary> audioStreams,
-        IReadOnlyList<SubtitleStreamSummary> subtitleStreams)
+        IReadOnlyList<SubtitleStreamSummary> subtitleStreams,
+        string? sourcePath = null)
     {
         // Video would only stream-copy when CalculateBitrates' override fires AND no filter
         // forces a re-encode (matches the videoCopy=false flip-back in ConvertVideoAsync).
@@ -4935,7 +5190,7 @@ public class TranscodingService
         // applies these in any mode, so they're the right test for "would the audio/sub mapping
         // actually change anything?"
         if (HasAudioWork(options, audioStreams))             return false;
-        if (HasSubtitleWork(options, subtitleStreams))       return false;
+        if (HasSubtitleWork(options, subtitleStreams, sourcePath)) return false;
 
         return true;
     }
@@ -5176,7 +5431,29 @@ public class TranscodingService
             // MuxOnly intentionally falls through to the legacy mux-work predicate under
             // the resolver's EncodingMode.MuxOnly effective options.
         }
-        return !WouldSkipUnderOptions(skipMf, perJobOptions, workItem.ForceMux);
+
+        // An hev1 → hvc1 retag is decided from the probe: the DB row has no codec tag. Probe an
+        // HEVC row bound for MP4 now (it would be probed at encode time anyway).
+        var action = workItem.VideoPlan?.Action;
+        var skipOptions = perJobOptions;
+        if ((workItem.ForceMux || action == AdvancedVideoAction.MuxOnly)
+            && (perJobOptions.TagHevcAsHvc1 || action == AdvancedVideoAction.MuxOnly)
+            && FfprobeService.IsMp4(perJobOptions.Format)
+            && (dbFile?.IsHevc ?? workItem.IsHevc))
+        {
+            if (workItem.Probe == null)
+            {
+                workItem.Probe = await _ffprobeService.ProbeAsync(workItem.Path, cancellationToken);
+                if (workItem.Length <= 0 && workItem.Probe?.Format?.Duration != null)
+                    workItem.Length = _ffprobeService.DurationStringToSeconds(workItem.Probe.Format.Duration);
+            }
+            if (WantsHvc1Retag(perJobOptions, workItem.Probe, action)) return true;
+
+            // The probe settled it (no retag): judge the rest without the unknown-tag allowance.
+            skipOptions = perJobOptions.Clone();
+            skipOptions.TagHevcAsHvc1 = false;
+        }
+        return !WouldSkipUnderOptions(skipMf, skipOptions, workItem.ForceMux);
     }
 
     /// <summary>
@@ -5211,7 +5488,8 @@ public class TranscodingService
         bool muxable = HasMuxableWork(
             options,
             MuxStreamSummary.DeserializeAudio(mf.AudioStreams),
-            MuxStreamSummary.DeserializeSubtitle(mf.SubtitleStreams));
+            MuxStreamSummary.DeserializeSubtitle(mf.SubtitleStreams),
+            mf.FilePath);
         if (muxable) return false;
 
         // Force-mux items ("Process Item" / "Process Directory") additionally treat a container
@@ -5219,13 +5497,16 @@ public class TranscodingService
         // with matching streams but the wrong container is still remuxed rather than skipped.
         if (forceMux && NeedsContainerChange(options, mf.FilePath)) return false;
 
+        // A force-mux HEVC row bound for MP4 may need an hev1 → hvc1 retag, which only the probe can
+        // tell (the row stores no codec tag): leave it to the dispatch check, which probes.
+        if (forceMux && options.TagHevcAsHvc1 && FfprobeService.IsMp4(options.Format) && mf.IsHevc) return false;
+
         // MuxOnly guarantees video is never re-encoded, so a file with no muxable work
         // is skipped regardless of its bitrate / codec.
         if (options.EncodingMode == EncodingMode.MuxOnly) return true;
 
         // Codec match — mirrors the scan-phase `alreadyTargetCodec` computation.
-        bool targetIsHevc = options.Encoder.Contains("265", StringComparison.OrdinalIgnoreCase);
-        bool targetIsAv1  = options.Encoder.Contains("av1", StringComparison.OrdinalIgnoreCase) || options.Encoder.Contains("svt", StringComparison.OrdinalIgnoreCase);
+        var (targetIsHevc, targetIsAv1) = TargetCodecFlags(options);
         bool sourceIsAv1  = string.Equals(mf.Codec, "av1", StringComparison.OrdinalIgnoreCase);
         bool sourceIsH264 = string.Equals(mf.Codec, "h264", StringComparison.OrdinalIgnoreCase)
                          || string.Equals(mf.Codec, "avc", StringComparison.OrdinalIgnoreCase);
@@ -5253,7 +5534,7 @@ public class TranscodingService
             var subStreams   = MuxStreamSummary.DeserializeSubtitle(mf.SubtitleStreams);
             if (!HasActiveFilter(options, mf.Height, mf.IsHdr)
                 && !HasAudioWork(options, audioStreams)
-                && !HasSubtitleWork(options, subStreams))
+                && !HasSubtitleWork(options, subStreams, mf.FilePath))
             {
                 return true;
             }
@@ -5322,9 +5603,10 @@ public class TranscodingService
     internal static bool IsMuxPass(EncoderOptions options, WorkItem workItem) =>
         options.EncodingMode != EncodingMode.Transcode
         && workItem.Probe != null
-        && (HasMuxableWork(options, workItem.Probe)
+        && (HasMuxableWork(options, workItem.Probe, workItem.Path)
             || ((workItem.ForceMux || workItem.VideoPlan?.Action == AdvancedVideoAction.MuxOnly)
-                && NeedsContainerChange(options, workItem.Path)))
+                && NeedsContainerChange(options, workItem.Path))
+            || WantsHvc1Retag(options, workItem.Probe, workItem.VideoPlan?.Action))
         && (options.EncodingMode == EncodingMode.MuxOnly || MeetsBitrateTarget(workItem, options));
 
     /// <summary>
@@ -5353,6 +5635,19 @@ public class TranscodingService
     }
 
     /// <summary>
+    ///     The (HEVC, AV1) target flags the skip ladder and the Hybrid copy decision take,
+    ///     from <see cref="VideoEncoderRegistry.TargetCodec"/>: the encoder name decides, so
+    ///     hardware HEVC encoders (<c>hevc_videotoolbox</c>, <c>hevc_nvenc</c>, …) count as
+    ///     HEVC, and <see cref="EncoderOptions.Codec"/> only answers when the name names no
+    ///     codec. Neither flag set means an H.264 target.
+    /// </summary>
+    internal static (bool IsHevc, bool IsAv1) TargetCodecFlags(EncoderOptions options)
+    {
+        var codec = VideoEncoderRegistry.TargetCodec(options.Encoder, options.Codec);
+        return (codec == "h265", codec == "av1");
+    }
+
+    /// <summary>
     ///     Mirrors the scan-phase skip-gate check: <see langword="true"/> when the source is
     ///     already at the target codec and below the configured bitrate tolerance (with the
     ///     4K multiplier when applicable). Used at encode time to decide whether a configured
@@ -5363,8 +5658,7 @@ public class TranscodingService
         if (workItem.Bitrate <= 0 || workItem.Probe == null) return false;
 
         var videoStream = workItem.Probe.Streams.FirstOrDefault(s => s.CodecType == "video");
-        bool targetIsHevc = options.Encoder.Contains("265", StringComparison.OrdinalIgnoreCase);
-        bool targetIsAv1  = options.Encoder.Contains("av1", StringComparison.OrdinalIgnoreCase) || options.Encoder.Contains("svt", StringComparison.OrdinalIgnoreCase);
+        var (targetIsHevc, targetIsAv1) = TargetCodecFlags(options);
         bool sourceIsAv1  = string.Equals(videoStream?.CodecName, "av1", StringComparison.OrdinalIgnoreCase);
         bool sourceIsH264 = string.Equals(videoStream?.CodecName, "h264", StringComparison.OrdinalIgnoreCase)
                          || string.Equals(videoStream?.CodecName, "avc", StringComparison.OrdinalIgnoreCase);
@@ -5829,7 +6123,20 @@ public class TranscodingService
         }
         if (encoder.Contains("videotoolbox"))
             return $"-g {gop} -b:v {targetBitrate} -maxrate {maxBitrate} -bufsize {maxBitrateVal * 2}k ";
+        if (encoder.Contains("rkmpp"))
+            return RkmppCompressionFlags(gop, targetBitrate, maxBitrate);
         return $"-g {gop} -b:v {targetBitrate} -minrate {minBitrate} -maxrate {maxBitrate} -bufsize {maxBitrateVal * 2}k ";
+    }
+
+    /// <summary>
+    ///     Rockchip MPP rate control: VBR through <c>-rc_mode</c> under the usual target, ceiling and
+    ///     2× buffer. No <c>-minrate</c>, no preset, no profile/level — the rkmpp encoders have no
+    ///     preset option and accept only their own level constants.
+    /// </summary>
+    internal static string RkmppCompressionFlags(int gop, string targetBitrate, string maxBitrate)
+    {
+        int maxBitrateVal = int.Parse(maxBitrate.TrimEnd('k'), CultureInfo.InvariantCulture);
+        return $"-g {gop} -rc_mode VBR -b:v {targetBitrate} -maxrate {maxBitrate} -bufsize {maxBitrateVal * 2}k ";
     }
 
     private string? _detectedHardware = null;
@@ -5838,8 +6145,8 @@ public class TranscodingService
     /// <summary>
     ///     Serializes hardware detection. The constructor kicks off a background
     ///     detection, and any encode that starts with "auto" before it finishes
-    ///     would otherwise launch a SECOND concurrent detection — both mutate the
-    ///     process-wide LIBVA_DRIVER_NAME env var and corrupt each other's probes.
+    ///     would otherwise launch a SECOND concurrent detection, doubling every probe
+    ///     and racing the two over the published device list.
     /// </summary>
     private readonly SemaphoreSlim _detectionGate = new(1, 1);
 
@@ -5913,267 +6220,22 @@ public class TranscodingService
 
     private async Task<string> DetectHardwareAccelerationCoreAsync()
     {
-        var devices = new List<HardwareDevice>();
+        bool windows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        bool macOs   = RuntimeInformation.IsOSPlatform(OSPlatform.OSX);
+        // One device per card: every Intel/AMD render node, every NVIDIA GPU, each confirmed
+        // Windows Quick Sync adapter. Jobs carry the card they run on (HardwareCardId).
+        var devices = await new HardwareCardScanner(await CreateHardwareScanHostAsync(windows, macOs)).ScanAsync();
 
-        // Windows GPU detection — probe all vendors so a laptop with an Intel iGPU
-        // *and* an NVIDIA dGPU reports both, instead of stopping at whichever
-        // matches first. The cluster scheduler needs the full picture to dispatch
-        // simultaneous jobs across families.
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        if (!windows && !macOs)
         {
-            Log.Information("Auto-detect: Running on Windows, testing GPU encoders...");
-
-            // Probe every codec per vendor and admit the device when ANY passes —
-            // the same rule the Linux VAAPI path already uses. Gating a vendor on
-            // its HEVC probe alone erases the whole GPU when only one codec's init
-            // fails: h264-only NVENC silicon (Kepler/first-gen Maxwell), and RDNA4 +
-            // recent Adrenalin where HEVC/AV1 AMF init has failed while H.264 AMF
-            // worked.
-            {
-                bool hevc = await TestEncoderAsync("-hwaccel cuda", "hevc_nvenc");
-                bool h264 = await TestEncoderAsync("-hwaccel cuda", "h264_nvenc");
-                bool av1  = await TestEncoderAsync("-hwaccel cuda", "av1_nvenc");
-                if (hevc || h264 || av1)
-                {
-                    Log.Information($"Auto-detect: NVIDIA NVENC available (hevc={hevc}, h264={h264}, av1={av1})");
-                    devices.Add(new HardwareDevice
-                    {
-                        DeviceId           = "nvidia",
-                        DisplayName        = "NVIDIA NVENC",
-                        SupportedCodecs    = BuildSupportedCodecs(hevc, h264, av1),
-                        Encoders           = BuildNvidiaEncoders(hevc, h264, av1),
-                        DefaultConcurrency = DefaultConcurrencyFor("nvidia"),
-                        IsHardware         = true,
-                    });
-                }
-            }
-
-            {
-                bool hevc = await TestEncoderAsync("-hwaccel qsv -qsv_device auto", "hevc_qsv");
-                bool h264 = await TestEncoderAsync("-hwaccel qsv -qsv_device auto", "h264_qsv");
-                bool av1  = await TestEncoderAsync("-hwaccel qsv -qsv_device auto", "av1_qsv");
-                if (hevc || h264 || av1)
-                {
-                    Log.Information($"Auto-detect: Intel QSV available (hevc={hevc}, h264={h264}, av1={av1})");
-                    devices.Add(new HardwareDevice
-                    {
-                        DeviceId           = "intel",
-                        DisplayName        = "Intel QSV",
-                        SupportedCodecs    = BuildSupportedCodecs(hevc, h264, av1),
-                        Encoders           = BuildIntelEncoders(hevc, h264, av1, qsv: true),
-                        DefaultConcurrency = DefaultConcurrencyFor("intel"),
-                        IsHardware         = true,
-                    });
-                }
-            }
-
-            {
-                bool hevc = await TestEncoderAsync("-hwaccel auto", "hevc_amf");
-                bool h264 = await TestEncoderAsync("-hwaccel auto", "h264_amf");
-                bool av1  = await TestEncoderAsync("-hwaccel auto", "av1_amf");
-                if (hevc || h264 || av1)
-                {
-                    Log.Information($"Auto-detect: AMD AMF available (hevc={hevc}, h264={h264}, av1={av1})");
-                    devices.Add(new HardwareDevice
-                    {
-                        DeviceId           = "amd",
-                        DisplayName        = "AMD AMF",
-                        SupportedCodecs    = BuildSupportedCodecs(hevc, h264, av1),
-                        Encoders           = BuildAmdEncoders(hevc, h264, av1, amf: true),
-                        DefaultConcurrency = DefaultConcurrencyFor("amd"),
-                        IsHardware         = true,
-                    });
-                }
-            }
-        }
-        // macOS GPU detection (VideoToolbox — works on both Apple Silicon and Intel Macs).
-        else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
-        {
-            Log.Information("Auto-detect: Running on macOS, testing VideoToolbox...");
-            bool vtHevc = await TestEncoderAsync("-hwaccel videotoolbox", "hevc_videotoolbox");
-            bool vtH264 = await TestEncoderAsync("-hwaccel videotoolbox", "h264_videotoolbox");
-            if (vtHevc || vtH264)
-            {
-                Log.Information($"Auto-detect: VideoToolbox available (hevc={vtHevc}, h264={vtH264})");
-                devices.Add(new HardwareDevice
-                {
-                    DeviceId           = "apple",
-                    DisplayName        = "Apple VideoToolbox",
-                    SupportedCodecs    = BuildSupportedCodecs(vtHevc, vtH264, av1: false),
-                    Encoders           = BuildAppleEncoders(vtHevc, vtH264),
-                    DefaultConcurrency = DefaultConcurrencyFor("apple"),
-                    IsHardware         = true,
-                });
-            }
-        }
-        else
-        {
-            // Linux
-            await LogVaapiInfoAsync();
-
-            // Intel iGPU and AMD GPUs on Linux — walk every render node, not just
-            // renderD128. On hybrid laptops (e.g. Pop!_OS with system76-power in
-            // hybrid/nvidia/compute mode) the NVIDIA card can claim renderD128 while
-            // the iGPU lands on renderD129. The legacy single-node probe failed against
-            // the NVIDIA node (no iHD/i965 VAAPI support there) and silently skipped
-            // VAAPI entirely, even though a perfectly good iGPU was sitting on the
-            // next render node over.
-            //
-            // Per-node order is QSV first, then VAAPI. On modern Intel parts with
-            // Jellyfin-FFmpeg's oneVPL runtime (shipped in the Docker image), QSV is
-            // the Intel-native encode path and outperforms VAAPI on HEVC; VAAPI stays
-            // as the fallback for builds without QSV support or older drivers.
-            var renderNodes = EnumerateRenderNodes();
-            var originalLibvaDriver = Environment.GetEnvironmentVariable("LIBVA_DRIVER_NAME");
-            try
-            {
-                foreach (var nodePath in renderNodes)
-                {
-                    var nodeVendor = ReadRenderNodeVendor(nodePath);
-
-                    // NVIDIA nodes don't expose VAAPI/QSV encode — the dedicated NVENC
-                    // probe below handles them. Skip so we don't waste probes or mislabel
-                    // a CUDA card as a VAAPI device.
-                    if (nodeVendor == "nvidia")
-                    {
-                        Log.Information($"Auto-detect: {nodePath} is NVIDIA — handled by the NVENC probe, skipping VAAPI/QSV");
-                        continue;
-                    }
-
-                    // AMD Radeon: VAAPI via Mesa's radeonsi driver (QSV is Intel-only, so
-                    // don't probe it). Crucially this registers DeviceId="amd" so an explicit
-                    // "AMD" hardware-acceleration preference can match — the historical code
-                    // labelled every Linux VAAPI GPU "intel", which stranded AMD users with
-                    // jobs stuck Pending. Encoder names are the vendor-agnostic *_vaapi set,
-                    // identical to the Intel-VAAPI path; only the family id and driver differ.
-                    if (nodeVendor == "amd")
-                    {
-                        bool amdMatched = false;
-                        // radeonsi is the Mesa VAAPI driver for Radeon; fall back to libva's
-                        // own auto-detection ("" → unset) if the explicit driver doesn't take.
-                        foreach (var driver in new[] { "radeonsi", "" })
-                        {
-                            Environment.SetEnvironmentVariable("LIBVA_DRIVER_NAME", string.IsNullOrEmpty(driver) ? null : driver);
-                            var label = string.IsNullOrEmpty(driver) ? "auto" : driver;
-                            Log.Information($"Auto-detect: Trying AMD VAAPI on {nodePath} with {label} driver...");
-
-                            var amdInit = $"-init_hw_device vaapi=hw:{nodePath} -filter_hw_device hw";
-                            bool hevcOk = await TestEncoderAsync(amdInit, "hevc_vaapi");
-                            bool h264Ok = await TestEncoderAsync(amdInit, "h264_vaapi");
-                            bool av1Ok  = await TestEncoderAsync(amdInit, "av1_vaapi");
-
-                            if (hevcOk || h264Ok || av1Ok)
-                            {
-                                Log.Information($"Auto-detect: AMD VAAPI available on {nodePath} with {label} driver (hevc={hevcOk}, h264={h264Ok}, av1={av1Ok})");
-                                devices.Add(new HardwareDevice
-                                {
-                                    DeviceId           = "amd",
-                                    DisplayName        = "AMD VAAPI",
-                                    SupportedCodecs    = BuildSupportedCodecs(hevcOk, h264Ok, av1Ok),
-                                    Encoders           = BuildAmdEncoders(hevcOk, h264Ok, av1Ok, amf: false),
-                                    DefaultConcurrency = DefaultConcurrencyFor("amd"),
-                                    IsHardware         = true,
-                                    DevicePath         = nodePath,
-                                });
-                                amdMatched = true;
-                                break;
-                            }
-                        }
-                        if (amdMatched) break;
-                        continue; // AMD node that didn't probe — move on to the next render node
-                    }
-
-                    // Intel iGPU/dGPU (or an unknown vendor — fall back to the historical
-                    // Intel probe path). QSV first. oneVPL on Linux needs the iHD driver —
-                    // i965 doesn't expose QSV — so pin it before probing instead of leaving
-                    // it to the host's default.
-                    Log.Information($"Auto-detect: Trying Intel QSV (Linux) on {nodePath}...");
-                    Environment.SetEnvironmentVariable("LIBVA_DRIVER_NAME", "iHD");
-
-                    var qsvInit = $"-hwaccel qsv -qsv_device {nodePath}";
-                    bool qsvHevc = await TestEncoderAsync(qsvInit, "hevc_qsv");
-                    bool qsvH264 = await TestEncoderAsync(qsvInit, "h264_qsv");
-                    bool qsvAv1  = await TestEncoderAsync(qsvInit, "av1_qsv");
-
-                    if (qsvHevc || qsvH264 || qsvAv1)
-                    {
-                        Log.Information($"Auto-detect: Intel QSV (Linux) available on {nodePath} (hevc={qsvHevc}, h264={qsvH264}, av1={qsvAv1})");
-                        devices.Add(new HardwareDevice
-                        {
-                            DeviceId           = "intel",
-                            DisplayName        = "Intel QSV",
-                            SupportedCodecs    = BuildSupportedCodecs(qsvHevc, qsvH264, qsvAv1),
-                            Encoders           = BuildIntelEncoders(qsvHevc, qsvH264, qsvAv1, qsv: true),
-                            DefaultConcurrency = DefaultConcurrencyFor("intel"),
-                            IsHardware         = true,
-                            DevicePath         = nodePath,
-                        });
-                        LinuxIntelUsesQsv = true;
-                        break;
-                    }
-
-                    // QSV unavailable on this node — fall back to VAAPI with the
-                    // existing two-driver probe (iHD, then legacy i965).
-                    var driversToTry = new[] { "iHD", "i965" };
-                    bool nodeMatched = false;
-                    foreach (var driver in driversToTry)
-                    {
-                        Log.Information($"Auto-detect: Trying VAAPI on {nodePath} with {driver} driver...");
-                        Environment.SetEnvironmentVariable("LIBVA_DRIVER_NAME", driver);
-
-                        var hwInit = $"-init_hw_device vaapi=hw:{nodePath} -filter_hw_device hw";
-                        bool hevcOk = await TestEncoderAsync(hwInit, "hevc_vaapi");
-                        bool h264Ok = await TestEncoderAsync(hwInit, "h264_vaapi");
-                        bool av1Ok  = await TestEncoderAsync(hwInit, "av1_vaapi");
-
-                        if (hevcOk || h264Ok || av1Ok)
-                        {
-                            Log.Information($"Auto-detect: VAAPI available on {nodePath} with {driver} driver (hevc={hevcOk}, h264={h264Ok}, av1={av1Ok})");
-                            devices.Add(new HardwareDevice
-                            {
-                                DeviceId           = "intel",
-                                DisplayName        = "Intel VAAPI",
-                                SupportedCodecs    = BuildSupportedCodecs(hevcOk, h264Ok, av1Ok),
-                                Encoders           = BuildIntelEncoders(hevcOk, h264Ok, av1Ok, qsv: false),
-                                DefaultConcurrency = DefaultConcurrencyFor("intel"),
-                                IsHardware         = true,
-                                DevicePath         = nodePath,
-                            });
-                            nodeMatched = true;
-                            break;
-                        }
-                    }
-                    // First working render node wins — stop probing the rest. We only
-                    // expose one VAAPI device family right now (DeviceId="intel"), so
-                    // there's no way to surface a second VAAPI GPU through the existing
-                    // slot-pool model. If/when the model grows per-card devices, drop
-                    // this break and let every node register its own HardwareDevice.
-                    if (nodeMatched) break;
-                }
-            }
-            finally
-            {
-                // Restore whatever LIBVA_DRIVER_NAME the host set (or unset, if it
-                // wasn't set at all) so we don't leak driver state into later ffmpeg
-                // invocations that don't go through GetInitFlags.
-                Environment.SetEnvironmentVariable("LIBVA_DRIVER_NAME", originalLibvaDriver);
-            }
-
-            if (await TestEncoderAsync("-hwaccel cuda", "hevc_nvenc"))
-            {
-                Log.Information("Auto-detect: NVIDIA NVENC available");
-                bool h264 = await TestEncoderAsync("-hwaccel cuda", "h264_nvenc");
-                bool av1  = await TestEncoderAsync("-hwaccel cuda", "av1_nvenc");
-                devices.Add(new HardwareDevice
-                {
-                    DeviceId           = "nvidia",
-                    DisplayName        = "NVIDIA NVENC",
-                    SupportedCodecs    = BuildSupportedCodecs(true, h264, av1),
-                    Encoders           = BuildNvidiaEncoders(true, h264, av1),
-                    DefaultConcurrency = DefaultConcurrencyFor("nvidia"),
-                    IsHardware         = true,
-                });
-            }
+            // Fallbacks for callers that hold no card: the first VAAPI/Quick Sync card's vainfo
+            // decode profiles (instead of the static Elkhart Lake baseline) and whether the
+            // first Intel card uses Quick Sync. Card-aware paths read the card itself.
+            var renderNodeDevice = devices.FirstOrDefault(d => d.Api is "vaapi" or "qsv");
+            if (renderNodeDevice?.DecodeCodecs is { Count: > 0 } decode)
+                _vaapiDecodeCodecs = new HashSet<string>(decode);
+            if (devices.FirstOrDefault(d => d.Vendor == "intel")?.Api == "qsv")
+                LinuxIntelUsesQsv = true;
         }
 
         // Always add a CPU device so the master has a fallback slot pool — every
@@ -6185,11 +6247,11 @@ public class TranscodingService
         if (!_devicesPinnedForTest)
             _detectedDevices = devices;
 
-        // Legacy primary: first hardware device, else "none". Preserves the
+        // Legacy primary: the vendor of the first hardware device, else "none". Preserves the
         // original auto-resolution semantics for callers that haven't yet
         // moved to the per-device API.
         var primary = devices.FirstOrDefault(d => d.IsHardware);
-        _detectedHardware = primary?.DeviceId ?? "none";
+        _detectedHardware = primary == null ? "none" : HardwareCards.VendorOf(primary);
 
         if (primary == null)
             Log.Information("Auto-detect: No hardware acceleration available, using software");
@@ -6197,181 +6259,146 @@ public class TranscodingService
         return _detectedHardware;
     }
 
-    private static List<string> BuildSupportedCodecs(bool h265, bool h264, bool av1)
-    {
-        var list = new List<string>();
-        if (h264) list.Add("h264");
-        if (h265) list.Add("h265");
-        if (av1)  list.Add("av1");
-        return list;
-    }
-
-    private static List<string> BuildNvidiaEncoders(bool h265, bool h264, bool av1)
-    {
-        var list = new List<string>();
-        if (h264) list.Add("h264_nvenc");
-        if (h265) list.Add("hevc_nvenc");
-        if (av1)  list.Add("av1_nvenc");
-        return list;
-    }
-
-    private static List<string> BuildIntelEncoders(bool h265, bool h264, bool av1, bool qsv)
-    {
-        var suffix = qsv ? "_qsv" : "_vaapi";
-        var list = new List<string>();
-        if (h264) list.Add("h264" + suffix);
-        if (h265) list.Add("hevc" + suffix);
-        if (av1)  list.Add("av1"  + suffix);
-        return list;
-    }
-
-    private static List<string> BuildAmdEncoders(bool h265, bool h264, bool av1, bool amf)
-    {
-        var suffix = amf ? "_amf" : "_vaapi";
-        var list = new List<string>();
-        if (h264) list.Add("h264" + suffix);
-        if (h265) list.Add("hevc" + suffix);
-        if (av1)  list.Add("av1"  + suffix);
-        return list;
-    }
-
-    private static List<string> BuildAppleEncoders(bool h265, bool h264)
-    {
-        var list = new List<string>();
-        if (h264) list.Add("h264_videotoolbox");
-        if (h265) list.Add("hevc_videotoolbox");
-        return list;
-    }
-
     /// <summary>
-    ///     Returns every <c>/dev/dri/renderD*</c> node sorted by the trailing index so
-    ///     iteration is deterministic — important for both reproducible probe order on
-    ///     hybrid systems and stable test expectations. Returns an empty array when the
-    ///     <c>/dev/dri</c> directory is missing (Windows, macOS, container without GPU
-    ///     passthrough).
+    ///     The real environment for <see cref="HardwareCardScanner"/>: this FFmpeg's encoder
+    ///     inventory (probes are skipped for encoders the build lacks), the probe runner, vainfo,
+    ///     and the host's <c>LIBVA_DRIVER_NAME</c>.
     /// </summary>
-    internal static string[] EnumerateRenderNodes()
+    private async Task<HardwareScanHost> CreateHardwareScanHostAsync(bool windows, bool macOs)
     {
-        if (!Directory.Exists("/dev/dri")) return Array.Empty<string>();
-        return Directory.GetFiles("/dev/dri", "renderD*")
-            .OrderBy(p =>
-            {
-                var name = Path.GetFileName(p);
-                return int.TryParse(name.AsSpan("renderD".Length), out var n) ? n : int.MaxValue;
-            })
-            .ToArray();
-    }
-
-    /// <summary>
-    ///     Maps a <c>/dev/dri/renderD*</c> node to a Snacks device family by reading its
-    ///     PCI vendor id from sysfs (<c>/sys/class/drm/{node}/device/vendor</c>):
-    ///     <c>0x1002</c>→<c>"amd"</c>, <c>0x8086</c>→<c>"intel"</c>, <c>0x10de</c>→<c>"nvidia"</c>.
-    ///     Returns <see langword="null"/> when the file is missing or the id is unrecognised —
-    ///     callers treat that as "probe the historical Intel/VAAPI path". This is what lets
-    ///     Linux detection register an AMD Radeon as <c>DeviceId="amd"</c> instead of
-    ///     mislabelling every VAAPI GPU as <c>"intel"</c> (which stranded AMD users with an
-    ///     explicit "AMD" preference — jobs stuck Pending forever).
-    /// </summary>
-    internal static string? ReadRenderNodeVendor(string nodePath)
-    {
+        HashSet<string> encoders;
         try
         {
-            var name = Path.GetFileName(nodePath);
-            var vendorFile = $"/sys/class/drm/{name}/device/vendor";
-            if (!File.Exists(vendorFile)) return null;
-            return File.ReadAllText(vendorFile).Trim().ToLowerInvariant() switch
-            {
-                "0x1002" => "amd",
-                "0x8086" => "intel",
-                "0x10de" => "nvidia",
-                _        => null,
-            };
+            encoders = (await _ffmpegCapabilities.GetVideoEncodersAsync())
+                .Select(e => e.Encoder)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
         }
-        catch
+        catch (Exception ex)
         {
-            return null;
+            Log.Warning($"Auto-detect: FFmpeg encoder inventory unavailable — probing every encoder: {ex.Message}");
+            encoders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        var hostDriver = Environment.GetEnvironmentVariable("LIBVA_DRIVER_NAME");
+        return new HardwareScanHost
+        {
+            IsWindows       = windows,
+            IsMacOS         = macOs,
+            Encoders        = encoders,
+            Probe           = RunEncoderProbeAsync,
+            Run             = RunFfmpegForStderrAsync,
+            Vainfo          = RunVainfoAsync,
+            HostLibvaDriver = string.IsNullOrWhiteSpace(hostDriver) ? null : hostDriver.Trim(),
+            // Rockchip MPP (experimental, Linux): used once its decode → RGA scale → encode probe passes.
+            IncludeRockchip = !windows && !macOs,
+            TempDirectory   = Path.GetTempPath(),
+            Info            = message => Log.Information(message),
+        };
+    }
+
+    /// <summary>
+    ///     Applies per-process environment overrides to a child process: a value sets the
+    ///     variable, null removes it. Keeps per-card state such as <c>LIBVA_DRIVER_NAME</c> out of
+    ///     this process's own environment, which every concurrent child would otherwise share.
+    /// </summary>
+    internal static void ApplyProcessEnvironment(ProcessStartInfo psi, IReadOnlyDictionary<string, string?>? environment)
+    {
+        if (environment == null) return;
+        foreach (var (name, value) in environment)
+        {
+            if (value == null) psi.Environment.Remove(name);
+            else psi.Environment[name] = value;
         }
     }
 
     /// <summary>
-    ///     Logs VAAPI diagnostic info (vainfo output) for troubleshooting. On hybrid
-    ///     systems with multiple render nodes, vainfo runs against the first node — the
-    ///     detection probe loop covers the rest.
+    ///     Runs FFmpeg once and returns its exit code and stderr (10 s limit; a timeout or a
+    ///     failure to start returns -1). Detection reads NVENC's GPU list and d3d11va's adapter
+    ///     line from it.
     /// </summary>
-    private async Task LogVaapiInfoAsync()
+    private async Task<(int ExitCode, string Stderr)> RunFfmpegForStderrAsync(string args, IReadOnlyDictionary<string, string?>? environment)
     {
-        // VAAPI is Linux-only — skip entirely on Windows and macOS
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ||
-            RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
-            return;
-
         try
         {
-            var renderNodes = EnumerateRenderNodes();
-            if (renderNodes.Length == 0)
+            var psi = new ProcessStartInfo(_ffmpegPath)
             {
-                Log.Information("Auto-detect: no /dev/dri/renderD* nodes found");
-                if (Directory.Exists("/dev/dri"))
-                {
-                    var entries = Directory.GetFileSystemEntries("/dev/dri");
-                    Log.Information($"Auto-detect: /dev/dri contents: {string.Join(", ", entries)}");
-                }
-                else
-                    Log.Information("Auto-detect: /dev/dri directory does not exist");
-                return;
-            }
-
-            Log.Information($"Auto-detect: render nodes found: {string.Join(", ", renderNodes)}");
-            var firstNode = renderNodes[0];
-
-            var psi = new ProcessStartInfo("vainfo")
-            {
-                Arguments = $"--display drm --device {firstNode}",
+                Arguments = args,
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 CreateNoWindow = true
             };
-            // Pick the VAAPI driver by the node's actual vendor so vainfo reports something
-            // useful on AMD too — forcing iHD (Intel) on a Radeon prints a driver-load error
-            // instead of the codec table. Honour an explicit host override first.
-            var defaultDriver = ReadRenderNodeVendor(firstNode) == "amd" ? "radeonsi" : "iHD";
-            psi.Environment["LIBVA_DRIVER_NAME"] = Environment.GetEnvironmentVariable("LIBVA_DRIVER_NAME") ?? defaultDriver;
+            ApplyProcessEnvironment(psi, environment);
 
             using var process = new Process { StartInfo = psi };
             process.Start();
-
-            // Start both reads BEFORE waiting — awaiting ReadToEndAsync first would
-            // only complete when the process exits, making the timeout unreachable
-            // (and risking a pipe-buffer deadlock between stdout and stderr).
-            var stdoutTask = process.StandardOutput.ReadToEndAsync();
+            // Start both reads before waiting — see RunEncoderProbeAsync.
             var stderrTask = process.StandardError.ReadToEndAsync();
-            await Task.WhenAny(process.WaitForExitAsync(), Task.Delay(5000));
+            _ = process.StandardOutput.ReadToEndAsync();
+            await Task.WhenAny(process.WaitForExitAsync(), Task.Delay(10000));
             if (!process.HasExited)
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
+                return (-1, "");
             }
-            var stdout = await stdoutTask;
-            var stderr = await stderrTask;
-
-            var output = !string.IsNullOrEmpty(stdout) ? stdout : stderr;
-            Log.Information($"Auto-detect vainfo ({firstNode}) output:\n{output.Substring(0, Math.Min(output.Length, 1000))}");
-
-            // Record the node's actual decode profiles so CanVaapiDecode reflects this
-            // GPU instead of the static Elkhart Lake baseline (which under-reports AV1
-            // decode on AMD RDNA2+/Intel DG2 and over-reports VP8 on radeonsi).
-            var decodeCodecs = ParseVaapiDecodeCodecs(output);
-            if (decodeCodecs.Count > 0)
-            {
-                _vaapiDecodeCodecs = decodeCodecs;
-                Log.Information($"Auto-detect: VAAPI decode support: {string.Join(", ", decodeCodecs.OrderBy(c => c))}");
-            }
+            return (process.ExitCode, await stderrTask);
         }
         catch (Exception ex)
         {
-            Log.Warning($"Auto-detect: vainfo failed: {ex.Message}");
+            Log.Information($"Auto-detect: ffmpeg failed to start: {ex.Message}");
+            return (-1, "");
         }
     }
+
+    /// <summary>
+    ///     Runs vainfo against one render node with the given VAAPI driver (empty: libva's own
+    ///     choice) and returns its output (stdout, else stderr). 5 s limit. Throws when vainfo
+    ///     can't start; detection logs that and carries on.
+    /// </summary>
+    private static async Task<string> RunVainfoAsync(string nodePath, string driver)
+    {
+        var psi = new ProcessStartInfo("vainfo")
+        {
+            Arguments = $"--display drm --device {nodePath}",
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        ApplyProcessEnvironment(psi, HardwareCardScanner.DriverEnvironment(driver));
+
+        using var process = new Process { StartInfo = psi };
+        process.Start();
+
+        // Start both reads BEFORE waiting — awaiting ReadToEndAsync first would
+        // only complete when the process exits, making the timeout unreachable
+        // (and risking a pipe-buffer deadlock between stdout and stderr).
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
+        await Task.WhenAny(process.WaitForExitAsync(), Task.Delay(5000));
+        if (!process.HasExited)
+        {
+            try { process.Kill(entireProcessTree: true); } catch { }
+        }
+        var stdout = await stdoutTask;
+        var stderr = await stderrTask;
+        return !string.IsNullOrEmpty(stdout) ? stdout : stderr;
+    }
+
+    /// <summary>
+    ///     Returns every <c>/dev/dri/renderD*</c> node sorted by the trailing index so
+    ///     iteration is deterministic. Returns an empty array when the <c>/dev/dri</c>
+    ///     directory is missing (Windows, macOS, container without GPU passthrough).
+    /// </summary>
+    internal static string[] EnumerateRenderNodes() => HardwareCardScanner.EnumerateRenderNodes("/dev/dri");
+
+    /// <summary>
+    ///     Maps a <c>/dev/dri/renderD*</c> node to a Snacks device family by reading its
+    ///     PCI vendor id from sysfs (<c>/sys/class/drm/{node}/device/vendor</c>):
+    ///     <c>0x1002</c>→<c>"amd"</c>, <c>0x8086</c>→<c>"intel"</c>, <c>0x10de</c>→<c>"nvidia"</c>.
+    ///     Returns <see langword="null"/> when the file is missing or the id is unrecognised.
+    /// </summary>
+    internal static string? ReadRenderNodeVendor(string nodePath) => HardwareCardScanner.ReadRenderNode("/sys", nodePath).Vendor;
 
     /// <summary>
     ///     Tests whether a hardware encoder is functional by running a minimal encode.
@@ -6379,11 +6406,12 @@ public class TranscodingService
     ///     a pass on any variant means the encoder is usable (the real encode negotiates
     ///     its own mode — see <see cref="CalibrateVaapiQualityAsync"/>).
     /// </summary>
-    private async Task<bool> TestEncoderAsync(string hwFlags, string encoder)
+    private async Task<bool> TestEncoderAsync(string hwFlags, string encoder, string encoderArgs = "",
+                                              IReadOnlyDictionary<string, string?>? environment = null)
     {
-        foreach (var (args, variant) in BuildEncoderProbeAttempts(hwFlags, encoder))
+        foreach (var (args, variant) in BuildEncoderProbeAttempts(hwFlags, encoder, encoderArgs))
         {
-            if (await RunEncoderProbeAsync(args, variant.Length == 0 ? encoder : $"{encoder} ({variant})"))
+            if (await RunEncoderProbeAsync(args, variant.Length == 0 ? encoder : $"{encoder} ({variant})", environment))
                 return true;
         }
         return false;
@@ -6413,8 +6441,11 @@ public class TranscodingService
     ///     driver defect class (LizardByte/Sunshine#5385) — so default-parameter init
     ///     alone can't be trusted to prove absence. <c>-qp_i/-qp_p</c> are H.264/HEVC
     ///     options; the AV1 attempt carries only the session flags.</para>
+    ///
+    ///     <para><paramref name="encoderArgs"/> are encoder options that pick the card
+    ///     (NVENC's <c>-gpu N</c>); they follow <c>-c:v</c> in every attempt.</para>
     /// </summary>
-    internal static (string args, string variant)[] BuildEncoderProbeAttempts(string hwFlags, string encoder)
+    internal static (string args, string variant)[] BuildEncoderProbeAttempts(string hwFlags, string encoder, string encoderArgs = "")
     {
         // Keep the generic probe tiny, but use a normal media resolution for AMF.
         // RDNA4 (RX 9070 XT / Adrenalin 26.7.1) accepts H.264 at 256x256 while
@@ -6422,12 +6453,16 @@ public class TranscodingService
         // AMF_OUT_OF_RANGE. That false negative registered the AMD device as
         // H.264-only even though a real 1080p hevc_amf encode worked. One 1080p
         // frame is still cheap while exercising a resolution every AMF codec is
-        // expected to support.
+        // expected to support. Rockchip MPP's minimum frame size isn't documented,
+        // so its probe uses an ordinary 720p frame.
         string source = encoder.Contains("amf", StringComparison.OrdinalIgnoreCase)
             ? "color=c=black:s=1920x1080:r=30:d=0.1"
+            : encoder.Contains("rkmpp", StringComparison.OrdinalIgnoreCase)
+            ? "color=c=black:s=1280x720:r=30:d=0.1"
             : "color=c=black:s=256x256:d=0.1";
+        string cardArgs = string.IsNullOrWhiteSpace(encoderArgs) ? "" : encoderArgs.Trim() + " ";
         string Args(string vf, string extra) =>
-            $"-y {hwFlags} -f lavfi -i {source} {vf} -c:v {encoder} {extra} -frames:v 1 -f null -";
+            $"-y {hwFlags} -f lavfi -i {source} {vf} -c:v {encoder} {cardArgs}{extra} -frames:v 1 -f null -";
 
         if (encoder.Contains("vaapi"))
         {
@@ -6457,9 +6492,10 @@ public class TranscodingService
 
     /// <summary>
     ///     Runs a single encoder probe attempt. <paramref name="label"/> is the encoder
-    ///     name plus the probe variant, used only for log output.
+    ///     name plus the probe variant, used only for log output. <paramref name="environment"/>
+    ///     overrides variables for this process only (detection's per-card <c>LIBVA_DRIVER_NAME</c>).
     /// </summary>
-    private async Task<bool> RunEncoderProbeAsync(string args, string label)
+    private async Task<bool> RunEncoderProbeAsync(string args, string label, IReadOnlyDictionary<string, string?>? environment = null)
     {
         try
         {
@@ -6471,6 +6507,7 @@ public class TranscodingService
                 RedirectStandardError = true,
                 CreateNoWindow = true
             };
+            ApplyProcessEnvironment(psi, environment);
 
             using var process = new Process { StartInfo = psi };
             process.Start();
@@ -6527,10 +6564,12 @@ public class TranscodingService
             options.HardwareAcceleration = await DetectHardwareAccelerationAsync();
         }
 
-        if (options.HardwareDevicePath == null
-            && !string.Equals(options.HardwareAcceleration, "none", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(options.HardwareAcceleration, "none", StringComparison.OrdinalIgnoreCase))
         {
-            options.HardwareDevicePath = GetDevicePathForDeviceId(options.HardwareAcceleration);
+            // An unpinned job runs on the first card of the resolved vendor.
+            var card = string.IsNullOrEmpty(options.HardwareCardId) ? GetDetectedDevice(options.HardwareAcceleration) : null;
+            if (card != null && HardwareCards.IsCardId(card.DeviceId)) options.HardwareCardId = card.DeviceId;
+            options.HardwareDevicePath ??= GetDevicePathForDeviceId(options.HardwareCardId ?? options.HardwareAcceleration);
         }
     }
 
@@ -6714,6 +6753,46 @@ public class TranscodingService
     }
 
     /// <summary>
+    ///     Card-aware pure overload: the job's card decides the render node, Linux Quick Sync
+    ///     versus VAAPI (<see cref="HardwareDevice.Api"/>), and — when several cards of a vendor
+    ///     exist — the index: <c>-hwaccel_device N</c> for NVIDIA, <c>-qsv_device N</c> (or a
+    ///     <c>child_device=N</c> Quick Sync device for software decode) for a Windows Intel
+    ///     adapter. A card of another vendor than <paramref name="hardwareAcceleration"/> is
+    ///     ignored; without a card the flags are the single-device ones above, using
+    ///     <paramref name="devicePath"/> and <see cref="LinuxIntelUsesQsv"/>.
+    /// </summary>
+    internal static string GetInitFlags(string hardwareAcceleration, HardwareDevice? card, bool isWindows, bool hwDecode, string? devicePath = null)
+    {
+        var vendor = (hardwareAcceleration ?? "").ToLowerInvariant();
+        if (card != null && !string.Equals(HardwareCards.VendorOf(card), vendor, StringComparison.Ordinal)) card = null;
+
+        if (card is { ExplicitIndex: true, Index: int index })
+        {
+            if (vendor == "nvidia")
+                return $"-y -hwaccel cuda -hwaccel_device {index}";
+            if (vendor == "intel" && isWindows)
+                return hwDecode
+                    ? $"-y -hwaccel qsv -hwaccel_output_format qsv -qsv_device {index}"
+                    : $"-y -init_hw_device qsv=hw:hw_any,child_device={index} -filter_hw_device hw";
+        }
+
+        bool linuxIntelQsv = card != null ? card.Api == "qsv" : LinuxIntelUsesQsv;
+        return GetInitFlags(hardwareAcceleration ?? "", card?.DevicePath ?? devicePath, isWindows, linuxIntelQsv, hwDecode);
+    }
+
+    /// <summary>
+    ///     Encoder options that put <paramref name="encoder"/> on the job's card, emitted right
+    ///     after <c>-c:v</c>: NVENC's <c>-gpu N</c> when several NVIDIA GPUs exist (or the card
+    ///     isn't GPU 0). Empty otherwise — a single card keeps its exact old command line.
+    /// </summary>
+    internal static string GetEncoderDeviceArgs(string encoder, HardwareDevice? card) =>
+        card is { ExplicitIndex: true, Index: int index }
+        && encoder.EndsWith("_nvenc", StringComparison.OrdinalIgnoreCase)
+        && string.Equals(HardwareCards.VendorOf(card), "nvidia", StringComparison.Ordinal)
+            ? $"-gpu {index} "
+            : "";
+
+    /// <summary>
     ///     Returns the explicit NVDEC (cuvid) input decoder flag for the given source codec, or
     ///     <see cref="string.Empty"/> when none applies. Forces NVDEC instead of relying on
     ///     <c>-hwaccel cuda</c>'s auto-attach, which silently falls back to a software decoder
@@ -6769,10 +6848,11 @@ public class TranscodingService
         // entry points aren't, and a non-matching codec string silently falls through
         // to passing the raw value to ffmpeg.
         var encoder = options.Encoder ?? "";
-        bool isAv1  = encoder.Contains("av1", StringComparison.OrdinalIgnoreCase)
-                   || encoder.Contains("svt", StringComparison.OrdinalIgnoreCase);
-        bool isH265 = !isAv1 && encoder.Contains("265", StringComparison.OrdinalIgnoreCase);
-        bool isH264 = !isAv1 && encoder.Contains("264", StringComparison.OrdinalIgnoreCase);
+        // Named families only (hevc_* included): a name that names no codec stays as given.
+        var family  = VideoEncoderRegistry.EncoderCodec(encoder);
+        bool isAv1  = family == "av1";
+        bool isH265 = family == "h265";
+        bool isH264 = family == "h264";
         bool intelUsesQsv = isWindows || linuxIntelQsv;
 
         return options.HardwareAcceleration.ToLower() switch
@@ -6802,6 +6882,11 @@ public class TranscodingService
             "apple" when isAv1 => "libsvtav1",
             "apple" when isH265 => "hevc_videotoolbox",
             "apple" when isH264 => "h264_videotoolbox",
+            // Rockchip MPP (experimental): H.264 + HEVC, 8-bit. No Rockchip SoC encodes
+            // AV1, so AV1 stays on SVT-AV1 (the scheduler never sends AV1 to the card).
+            "rockchip" when isAv1 => "libsvtav1",
+            "rockchip" when isH265 => "hevc_rkmpp",
+            "rockchip" when isH264 => "h264_rkmpp",
             _ => encoder
         };
     }
@@ -6961,9 +7046,10 @@ public class TranscodingService
             samples.Add((FormatSeekTime(seekSeconds), sampleDuration));
         }
 
-        bool canHwDecode = CanVaapiDecode(workItem.Probe);
-        string initFlags = GetInitFlags(options.HardwareAcceleration, options.HardwareDevicePath, canHwDecode);
-        string encoder = GetEncoder(options);
+        bool canHwDecode = CanVaapiDecode(workItem.Probe, CardDecodeCodecs(options));
+        string initFlags = CardInitFlags(options.HardwareAcceleration, options, canHwDecode);
+        string encoder = CardEncoder(options);
+        var cardEnvironment = CardEnvironment(CardFor(options));
         var scale = VaapiQualityScale.For(encoder);
         int gop = ComputeGop(workItem);
         // Use p010 for 10-bit content, nv12 for 8-bit
@@ -6995,7 +7081,7 @@ public class TranscodingService
                 bool sampleFailed = false;
                 foreach (var (seekTime, duration) in samples)
                 {
-                    long kbps = await RunTestEncodeAsync(inputPath, initFlags, encoder, hwFilter, lpFlag, currentQp, seekTime, duration, gop);
+                    long kbps = await RunTestEncodeAsync(inputPath, initFlags, encoder, hwFilter, lpFlag, currentQp, seekTime, duration, gop, cardEnvironment);
                     if (kbps <= 0)
                     {
                         sampleFailed = true;
@@ -7246,7 +7332,8 @@ public class TranscodingService
     ///     Runs a short test encode to measure the actual output bitrate for a given VAAPI QP value.
     ///     Returns the measured bitrate in kbps, or 0 if the encode produced no output.
     /// </summary>
-    private async Task<long> RunTestEncodeAsync(string inputPath, string initFlags, string encoder, string hwFilter, string lpFlag, int qp, string seekTime, int duration, int gop)
+    private async Task<long> RunTestEncodeAsync(string inputPath, string initFlags, string encoder, string hwFilter, string lpFlag, int qp, string seekTime, int duration, int gop,
+                                                IReadOnlyDictionary<string, string?>? environment = null)
     {
         // Same -g as the real encode — GOP length changes the measured bitrate.
         var command = new FfmpegArgumentList()
@@ -7268,6 +7355,7 @@ public class TranscodingService
                 CreateNoWindow = true
             };
             command.ApplyTo(psi);
+            ApplyProcessEnvironment(psi, environment);
 
             using var process = new Process { StartInfo = psi };
             process.Start();
@@ -7334,7 +7422,7 @@ public class TranscodingService
             options.HardwareAcceleration.Equals("nvidia", StringComparison.OrdinalIgnoreCase) ||
             options.HardwareAcceleration.Equals("apple", StringComparison.OrdinalIgnoreCase);
         string initFlags = hwDecodeSafeForCropdetect
-            ? GetInitFlags(options.HardwareAcceleration, options.HardwareDevicePath) + " "
+            ? CardInitFlags(options.HardwareAcceleration, options) + " "
             : "";
         var command = new FfmpegArgumentList()
             .AddLegacyFragment($"{initFlags}-ss {startTime}")
@@ -7391,10 +7479,13 @@ public class TranscodingService
         return $"crop={mostCommonCrop}";
     }
 
-    private Task RunFfmpegAsync(string command, WorkItem workItem, CancellationToken cancellationToken = default) =>
-        RunFfmpegAsync(new FfmpegArgumentList().AddLegacyFragment(command), workItem, cancellationToken);
+    private Task RunFfmpegAsync(string command, WorkItem workItem, CancellationToken cancellationToken = default,
+                                IReadOnlyDictionary<string, string?>? environment = null) =>
+        RunFfmpegAsync(new FfmpegArgumentList().AddLegacyFragment(command), workItem, cancellationToken, environment);
 
-    private async Task RunFfmpegAsync(FfmpegArgumentList command, WorkItem workItem, CancellationToken cancellationToken = default)
+    /// <param name="environment"> Variables for this ffmpeg only (the card's <c>LIBVA_DRIVER_NAME</c>); null value removes one. </param>
+    internal async Task RunFfmpegAsync(FfmpegArgumentList command, WorkItem workItem, CancellationToken cancellationToken = default,
+                                       IReadOnlyDictionary<string, string?>? environment = null)
     {
         // On Linux, FFmpeg's stderr switches to block-buffered when piped, which delays
         // progress reporting for minutes. Wrap with stdbuf to force line buffering.
@@ -7413,6 +7504,7 @@ public class TranscodingService
             processStartInfo.ArgumentList.Add(_ffmpegPath);
         }
         command.ApplyTo(processStartInfo);
+        ApplyProcessEnvironment(processStartInfo, environment);
 
         var process = new Process { StartInfo = processStartInfo };
         // Publish the process under the work item's ID so cancel/stop can
@@ -7430,6 +7522,8 @@ public class TranscodingService
         const int stallTimeoutSeconds = 300;
 
         process.Start();
+        IDisposable? priorityScope = null;
+        try { priorityScope = _batchPriority.Track(process); } catch { /* scheduling only: never fails an encode */ }
 
         // Read stderr manually — FFmpeg uses \r for progress lines which
         // BeginErrorReadLine() doesn't split on Linux .NET
@@ -7572,6 +7666,7 @@ public class TranscodingService
             {
                 if (_activeLocalJobs.TryGetValue(workItem.Id, out var slot)) slot.Process = null;
             }
+            try { priorityScope?.Dispose(); } catch { }
             process.Dispose();
         }
 
@@ -7630,12 +7725,16 @@ public class TranscodingService
             reason.Contains("Function not implemented", StringComparison.OrdinalIgnoreCase));
 
         bool isHwEncoder = !options.HardwareAcceleration.Equals("none", StringComparison.OrdinalIgnoreCase);
+        // Rockchip MPP has no optional encoder flags (conservative mode would replay the same
+        // command), and its decode/RGA errors aren't known text: any failure of an attempt
+        // that still decoded through MPP retries in software below.
+        bool isRkmpp = workItem.VideoEncoderName?.EndsWith("_rkmpp", StringComparison.Ordinal) == true;
 
         // Retry 1: Hardware encoder rejected a feature flag (older NVENC silicon missing
         // Temporal AQ, QSV iGPUs missing oneVPL lookahead). Try this BEFORE stripping
         // subtitles — the failure has nothing to do with the sub streams, and stripping
         // them would drop the cached OCR tracks from the final output for no reason.
-        if (isEncoderFeatureError && isHwEncoder && !conservativeHwFlagsTried)
+        if (isEncoderFeatureError && isHwEncoder && !isRkmpp && !conservativeHwFlagsTried)
         {
             await LogAsync(workItem.Id, "Retrying with conservative hardware encoder flags...");
             workItem.Progress = 0;
@@ -7677,11 +7776,13 @@ public class TranscodingService
         bool isWindowsQsv = RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
             && options.HardwareAcceleration.Equals("intel", StringComparison.OrdinalIgnoreCase);
 
-        if (isHwaccelError && (isVaapi || isNvidia || isWindowsQsv) && !swDecodeWasForced)
+        if (((isHwaccelError && (isVaapi || isNvidia || isWindowsQsv)) || isRkmpp) && !swDecodeWasForced)
         {
             await LogAsync(workItem.Id,
                 isNvidia
                     ? "Retrying without explicit NVDEC decoder (falling back to -hwaccel cuda auto-attach)..."
+                    : isRkmpp
+                    ? "Retrying with software decode + Rockchip MPP encode..."
                     : "Retrying with software decode + hardware encode...");
             workItem.Progress = 0;
             await _hubContext.Clients.All.SendAsync("WorkItemUpdated", workItem);
@@ -7750,6 +7851,7 @@ public class TranscodingService
             bool isAv1Target = string.Equals(options.Codec, "av1", StringComparison.OrdinalIgnoreCase);
             options.Encoder = isAv1Target ? "libsvtav1" : GetSoftwareFallbackEncoder(options);
             options.HardwareAcceleration = "none";
+            options.HardwareCardId = null;
             await ConvertVideoAsync(workItem, options,
                 stripSubtitles: false,
                 cachedOcrSrts: cachedOcrSrts,
@@ -8024,18 +8126,7 @@ public class TranscodingService
     ///     has finished its initial probe.
     /// </summary>
     public List<HardwareDevice> GetDetectedDevices() =>
-        _detectedDevices?.Select(d => CloneHardwareDevice(d)).ToList() ?? new();
-
-    private static HardwareDevice CloneHardwareDevice(HardwareDevice src) => new()
-    {
-        DeviceId           = src.DeviceId,
-        DisplayName        = src.DisplayName,
-        SupportedCodecs    = new List<string>(src.SupportedCodecs),
-        Encoders           = new List<string>(src.Encoders),
-        DefaultConcurrency = src.DefaultConcurrency,
-        IsHardware         = src.IsHardware,
-        DevicePath         = src.DevicePath,
-    };
+        _detectedDevices?.Select(d => d.Clone()).ToList() ?? new();
 
     /// <summary>
     ///     Returns the locally detected <see cref="HardwareDevice.DevicePath"/> for the
@@ -8044,12 +8135,86 @@ public class TranscodingService
     ///     sites stamp the result onto <see cref="EncoderOptions.HardwareDevicePath"/>
     ///     so per-job ffmpeg invocations target the same render node detection picked.
     /// </summary>
-    public string? GetDevicePathForDeviceId(string deviceId)
+    public string? GetDevicePathForDeviceId(string deviceId) => GetDetectedDevice(deviceId)?.DevicePath;
+
+    /// <summary>
+    ///     A copy of the detected device <paramref name="deviceId"/> names: that device, else —
+    ///     for a bare vendor id such as <c>intel</c> — the first card of that vendor. Null when
+    ///     detection hasn't finished or nothing matches.
+    /// </summary>
+    public HardwareDevice? GetDetectedDevice(string? deviceId)
     {
-        if (_detectedDevices == null) return null;
-        var match = _detectedDevices.FirstOrDefault(d =>
-            string.Equals(d.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase));
-        return match?.DevicePath;
+        var devices = _detectedDevices;
+        if (devices == null || string.IsNullOrEmpty(deviceId)) return null;
+        var match = devices.FirstOrDefault(d => string.Equals(d.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
+                 ?? devices.FirstOrDefault(d => HardwareCards.IsCardId(d.DeviceId)
+                                                && string.Equals(HardwareCards.VendorOf(d), deviceId, StringComparison.OrdinalIgnoreCase));
+        return match?.Clone();
+    }
+
+    /// <summary>
+    ///     The card this job runs on when it still runs on that card's vendor
+    ///     (<paramref name="hardwareAcceleration"/>, default the job's own); null after a
+    ///     software fallback or when the job holds no card.
+    /// </summary>
+    private HardwareDevice? CardFor(EncoderOptions options, string? hardwareAcceleration = null)
+    {
+        if (string.IsNullOrEmpty(options.HardwareCardId)) return null;
+        var card = GetDetectedDevice(options.HardwareCardId);
+        var vendor = hardwareAcceleration ?? options.HardwareAcceleration;
+        return card != null && string.Equals(HardwareCards.VendorOf(card), vendor, StringComparison.OrdinalIgnoreCase) ? card : null;
+    }
+
+    /// <summary> Init flags for this job's card (see the card-aware <see cref="GetInitFlags(string, HardwareDevice?, bool, bool, string?)"/>). </summary>
+    private string CardInitFlags(string hardwareAcceleration, EncoderOptions options, bool hwDecode = true) =>
+        GetInitFlags(hardwareAcceleration, CardFor(options, hardwareAcceleration),
+                     RuntimeInformation.IsOSPlatform(OSPlatform.Windows), hwDecode, options.HardwareDevicePath);
+
+    /// <summary> The encoder for this job's card: per-card Quick Sync/VAAPI on Linux. </summary>
+    private string CardEncoder(EncoderOptions options) =>
+        GetEncoder(options, RuntimeInformation.IsOSPlatform(OSPlatform.Windows),
+                   CardFor(options) is { } card ? card.Api == "qsv" : LinuxIntelUsesQsv);
+
+    /// <summary> Source codecs this job's card decodes (vainfo), else the first VAAPI card's. </summary>
+    private HashSet<string>? CardDecodeCodecs(EncoderOptions options) =>
+        CardFor(options)?.DecodeCodecs is { Count: > 0 } decode ? new HashSet<string>(decode) : _vaapiDecodeCodecs;
+
+    /// <summary>
+    ///     Child-process environment for a card: <c>LIBVA_DRIVER_NAME</c> = the driver its
+    ///     VAAPI/Quick Sync probe passed with (removed when it passed with libva's own choice), so
+    ///     concurrent Intel and AMD jobs each load their own driver and a host-wide value can't
+    ///     break the other card. Null for every other card.
+    /// </summary>
+    internal static IReadOnlyDictionary<string, string?>? CardEnvironment(HardwareDevice? card) =>
+        card is { Api: "vaapi" or "qsv", VaapiDriver: { } driver } ? HardwareCardScanner.DriverEnvironment(driver) : null;
+
+    /// <summary>
+    ///     Probes <paramref name="encoder"/> on this job's card: its init flags, its encoder options and its environment.
+    ///     Rockchip MPP is probed without hardware decode — the probe's input is a lavfi frame.
+    /// </summary>
+    private Task<bool> TestEncoderOnCardAsync(string hardwareAcceleration, EncoderOptions options, string encoder)
+    {
+        var card = CardFor(options, hardwareAcceleration);
+        bool hwDecode = !encoder.EndsWith("_rkmpp", StringComparison.OrdinalIgnoreCase);
+        return TestEncoderAsync(CardInitFlags(hardwareAcceleration, options, hwDecode), encoder,
+                                GetEncoderDeviceArgs(encoder, card), CardEnvironment(card));
+    }
+
+    /// <summary>
+    ///     Rockchip MPP encodes 8-bit only: an HDR source with tone mapping off goes to the CPU's
+    ///     encoder (libx265 keeps HDR10) instead of losing its HDR. The scheduler already keeps such
+    ///     jobs off Rockchip cards; this covers a master that predates that rule. An exact encoder the
+    ///     user pinned is left alone.
+    /// </summary>
+    private async Task<(string Encoder, string HardwareAcceleration)> KeepHdrOffEightBitEncoderAsync(
+        WorkItem workItem, EncoderOptions options, string? exactEncoder, string encoder, string hardwareAcceleration)
+    {
+        if (!encoder.EndsWith("_rkmpp", StringComparison.OrdinalIgnoreCase) || !string.IsNullOrWhiteSpace(exactEncoder)
+            || options.TonemapHdrToSdr || workItem.Probe == null || !FfprobeService.IsHdr(workItem.Probe))
+            return (encoder, hardwareAcceleration);
+        var software = GetSoftwareFallbackEncoder(options);
+        await LogAsync(workItem.Id, $"HDR source with tone mapping off: {software} keeps its HDR10 ({encoder} encodes 8-bit only).");
+        return (software, "none");
     }
 
     /// <summary>
@@ -8342,6 +8507,9 @@ public class TranscodingService
     /// <returns> The next claimable pending <see cref="WorkItem"/>, or <see langword="null"/>. </returns>
     public WorkItem? ClaimForRemoteDispatch(Func<WorkItem, bool>? filter = null)
     {
+        // Winding down for an update: nothing is handed to a worker (the queue keeps every item for after the restart).
+        if (_updateHold?.IsActive == true) return null;
+
         // Purge claims whose holder died without releasing.
         var cutoff = DateTime.UtcNow - DispatchClaimTtl;
         foreach (var stale in _dispatchClaims.Where(kv => kv.Value < cutoff).Select(kv => kv.Key).ToList())
@@ -8659,6 +8827,9 @@ public class TranscodingService
     /// </summary>
     private async Task HandleOutputPlacement(string outputPath, WorkItem workItem, EncoderOptions options)
     {
+        // Every placement (local, cluster, music) meets here, before the original is touched.
+        await EnsureOutputIsSaneAsync(outputPath, workItem, options);
+
         // Music has its own output-directory and delete-original settings; the video ones
         // below must never decide where an audio file lands or whether its source survives.
         if (workItem.Kind == MediaKind.Music)
@@ -8683,7 +8854,7 @@ public class TranscodingService
                     string finalSnacksPath = Path.Combine(options.OutputDirectory, Path.GetFileName(outputPath));
                     await LogAsync(workItem.Id, $"Moving to output directory: {outputPath} -> {finalSnacksPath}");
                     await _fileService.FileMoveAsync(outputPath, finalSnacksPath, log);
-                    await MoveSidecarsAlongsideAsync(outputPath, finalSnacksPath, workItem);
+                    await MoveSidecarsAlongsideAsync(outputPath, finalSnacksPath, workItem, options.SkipExistingSidecars);
                     outputPath = finalSnacksPath;
                 }
 
@@ -8694,7 +8865,7 @@ public class TranscodingService
                     string originalDir = _fileService.GetDirectory(workItem.Path);
                     string cleanName = Path.GetFileNameWithoutExtension(outputPath).Replace(" [snacks]", "") + Path.GetExtension(outputPath);
                     string finalPath = Path.Combine(originalDir, cleanName);
-                    await ReplaceOriginalAsync(outputPath, finalPath, workItem, log);
+                    await ReplaceOriginalAsync(outputPath, finalPath, workItem, log, options.SkipExistingSidecars);
                 }
                 else
                 {
@@ -8702,6 +8873,9 @@ public class TranscodingService
                         $"Original kept at: {workItem.Path}");
                     await LogAsync(workItem.Id,
                         $"Transcoded file at: {outputPath}");
+                    string producedPath = outputPath;
+                    RaiseFileEvent(e => e.OutputProduced(workItem.Path, producedPath));
+                    NotifyFilePlaced(workItem, producedPath, FileReplacedNotice.Written);
                 }
             }
             else
@@ -8718,7 +8892,7 @@ public class TranscodingService
                     await LogAsync(workItem.Id, "Replacing original with transcoded version");
                     string cleanName = Path.GetFileNameWithoutExtension(outputPath).Replace(" [snacks]", "") + Path.GetExtension(outputPath);
                     string finalPath = Path.Combine(originalDir, cleanName);
-                    await ReplaceOriginalAsync(outputPath, finalPath, workItem, log);
+                    await ReplaceOriginalAsync(outputPath, finalPath, workItem, log, options.SkipExistingSidecars);
                 }
                 else
                 {
@@ -8730,7 +8904,7 @@ public class TranscodingService
                         string finalPath = Path.Combine(originalDir, Path.GetFileName(outputPath));
                         await LogAsync(workItem.Id, $"Moving encoded output: {outputPath} -> {finalPath}");
                         await _fileService.FileMoveAsync(outputPath, finalPath, log);
-                        await MoveSidecarsAlongsideAsync(outputPath, finalPath, workItem);
+                        await MoveSidecarsAlongsideAsync(outputPath, finalPath, workItem, options.SkipExistingSidecars);
                         outputPath = finalPath;
                     }
 
@@ -8738,6 +8912,9 @@ public class TranscodingService
                         $"Original kept at: {workItem.Path}");
                     await LogAsync(workItem.Id,
                         $"Transcoded file at: {outputPath}");
+                    string producedPath = outputPath;
+                    RaiseFileEvent(e => e.OutputProduced(workItem.Path, producedPath));
+                    NotifyFilePlaced(workItem, producedPath, FileReplacedNotice.Written);
                 }
             }
         }
@@ -8750,6 +8927,149 @@ public class TranscodingService
             string suffix = ex.InnerException != null ? $" -> {ex.InnerException.Message}" : "";
             await LogAsync(workItem.Id, $"Error handling output placement [{ex.GetType().Name}]: {ex.Message}{suffix}");
             throw;
+        }
+    }
+
+    /// <summary> An output the sanity guard refused; the job fails with this message and the original is untouched. </summary>
+    internal sealed class OutputRejectedException(string message) : Exception(message);
+
+    /// <summary>
+    ///     The output sanity guard (<see cref="EncoderOptions.CheckOutputDuration"/>,
+    ///     <see cref="EncoderOptions.CheckOutputSize"/>), run on the master before an output replaces
+    ///     or joins its source. On failure the output and its sidecars are deleted, the original is
+    ///     left as it is, and <see cref="OutputRejectedException"/> fails the job with the reason.
+    /// </summary>
+    private async Task EnsureOutputIsSaneAsync(string outputPath, WorkItem workItem, EncoderOptions options)
+    {
+        if (!options.CheckOutputDuration && !options.CheckOutputSize) return;
+
+        long outputBytes = new FileInfo(outputPath).Length;
+        double? sourceSeconds = null, outputSeconds = null;
+        bool blackTail = false;
+        if (options.CheckOutputDuration)
+        {
+            ProbeResult outputProbe;
+            try { outputProbe = await _ffprobeService.ProbeAsync(outputPath); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { outputProbe = new ProbeResult(); }
+            if (workItem.Kind == MediaKind.Music)
+            {
+                sourceSeconds = workItem.Length > 0 ? workItem.Length : null;
+                outputSeconds = FormatSeconds(outputProbe);
+            }
+            else
+            {
+                // A job recovered after a restart may have no probe; the start time it supplies matters
+                // for sources whose timestamps do not start at 0 (MPEG-TS).
+                var sourceProbe = workItem.Probe;
+                if (sourceProbe == null)
+                {
+                    try { sourceProbe = await _ffprobeService.ProbeAsync(workItem.Path); }
+                    catch (Exception ex) when (ex is not OperationCanceledException) { sourceProbe = null; }
+                }
+                sourceSeconds = await VideoPlayLengthAsync(_ffprobeService, workItem.Path, sourceProbe);
+                outputSeconds = await VideoPlayLengthAsync(_ffprobeService, outputPath, outputProbe);
+            }
+
+            // Same allowance as the encode-time truncation check: a shorter output whose missing
+            // stretch is black/blank in the source captured all the real content.
+            if (workItem.Kind != MediaKind.Music
+                && sourceSeconds is { } src && outputSeconds is { } outLen && outLen < src
+                && OutputDurationProblem(src, outLen) != null)
+                blackTail = await _ffprobeService.IsTailMostlyBlackAsync(workItem.Path, outLen, src);
+        }
+
+        var problem = OutputSanityProblem(options, sourceSeconds, outputSeconds, workItem.Size, outputBytes, blackTail);
+        if (problem == null)
+        {
+            if (options.CheckOutputDuration && sourceSeconds is not > 0)
+                await LogAsync(workItem.Id, "Output check: the source's duration could not be read, so the output's duration was not compared.");
+            if (blackTail)
+                await LogAsync(workItem.Id, "Output check: shorter than the source, but the missing tail is black/blank — accepted.");
+            return;
+        }
+
+        await LogAsync(workItem.Id, $"Output rejected: {problem}. The original is kept and the output is deleted.");
+        try { await _fileService.FileDeleteAsync(outputPath); }
+        catch (Exception ex) { await LogAsync(workItem.Id, $"Could not delete the rejected output: {ex.Message}"); }
+        DeleteSidecarsOf(outputPath);
+        throw new OutputRejectedException($"Output rejected: {problem}");
+    }
+
+    /// <summary>
+    ///     Why an output fails the sanity guard, or <see langword="null"/> when it passes. Duration
+    ///     (when <see cref="EncoderOptions.CheckOutputDuration"/>): within 0.5% of the source, at least
+    ///     ±2 s; an unknown source duration is not checked, an unreadable output duration fails, and a
+    ///     shorter output with a black source tail passes. Size (when <see cref="EncoderOptions.CheckOutputSize"/>):
+    ///     between <see cref="EncoderOptions.MinOutputSizePercent"/> and <see cref="EncoderOptions.MaxOutputSizePercent"/>
+    ///     of the source.
+    /// </summary>
+    internal static string? OutputSanityProblem(
+        EncoderOptions options, double? sourceSeconds, double? outputSeconds, long sourceBytes, long outputBytes, bool blackTail = false)
+    {
+        if (options.CheckOutputDuration && sourceSeconds is > 0)
+        {
+            if (outputSeconds is not > 0)
+                return "the output's duration could not be read";
+            var durationProblem = OutputDurationProblem(sourceSeconds.Value, outputSeconds.Value);
+            if (durationProblem != null && !(blackTail && outputSeconds < sourceSeconds))
+                return durationProblem;
+        }
+
+        if (options.CheckOutputSize && sourceBytes > 0)
+        {
+            double percent = outputBytes * 100.0 / sourceBytes;
+            if (options.MinOutputSizePercent > 0 && percent < options.MinOutputSizePercent)
+                return $"the output is {percent.ToString("0.#", CultureInfo.InvariantCulture)}% of the source's size, below the {options.MinOutputSizePercent}% minimum";
+            if (options.MaxOutputSizePercent > 0 && percent > options.MaxOutputSizePercent)
+                return $"the output is {percent.ToString("0.#", CultureInfo.InvariantCulture)}% of the source's size, above the {options.MaxOutputSizePercent}% maximum";
+        }
+        return null;
+    }
+
+    /// <summary> The duration rule alone: a difference above max(2 s, 0.5% of the source) is a problem. </summary>
+    internal static string? OutputDurationProblem(double sourceSeconds, double outputSeconds)
+    {
+        double tolerance = Math.Max(2.0, sourceSeconds * 0.005);
+        double difference = outputSeconds - sourceSeconds;
+        if (Math.Abs(difference) <= tolerance) return null;
+        return string.Create(CultureInfo.InvariantCulture,
+            $"its duration is {outputSeconds:0.##} s against the source's {sourceSeconds:0.##} s ({(difference < 0 ? "" : "+")}{difference:0.##} s; allowed ±{tolerance:0.##} s)");
+    }
+
+    /// <summary>
+    ///     How long the first video stream plays: the end of its last packets minus its start time,
+    ///     so a source that starts at a non-zero timestamp (MPEG-TS) compares with an output that starts at 0.
+    /// </summary>
+    internal static async Task<double?> VideoPlayLengthAsync(FfprobeService ffprobe, string path, ProbeResult? probe)
+    {
+        double end = await ffprobe.GetAccurateVideoDurationAsync(path, probe);
+        if (end <= 0) return null;
+        var start = probe?.Streams?.FirstOrDefault(s => s.CodecType == "video")?.StartTime;
+        double startSeconds = double.TryParse(start, NumberStyles.Float, CultureInfo.InvariantCulture, out var s0) && s0 > 0 ? s0 : 0;
+        return end - startSeconds > 0 ? end - startSeconds : end;
+    }
+
+    /// <summary> The container duration in seconds, or <see langword="null"/> when it is missing. </summary>
+    private static double? FormatSeconds(ProbeResult probe) =>
+        double.TryParse(probe.Format?.Duration, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) && seconds > 0
+            ? seconds
+            : null;
+
+    /// <summary> Deletes the sidecar subtitles written beside <paramref name="mainPath"/> (<c>{base}.*.srt|ass|vtt</c>). </summary>
+    private static void DeleteSidecarsOf(string mainPath)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(mainPath);
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+            var baseName = Path.GetFileNameWithoutExtension(mainPath);
+            foreach (var file in Directory.EnumerateFiles(dir, baseName + ".*"))
+                if (Path.GetExtension(file).ToLowerInvariant() is ".srt" or ".ass" or ".vtt")
+                    File.Delete(file);
+        }
+        catch
+        {
+            // Best effort: an orphaned sidecar is harmless next to a failed job.
         }
     }
 
@@ -8792,6 +9112,8 @@ public class TranscodingService
             }
             await LogAsync(workItem.Id, $"Original kept at: {workItem.Path}");
             await LogAsync(workItem.Id, $"Transcoded file at: {keptPath}");
+            RaiseFileEvent(e => e.OutputProduced(workItem.Path, keptPath));
+            NotifyFilePlaced(workItem, keptPath, FileReplacedNotice.Written);
         }
         catch (Exception ex)
         {
@@ -8809,12 +9131,17 @@ public class TranscodingService
     ///     (disk full, cross-volume copy, AV lock) after the delete left no original
     ///     and no correctly-placed encode.
     /// </summary>
-    private async Task ReplaceOriginalAsync(string outputPath, string finalPath, WorkItem workItem, Func<string, Task> log)
+    private async Task ReplaceOriginalAsync(string outputPath, string finalPath, WorkItem workItem, Func<string, Task> log,
+                                            bool keepExistingSidecars = false)
     {
         string backupPath = workItem.Path + ".snacks.bak";
         // A stale .bak from a previous crashed run would block the park rename.
         if (File.Exists(backupPath))
             await _fileService.FileDeleteAsync(backupPath, log);
+
+        // A playback reading the original defers the swap (bounded); a path nobody plays never waits.
+        if (_playbackLeases.IsLeased(workItem.Path))
+            await WaitForPlaybackReleaseAsync(workItem.Path, workItem.Id);
 
         await LogAsync(workItem.Id, $"Parking original: {workItem.Path} -> {backupPath}");
         await _fileService.FileMoveAsync(workItem.Path, backupPath, log);
@@ -8830,10 +9157,111 @@ public class TranscodingService
             catch (Exception restoreEx) { await LogAsync(workItem.Id, $"Restore failed: {restoreEx.Message}"); }
             throw;
         }
-        await LogAsync(workItem.Id, $"Deleting original: {backupPath}");
-        await _fileService.FileDeleteAsync(backupPath, log);
-        await MoveSidecarsAlongsideAsync(outputPath, finalPath, workItem);
-        await LogAsync(workItem.Id, $"Final output: {finalPath}");
+        // The encode is in place from here on: even if the cleanup below throws (and the job is
+        // reported as failed), the file on disk was replaced, so the event is still raised.
+        try
+        {
+            await LogAsync(workItem.Id, $"Deleting original: {backupPath}");
+            await _fileService.FileDeleteAsync(backupPath, log);
+            await MoveSidecarsAlongsideAsync(outputPath, finalPath, workItem, keepExistingSidecars);
+            await LogAsync(workItem.Id, $"Final output: {finalPath}");
+        }
+        finally
+        {
+            // Raised once, last: after the swap, the .bak delete and the sidecar move. Covers local
+            // and remote completions (every replace goes through here). A playback-lease defer
+            // belongs before the "Parking original" move above, not here.
+            RaiseFileEvent(e => e.FileReplaced(workItem.Path, finalPath));
+            NotifyFilePlaced(workItem, finalPath, FileReplacedNotice.Replaced);
+        }
+    }
+
+    /// <summary>
+    ///     Defers a replace while a playback lease holds <paramref name="path"/>: waits until the playback releases it
+    ///     or the bound passes (<see cref="PlaybackLeaseWait.Ceiling"/>, shortened by the registry's own setting), then
+    ///     proceeds either way — the lease holder ends its sessions when the file changes. Holds no queue or slot lock
+    ///     while waiting, and never throws: a failing registry only means no wait.
+    /// </summary>
+    private async Task WaitForPlaybackReleaseAsync(string path, string workItemId)
+    {
+        await LogAsync(workItemId, $"Waiting for playback of {path} to stop before replacing it");
+        bool released;
+        try
+        {
+            released = await _playbackLeases.WaitForReleaseAsync(path, PlaybackLeaseWait.Ceiling);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "The playback lease registry failed; replacing without waiting");
+            released = false;
+        }
+        await LogAsync(workItemId, released
+            ? "Playback released the original"
+            : "Playback still holds the original; replacing it now (the player's session ends)");
+    }
+
+    /// <summary>
+    ///     Delivers a file event to <see cref="_mediaFileEvents"/>. Consumers must not throw or
+    ///     block, but this guard makes sure a faulty one can never fail or stall a transcode.
+    /// </summary>
+    private void RaiseFileEvent(Action<IMediaFileEvents> raise)
+    {
+        try
+        {
+            raise(_mediaFileEvents);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "A media file event consumer threw; the event was dropped");
+        }
+    }
+
+    /// <summary>
+    ///     Sends the <c>FileReplaced</c> notification for an output that was just put in place, in the
+    ///     background: never awaited and never thrown into placement. The output is probed for its
+    ///     duration and codec only when some destination wants the event.
+    /// </summary>
+    /// <param name="workItem"> The job whose output was placed. </param>
+    /// <param name="outputPath"> Where the output now is. </param>
+    /// <param name="action"> <see cref="FileReplacedNotice.Replaced"/> or <see cref="FileReplacedNotice.Written"/>. </param>
+    private void NotifyFilePlaced(WorkItem workItem, string outputPath, string action)
+    {
+        var notifications = _notificationService;
+        if (notifications == null || !ShouldDispatchExternal || !notifications.WantsFileReplaced()) return;
+
+        string  jobId          = workItem.Id;
+        string  sourcePath     = workItem.Path;
+        long    sourceSize     = workItem.Size;
+        long    knownOutput    = workItem.OutputSize ?? 0;
+        double? sourceDuration = workItem.Length > 0 ? workItem.Length : null;
+        string  streamType     = workItem.Kind == MediaKind.Music ? "audio" : "video";
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                long    outputSize     = File.Exists(outputPath) ? new FileInfo(outputPath).Length : knownOutput;
+                double? outputDuration = null;
+                string? codec          = null;
+                try
+                {
+                    var probe = await _ffprobeService.ProbeAsync(outputPath);
+                    codec = probe.Streams?.FirstOrDefault(s => s.CodecType == streamType)?.CodecName;
+                    if (double.TryParse(probe.Format?.Duration, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) && seconds > 0)
+                        outputDuration = seconds;
+                }
+                catch (Exception ex)
+                {
+                    Log.Debug(ex, "Could not probe {Output} for the file-replaced notification", outputPath);
+                }
+
+                await notifications.NotifyFileReplacedAsync(new FileReplacedNotice(
+                    jobId, sourcePath, outputPath, action, sourceSize, outputSize, sourceDuration, outputDuration, codec));
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "The file-replaced notification for {Output} failed", outputPath);
+            }
+        });
     }
 
     /// <summary>
@@ -8843,7 +9271,12 @@ public class TranscodingService
     ///     directory as <paramref name="newMainPath"/> with its language suffix preserved and
     ///     the base name updated to the new basename.
     /// </summary>
-    private async Task MoveSidecarsAlongsideAsync(string oldMainPath, string newMainPath, WorkItem workItem)
+    /// <param name="keepExisting">
+    ///     <see cref="EncoderOptions.SkipExistingSidecars"/>: a language that already has a sidecar at the
+    ///     destination keeps it, and the new one is deleted. Matters for cluster jobs, whose worker cannot see
+    ///     the library and extracts every language.
+    /// </param>
+    private async Task MoveSidecarsAlongsideAsync(string oldMainPath, string newMainPath, WorkItem workItem, bool keepExisting = false)
     {
         try
         {
@@ -8858,9 +9291,17 @@ public class TranscodingService
                 .EnumerateFiles(oldDir, oldBase + ".*")
                 .Where(p => exts.Contains(Path.GetExtension(p), StringComparer.OrdinalIgnoreCase))
                 .ToList();
+            bool samePlace = string.Equals(Path.Combine(oldDir, oldBase), Path.Combine(newDir, newBase), StringComparison.OrdinalIgnoreCase);
+            var existing = keepExisting && !samePlace ? ExistingSidecars.Languages(newDir, newBase) : null;
 
             foreach (var src in matches)
             {
+                if (existing != null && ExistingSidecars.LanguageOf(Path.GetFileName(src), oldBase) is { } lang && existing.Contains(lang))
+                {
+                    await LogAsync(workItem.Id, $"Keeping the existing {lang} sidecar; discarding {Path.GetFileName(src)}.");
+                    await _fileService.FileDeleteAsync(src);
+                    continue;
+                }
                 // Preserve everything after the base name (e.g. ".en.srt", ".en.2.srt").
                 string tail = Path.GetFileName(src).Substring(oldBase.Length);
                 string dst  = Path.Combine(newDir, newBase + tail);

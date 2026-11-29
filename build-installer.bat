@@ -1,6 +1,7 @@
 @echo off
 REM Snacks - Build Installer
 REM Publishes the backend, bundles with Electron, and creates a signed Windows installer
+REM SNACKS_NO_PAUSE=1 (set by build-release.bat) skips the pauses, so it can run unattended.
 
 echo.
 echo  ====================================
@@ -24,7 +25,7 @@ if exist "signing\snacks-signing.pfx" (
     ) else (
         echo ERROR: signing\password.txt not found.
         echo        Create it with your certificate password.
-        pause
+        if not defined SNACKS_NO_PAUSE pause
         exit /b 1
     )
     echo Certificate found. Installer will be signed.
@@ -41,14 +42,14 @@ dotnet publish Snacks/Snacks.csproj -c Release -r win-x64 --self-contained
 if %errorlevel% neq 0 (
     echo.
     echo ERROR: dotnet publish failed.
-    pause
+    if not defined SNACKS_NO_PAUSE pause
     exit /b 1
 )
 xcopy "Snacks\bin\Release\net10.0\win-x64\publish" "electron-app\backend\" /E /I /Q /Y >nul
 if %errorlevel% neq 0 (
     echo.
     echo ERROR: Failed to copy publish output.
-    pause
+    if not defined SNACKS_NO_PAUSE pause
     exit /b 1
 )
 echo Backend published.
@@ -63,10 +64,10 @@ if not exist "electron-app\ffmpeg\ffmpeg.exe" (
     echo  Download ffmpeg-8.1.x-full_build.zip ^(8.1.2 or newer^) from:
     echo    https://github.com/GyanD/codexffmpeg/releases
     echo.
-    echo  Extract and place ffmpeg.exe and ffprobe.exe in:
-    echo    electron-app\ffmpeg\
+    echo  Extract it and place these four files in electron-app\ffmpeg\:
+    echo    bin\ffmpeg.exe, bin\ffprobe.exe, and the zip's LICENSE and README.txt
     echo.
-    pause
+    if not defined SNACKS_NO_PAUSE pause
     exit /b 1
 )
 if not exist "electron-app\ffmpeg\ffprobe.exe" (
@@ -74,35 +75,40 @@ if not exist "electron-app\ffmpeg\ffprobe.exe" (
     echo  ffprobe.exe not found in electron-app\ffmpeg\
     echo  Make sure both ffmpeg.exe and ffprobe.exe are present.
     echo.
-    pause
+    if not defined SNACKS_NO_PAUSE pause
     exit /b 1
 )
 node scripts\validate-ffmpeg-version.mjs electron-app\ffmpeg\ffmpeg.exe
 if %errorlevel% neq 0 (
     echo.
     echo ERROR: FFmpeg is unpatched for PixelSmash ^(CVE-2026-8461^) or lacks zscale / libvorbis.
-    pause
+    if not defined SNACKS_NO_PAUSE pause
     exit /b 1
 )
 node scripts\validate-ffmpeg-inventory.mjs electron-app\ffmpeg\ffmpeg.exe
 if %errorlevel% neq 0 (
     echo.
     echo ERROR: FFmpeg is missing a required baseline video encoder.
-    pause
+    if not defined SNACKS_NO_PAUSE pause
+    exit /b 1
+)
+call electron-app\scripts\ffmpeg-notices-win.bat
+if %errorlevel% neq 0 (
+    if not defined SNACKS_NO_PAUSE pause
     exit /b 1
 )
 node scripts\validate-advanced-templates.mjs
 if %errorlevel% neq 0 (
     echo.
     echo ERROR: Advanced Video quick-start templates failed validation.
-    pause
+    if not defined SNACKS_NO_PAUSE pause
     exit /b 1
 )
 node scripts\test-advanced-video-ui.mjs
 if %errorlevel% neq 0 (
     echo.
     echo ERROR: Advanced Video UI logic tests failed.
-    pause
+    if not defined SNACKS_NO_PAUSE pause
     exit /b 1
 )
 echo.
@@ -115,7 +121,7 @@ if %errorlevel% neq 0 (
     popd
     echo.
     echo ERROR: npm install failed.
-    pause
+    if not defined SNACKS_NO_PAUSE pause
     exit /b 1
 )
 popd
@@ -125,12 +131,12 @@ echo.
 REM Step 6: Build installer
 echo [6/6] Building Windows installer...
 pushd electron-app
-call npx electron-builder --win --x64
+call npx electron-builder --win --x64 --publish never
 if %errorlevel% neq 0 (
     popd
     echo.
     echo ERROR: Electron builder failed.
-    pause
+    if not defined SNACKS_NO_PAUSE pause
     exit /b 1
 )
 popd
@@ -151,4 +157,4 @@ echo    - Desktop shortcut with Snacks icon
 echo    - Start menu shortcut
 echo.
 
-pause
+if not defined SNACKS_NO_PAUSE pause

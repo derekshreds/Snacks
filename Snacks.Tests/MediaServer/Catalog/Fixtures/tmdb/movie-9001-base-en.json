@@ -1,0 +1,18 @@
+{
+ "id": 9001,
+ "title": "Harbor Lights",
+ "original_title": "Harbor Lights",
+ "overview": "A lighthouse keeper finds a ledger that should not exist.",
+ "tagline": "Some lights should stay dark.",
+ "release_date": "1984-09-14",
+ "poster_path": "/detailposter.jpg",
+ "backdrop_path": "/detailbackdrop.jpg",
+ "genres": [
+  {
+   "id": 18,
+   "name": "Drama"
+  }
+ ],
+ "vote_average": 7.4,
+ "vote_count": 420
+}

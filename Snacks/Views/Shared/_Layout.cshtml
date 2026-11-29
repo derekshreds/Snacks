@@ -30,6 +30,8 @@
                         @if (!ClusterService.IsNodeMode)
                         {
                             <a class="btn btn-outline-secondary btn-sm me-2" href="/library-health" data-spa-link title="Library Health"><i class="fas fa-heart-pulse"></i><span class="d-none d-md-inline ms-1">Health</span></a>
+                            @* Optional media server menu; hidden until it is enabled. Workers never run it. *@
+                            @await Html.PartialAsync("~/Views/MediaServer/_MediaServerNav.cshtml")
                         }
                         <a class="btn btn-outline-secondary btn-sm me-2" href="/cluster-logs" data-spa-link title="Cluster Logs"><i class="fas fa-file-lines"></i><span class="d-none d-md-inline ms-1">Logs</span></a>
                         <button class="btn btn-outline-secondary btn-sm me-2" id="pauseResumeBtn" title="Pause/Resume Queue"><i class="fas fa-pause" id="pauseResumeIcon"></i></button>
@@ -48,6 +50,8 @@
     </nav>
 
     <main class="container main-content">
+        @* "Snacks vX.Y.Z is available" (js/core/update-notice.js). Outside page-content so it survives SPA navigation. *@
+        <div id="updateNotice" class="update-notice" role="status" hidden></div>
         @*
             Page-specific content. The SPA shell in main.js swaps this element's
             innerHTML on navigation, leaving the navbar, modals, and SignalR

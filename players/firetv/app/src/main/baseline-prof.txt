@@ -1,0 +1,37 @@
+# Baseline profile (ART): code the app runs at start and on its first screens, compiled ahead of time when the profile
+# is installed (androidx.profileinstaller ships in the APK). The libraries' own profiles are merged in by AGP. A method
+# rule names its class pattern up to the ';' and then the members: HSPL<class>;-><method>(<args>)<return>.
+# The app itself: every screen, Home and the title pages included.
+HSPLcom/snacks/player/tv/**;->**(**)**
+Lcom/snacks/player/tv/**;
+HSPLandroidx/tv/material3/**;->**(**)**
+Landroidx/tv/material3/**;
+HSPLcoil/**;->**(**)**
+Lcoil/**;
+HSPLokhttp3/**;->**(**)**
+Lokhttp3/**;
+HSPLkotlinx/serialization/json/**;->**(**)**
+Lkotlinx/serialization/json/**;
+# What a move on Home or a title page runs in Compose, beyond the libraries' own startup profiles: scrolling and
+# bring-into-view, lazy rows and lists, focus search, the eased and spring animations, layout and layers, text, and the
+# runtime's recomposition. Without these the first moves after an install ran interpreted (600+ ms frames).
+HSPLandroidx/compose/foundation/**;->**(**)**
+Landroidx/compose/foundation/**;
+HSPLandroidx/compose/animation/**;->**(**)**
+Landroidx/compose/animation/**;
+HSPLandroidx/compose/ui/focus/**;->**(**)**
+Landroidx/compose/ui/focus/**;
+HSPLandroidx/compose/ui/node/**;->**(**)**
+Landroidx/compose/ui/node/**;
+HSPLandroidx/compose/ui/layout/**;->**(**)**
+Landroidx/compose/ui/layout/**;
+HSPLandroidx/compose/ui/graphics/**;->**(**)**
+Landroidx/compose/ui/graphics/**;
+HSPLandroidx/compose/ui/platform/**;->**(**)**
+Landroidx/compose/ui/platform/**;
+HSPLandroidx/compose/ui/text/**;->**(**)**
+Landroidx/compose/ui/text/**;
+HSPLandroidx/compose/ui/input/key/**;->**(**)**
+Landroidx/compose/ui/input/key/**;
+HSPLandroidx/compose/runtime/**;->**(**)**
+Landroidx/compose/runtime/**;

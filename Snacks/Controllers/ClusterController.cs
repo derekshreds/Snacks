@@ -40,6 +40,7 @@ public sealed class ClusterController : ControllerBase
     private readonly EncodeHistoryRepository      _historyRepo;
     private readonly FileService                  _fileService;
     private readonly LogArchiveService            _logArchive;
+    private readonly Snacks.Services.Updates.UpdateCheckService? _updates;
 
     public ClusterController(
         ClusterService clusterService,
@@ -47,7 +48,8 @@ public sealed class ClusterController : ControllerBase
         IHubContext<TranscodingHub> hubContext,
         EncodeHistoryRepository historyRepo,
         FileService fileService,
-        LogArchiveService logArchive)
+        LogArchiveService logArchive,
+        Snacks.Services.Updates.UpdateCheckService? updates = null)
     {
         _clusterService     = clusterService;
         _integrationService = integrationService;
@@ -55,7 +57,12 @@ public sealed class ClusterController : ControllerBase
         _historyRepo        = historyRepo;
         _fileService        = fileService;
         _logArchive         = logArchive;
+        _updates            = updates;
     }
+
+    /// <summary> The update policy this instance sends its workers — only a master has one. </summary>
+    private MasterUpdatePolicy? PolicyForWorkers() =>
+        _clusterService.IsMasterMode ? _updates?.GetPolicyForWorkers() : null;
 
     /******************************************************************
      *  Discovery and Handshake
@@ -75,15 +82,35 @@ public sealed class ClusterController : ControllerBase
         // the TCP connection. A peer running in a container (e.g. Docker Desktop on
         // Windows) may advertise an internal VM IP that is unreachable from here;
         // the address we actually received the request from is, by definition,
-        // routable back to it.
-        var remoteIp = HttpContext.Connection.RemoteIpAddress;
+        // routable back to it. Behind a reverse proxy listed in SNACKS_TRUSTED_PROXIES
+        // (a TLS-terminating proxy in front of an HTTPS master) that address is the
+        // one the proxy forwarded; any other peer's forwarding header is ignored.
+        var remoteIp = ClientNetwork.ForwardedClientAddress(HttpContext, trustLoopback: false);
         if (remoteIp != null)
         {
             var ipv4 = remoteIp.IsIPv4MappedToIPv6 ? remoteIp.MapToIPv4() : remoteIp;
             senderNode.IpAddress = ipv4.ToString();
         }
 
-        var (accepted, rejectReason) = _clusterService.RegisterOrUpdateNode(senderNode, fromHandshake: true);
+        var (accepted, rejectReason, versionMismatch) = _clusterService.RegisterFromHandshake(senderNode);
+        if (!accepted && versionMismatch)
+        {
+            // Another major version: 426, not the 409 that means "a master already exists". The body names this instance
+            // so the peer can list it, and — from a master — carries the update policy, so a worker turned away after the
+            // master moved to a new major version still learns what to update to.
+            var config = _clusterService.GetConfig();
+            return StatusCode(ClusterDiscoveryService.VersionRejectedStatus, new
+            {
+                error        = rejectReason,
+                code         = ClusterDiscoveryService.VersionRejectedCode,
+                role         = config.Role,
+                hostname     = config.NodeName,
+                nodeId       = config.NodeId,
+                version      = ClusterDiscoveryService.ClusterVersion,
+                installKind  = Snacks.Services.Updates.InstallKind.Current,
+                updatePolicy = PolicyForWorkers(),
+            });
+        }
         if (!accepted)
             return Conflict(new { error = rejectReason });
         var selfNode = _clusterService.BuildSelfNode();
@@ -125,6 +152,14 @@ public sealed class ClusterController : ControllerBase
             nodeId = config.NodeId,
             status,
             isPaused,
+            // The master evicts a registered node whose answer here names another major version (ClusterService
+            // ApplyHeartbeatAsync): unlike a UDP announcement, this answer comes from the node at its registered address.
+            version = ClusterDiscoveryService.ClusterVersion,
+            // This node's update state (winding down, installing, waiting for a click on Windows): a node winding down
+            // takes no new work, and the master's Updates list shows what it is doing.
+            update = _updates?.GetWorkerUpdateReport(),
+            // Whether this node installs updates itself (the desktop app, or a container with the in-container updater).
+            selfUpdates = _updates?.HasSelfUpdater == true,
             // Per-slot tracking. activeJobs is one entry per occupied slot
             // (worker is encoding right now); completedJobIds are jobs whose
             // output is sitting on the worker waiting for the master to pull
@@ -188,10 +223,22 @@ public sealed class ClusterController : ControllerBase
         var nodes = _clusterService.GetNodes().ToList();
         if (!nodes.Any(n => n.NodeId == self.NodeId)) nodes.Add(self);
 
+        var updatePolicy = PolicyForWorkers();
+        if (updatePolicy == null)
+        {
+            return Ok(new
+            {
+                nodes,
+                nodeSettings = _clusterService.GetNodeSettingsConfig(),
+            });
+        }
+
+        // The master owns the update policy: workers read it here on every poll (secret-authenticated like the rest).
         return Ok(new
         {
             nodes,
             nodeSettings = _clusterService.GetNodeSettingsConfig(),
+            updatePolicy,
         });
     }
 
@@ -418,9 +465,12 @@ public sealed class ClusterController : ControllerBase
     [HttpPost("jobs/{jobId}/complete")]
     public IActionResult ReportCompletion(string jobId, [FromBody] JsonElement body)
     {
+        // The caller's address as the handshake recorded it: the socket peer, or the address a
+        // trusted reverse proxy forwarded (SNACKS_TRUSTED_PROXIES).
         var nodes = _clusterService.GetNodes();
-        var remoteIp = HttpContext.Connection.RemoteIpAddress?.ToString();
-        var remoteIpV4 = HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString();
+        var remote = ClientNetwork.ForwardedClientAddress(HttpContext, trustLoopback: false);
+        var remoteIp = remote?.ToString();
+        var remoteIpV4 = remote?.MapToIPv4().ToString();
         var ipCandidates = nodes.Where(n => n.IpAddress == remoteIp || n.IpAddress == remoteIpV4).ToList();
 
         // Two workers can share one host on different ports, so IP alone is
@@ -445,8 +495,7 @@ public sealed class ClusterController : ControllerBase
         }
 
         var config = _clusterService.GetConfig();
-        var scheme = config.UseHttps ? "https" : "http";
-        var nodeBaseUrl = $"{scheme}://{node.IpAddress}:{node.Port}";
+        var nodeBaseUrl = ClusterPeerUrl.Base(config.UseHttps, node.IpAddress, node.Port);
         _ = Task.Run(() => _clusterService.HandleRemoteCompletionAsync(jobId, nodeBaseUrl, noSavings, videoCopy));
         return Ok();
     }
@@ -647,7 +696,7 @@ public sealed class ClusterController : ControllerBase
 
             var totalSizeHeader = Request.Headers["X-Total-Size"].FirstOrDefault();
             long.TryParse(Request.Headers["X-Bitrate"].FirstOrDefault(), out var bitrate);
-            double.TryParse(Request.Headers["X-Duration"].FirstOrDefault(), out var duration);
+            double.TryParse(Request.Headers["X-Duration"].FirstOrDefault(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var duration);   // invariant, as sent
 
             if (long.TryParse(totalSizeHeader, out var totalSize) && totalSize > 0)
             {

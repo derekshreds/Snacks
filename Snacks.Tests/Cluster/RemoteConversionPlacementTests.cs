@@ -21,8 +21,83 @@ namespace Snacks.Tests.Cluster;
 ///     The <c>[snacks]</c>-tagged file survives in the worker's temp dir for the master to download, and the
 ///     master runs <c>HandleOutputPlacement</c> against the user's actual library where it makes sense.</para>
 /// </summary>
+[Collection("EnvConfigOverrides")]
 public sealed class RemoteConversionPlacementTests
 {
+    // =====================================================================
+    //  Encode history: a cluster output the output check refuses is no
+    //  successful encode — no history row, no bytes saved on the dashboard.
+    // =====================================================================
+
+    [Snacks.Tests.Pipeline.FfmpegFact]
+    public async Task A_cluster_output_refused_by_the_output_check_records_no_encode_and_no_bytes_saved()
+    {
+        var root = Directory.CreateTempSubdirectory("snacks-remote-history-").FullName;
+        var priorWorkDir = Environment.GetEnvironmentVariable("SNACKS_WORK_DIR");
+        Environment.SetEnvironmentVariable("SNACKS_WORK_DIR", Path.Combine(root, "work"));
+        try
+        {
+            using var db    = new Snacks.Tests.Fixtures.InMemoryDb();
+            using var shell = new ClusterServiceShell(new Snacks.Models.ClusterConfig { Enabled = true, Role = "master", NodeId = "master-1" });
+            var repo = db.CreateRepository();
+            shell.Set("_mediaFileRepo", repo);
+            shell.Set("_stateTransitions", new StateTransitionService(repo));
+            shell.Set("_encodeHistoryRepo", new Snacks.Data.EncodeHistoryRepository(db.Factory));
+            var history = new Snacks.Data.EncodeHistoryRepository(db.Factory);
+            var finalize = typeof(ClusterService).GetMethod("FinalizeCompletionAsync",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+
+            async Task<Snacks.Models.WorkItem> FinalizeAsync(string name, params string[] outputArgs)
+            {
+                var library = Directory.CreateDirectory(Path.Combine(root, "library")).FullName;
+                var staging = Directory.CreateDirectory(Path.Combine(root, "staging")).FullName;
+                var source  = Path.Combine(library, name + ".mkv");
+                Snacks.Tests.Pipeline.FfmpegTestSupport.Run("-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "testsrc2=s=320x180:r=24000/1001:d=20", "-f", "lavfi", "-i", "sine=f=440:d=20",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", source);
+                var output = Path.Combine(staging, name + " [snacks].mkv");
+                Snacks.Tests.Pipeline.FfmpegTestSupport.Run(["-y", "-hide_banner", "-loglevel", "error", "-i", source, .. outputArgs, output]);
+
+                var probe = await new FfprobeService().ProbeAsync(source);
+                var item = new Snacks.Models.WorkItem
+                {
+                    Id       = "job-" + name.Replace(' ', '-'),
+                    FileName = name + ".mkv",
+                    Path     = source,
+                    Size     = new FileInfo(source).Length,
+                    Length   = new FfprobeService().DurationStringToSeconds(probe.Format?.Duration),
+                    Kind     = Snacks.Models.MediaKind.Video,
+                    Probe    = probe,
+                    Status   = Snacks.Models.WorkItemStatus.Processing,
+                };
+                await (Task)finalize.Invoke(shell.Service,
+                    [item.Id, item, output, new Snacks.Models.EncoderOptions { DeleteOriginalFile = true }, "http://127.0.0.1:9", false])!;
+                return item;
+            }
+
+            // Refused: a 12 s output of a 20 s source.
+            var refused = await FinalizeAsync("Cut Film", "-t", "12", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "40", "-c:a", "copy");
+            refused.Status.Should().Be(Snacks.Models.WorkItemStatus.Failed);
+            refused.ErrorMessage.Should().Contain("Output rejected");
+            File.Exists(refused.Path).Should().BeTrue("the original is kept");
+            (await history.GetRecentAsync(10)).Should().BeEmpty("a refused output is no successful encode");
+            (await history.GetSummaryAsync()).TotalBytesSaved.Should().Be(0);
+
+            // Accepted: a full-length, smaller output is recorded with its real size, after placement moved it.
+            var kept = await FinalizeAsync("Kept Film", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "40", "-c:a", "copy");
+            kept.Status.Should().Be(Snacks.Models.WorkItemStatus.Completed);
+            var row = (await history.GetRecentAsync(10)).Should().ContainSingle().Subject;
+            row.Outcome.Should().Be("Completed");
+            row.EncodedSizeBytes.Should().Be(kept.OutputSize!.Value).And.BeGreaterThan(0);
+            row.BytesSaved.Should().Be(kept.Size - kept.OutputSize.Value);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("SNACKS_WORK_DIR", priorWorkDir);
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
     // =====================================================================
     //  Documents the rename behavior that bit on the worker
     // =====================================================================

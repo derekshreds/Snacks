@@ -21,6 +21,13 @@ public sealed class ProbeResult
     [JsonProperty("format")]
     public Format Format { get; set; } = new();
 
+    /// <summary>
+    ///     Chapters (only filled when the probe asked for them, see
+    ///     <c>FfprobeService.ProbeAsync(path, includeChapters, …)</c>); empty otherwise.
+    /// </summary>
+    [JsonProperty("chapters")]
+    public Chapter[] Chapters { get; set; } = Array.Empty<Chapter>();
+
     /// <summary> Combined audio bitrate across all audio streams. </summary>
     public long AudioBitrate { get; set; }
 }
@@ -31,6 +38,122 @@ public sealed class ProbeResult
 /// </summary>
 public sealed class Tags
 {
+    /// <summary> Track performer (music container/stream tag <c>artist</c>). </summary>
+    [JsonProperty("artist")]
+    public string? Artist { get; set; }
+
+    /// <summary> Album title (music tag <c>album</c>). </summary>
+    [JsonProperty("album")]
+    public string? Album { get; set; }
+
+    /// <summary> Album artist (tag <c>album_artist</c>, as written by FFmpeg and most taggers). </summary>
+    [JsonProperty("album_artist")]
+    public string? AlbumArtist { get; set; }
+
+    /// <summary> Album artist under the alternate Vorbis-comment key <c>albumartist</c>. </summary>
+    [JsonProperty("albumartist")]
+    public string? AlbumArtistAlternate { get; set; }
+
+    /// <summary> Track number, possibly with a total (e.g., "3" or "3/12"; tag <c>track</c>). </summary>
+    [JsonProperty("track")]
+    public string? Track { get; set; }
+
+    /// <summary> Track number under the Vorbis-comment key <c>tracknumber</c>. </summary>
+    [JsonProperty("tracknumber")]
+    public string? TrackNumber { get; set; }
+
+    /// <summary> Disc number, possibly with a total (e.g., "1/2"; tag <c>disc</c>). </summary>
+    [JsonProperty("disc")]
+    public string? Disc { get; set; }
+
+    /// <summary> Disc number under the Vorbis-comment key <c>discnumber</c>. </summary>
+    [JsonProperty("discnumber")]
+    public string? DiscNumber { get; set; }
+
+    /// <summary> Release date or year as tagged (e.g., "2019" or "2019-05-03"; tag <c>date</c>). </summary>
+    [JsonProperty("date")]
+    public string? Date { get; set; }
+
+    /// <summary> Release year under the alternate key <c>year</c>. </summary>
+    [JsonProperty("year")]
+    public string? Year { get; set; }
+
+    /// <summary> Genre string as tagged (may contain several genres separated by ';' or '/'). </summary>
+    [JsonProperty("genre")]
+    public string? Genre { get; set; }
+
+    /// <summary>
+    ///     Compilation flag (<c>"1"</c> when set). FFmpeg reports ID3 <c>TCMP</c>, MP4 <c>cpil</c>
+    ///     and Vorbis <c>COMPILATION</c> all under this key.
+    /// </summary>
+    [JsonProperty("compilation")]
+    public string? Compilation { get; set; }
+
+    /// <summary> Total tracks on the disc under the Vorbis-comment key <c>TRACKTOTAL</c>. </summary>
+    [JsonProperty("tracktotal")]
+    public string? TrackTotal { get; set; }
+
+    /// <summary> Total tracks under the alternate Vorbis-comment key <c>TOTALTRACKS</c>. </summary>
+    [JsonProperty("totaltracks")]
+    public string? TotalTracks { get; set; }
+
+    /// <summary> Total discs under the Vorbis-comment key <c>DISCTOTAL</c>. </summary>
+    [JsonProperty("disctotal")]
+    public string? DiscTotal { get; set; }
+
+    /// <summary> Total discs under the alternate Vorbis-comment key <c>TOTALDISCS</c>. </summary>
+    [JsonProperty("totaldiscs")]
+    public string? TotalDiscs { get; set; }
+
+    /******************************************************************
+     *  MusicBrainz identifiers
+     *
+     *  FFmpeg exposes Picard's tags under two spellings: Vorbis comments
+     *  (FLAC/Ogg/Opus) as MUSICBRAINZ_ALBUMID …, ID3 TXXX frames and MP4
+     *  freeform atoms as "MusicBrainz Album Id" …. JSON.NET matches names
+     *  case-insensitively, so one property per spelling covers both.
+     ******************************************************************/
+
+    /// <summary> MusicBrainz release id (Vorbis <c>MUSICBRAINZ_ALBUMID</c>). </summary>
+    [JsonProperty("musicbrainz_albumid")]
+    public string? MusicBrainzAlbumId { get; set; }
+
+    /// <summary> MusicBrainz release id (ID3/MP4 <c>MusicBrainz Album Id</c>). </summary>
+    [JsonProperty("MusicBrainz Album Id")]
+    public string? MusicBrainzAlbumIdSpaced { get; set; }
+
+    /// <summary> MusicBrainz release-group id (Vorbis <c>MUSICBRAINZ_RELEASEGROUPID</c>). </summary>
+    [JsonProperty("musicbrainz_releasegroupid")]
+    public string? MusicBrainzReleaseGroupId { get; set; }
+
+    /// <summary> MusicBrainz release-group id (ID3/MP4 <c>MusicBrainz Release Group Id</c>). </summary>
+    [JsonProperty("MusicBrainz Release Group Id")]
+    public string? MusicBrainzReleaseGroupIdSpaced { get; set; }
+
+    /// <summary> MusicBrainz recording id (Vorbis <c>MUSICBRAINZ_TRACKID</c>; Picard stores the recording here). </summary>
+    [JsonProperty("musicbrainz_trackid")]
+    public string? MusicBrainzTrackId { get; set; }
+
+    /// <summary> MusicBrainz recording id (MP4/ID3 <c>MusicBrainz Track Id</c>). </summary>
+    [JsonProperty("MusicBrainz Track Id")]
+    public string? MusicBrainzTrackIdSpaced { get; set; }
+
+    /// <summary> MusicBrainz track-artist id(s) (Vorbis <c>MUSICBRAINZ_ARTISTID</c>; several are ';'-joined). </summary>
+    [JsonProperty("musicbrainz_artistid")]
+    public string? MusicBrainzArtistId { get; set; }
+
+    /// <summary> MusicBrainz track-artist id(s) (ID3/MP4 <c>MusicBrainz Artist Id</c>). </summary>
+    [JsonProperty("MusicBrainz Artist Id")]
+    public string? MusicBrainzArtistIdSpaced { get; set; }
+
+    /// <summary> MusicBrainz album-artist id(s) (Vorbis <c>MUSICBRAINZ_ALBUMARTISTID</c>). </summary>
+    [JsonProperty("musicbrainz_albumartistid")]
+    public string? MusicBrainzAlbumArtistId { get; set; }
+
+    /// <summary> MusicBrainz album-artist id(s) (ID3/MP4 <c>MusicBrainz Album Artist Id</c>). </summary>
+    [JsonProperty("MusicBrainz Album Artist Id")]
+    public string? MusicBrainzAlbumArtistIdSpaced { get; set; }
+
     /// <summary> ISO 639-2 language code (e.g., "eng", "jpn"). </summary>
     [JsonProperty("language")]
     public string? Language { get; set; }
@@ -46,6 +169,42 @@ public sealed class Tags
     /// <summary> Vendor identifier string. </summary>
     [JsonProperty("vendor_id")]
     public string? VendorId { get; set; }
+
+    /// <summary>
+    ///     Matroska per-track duration (statistics tag <c>DURATION</c>, <c>HH:MM:SS.nnnnnnnnn</c>: the track's end timestamp). Read
+    ///     from ffprobe for the optional media server only; never written (cluster job metadata, which System.Text.Json
+    ///     serializes, stays exactly as before).
+    /// </summary>
+    [JsonProperty("DURATION")]
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? Duration { get; set; }
+
+    /// <summary> <see cref="Duration"/> as tools that give the statistics tags a language write it (<c>DURATION-eng</c>). Media server only. </summary>
+    [JsonProperty("DURATION-eng")]
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? DurationEng { get; set; }
+
+    /// <summary>
+    ///     Matroska statistics tag <c>NUMBER_OF_BYTES</c>: the track's size. Picks the larger of two
+    ///     same-language subtitle tracks. Sent to cluster workers with the probe.
+    /// </summary>
+    [JsonProperty("NUMBER_OF_BYTES")]
+    public string? NumberOfBytes { get; set; }
+
+    /// <summary> <see cref="NumberOfBytes"/> as <c>NUMBER_OF_BYTES-eng</c>. </summary>
+    [JsonProperty("NUMBER_OF_BYTES-eng")]
+    public string? NumberOfBytesEng { get; set; }
+
+    /// <summary>
+    ///     Matroska statistics tag <c>BPS</c>: the track's average bit rate in bits per second, the only
+    ///     bit rate an MKV audio track usually reports. Sent to cluster workers with the probe.
+    /// </summary>
+    [JsonProperty("BPS")]
+    public string? Bps { get; set; }
+
+    /// <summary> <see cref="Bps"/> as <c>BPS-eng</c>. </summary>
+    [JsonProperty("BPS-eng")]
+    public string? BpsEng { get; set; }
 }
 
 /// <summary>
@@ -237,6 +396,15 @@ public sealed class StreamSideData
     /// <summary> Dolby Vision base-layer compatibility id (1 = HDR10, 4 = HLG). </summary>
     [JsonProperty("dv_bl_signal_compatibility_id")]
     public int DvBlSignalCompatibilityId { get; set; }
+
+    /// <summary>
+    ///     Rotation in degrees of a "Display Matrix" entry (counter-clockwise, e.g. 90 or -90); <see langword="null"/> on
+    ///     other entries. Read from ffprobe for the optional media server only; never written (cluster job metadata, which
+    ///     System.Text.Json serializes, stays exactly as before).
+    /// </summary>
+    [JsonProperty("rotation")]
+    [System.Text.Json.Serialization.JsonIgnore]
+    public double? Rotation { get; set; }
 }
 
 /// <summary>
@@ -247,6 +415,8 @@ public sealed class StreamSideData
 /// </summary>
 public sealed class Disposition
 {
+    /// <summary> <c>1</c> when the stream is embedded cover art (e.g., an album picture), not playable video. </summary>
+    [JsonProperty("attached_pic")]     public int AttachedPic      { get; set; }
     [JsonProperty("default")]          public int Default          { get; set; }
     [JsonProperty("dub")]              public int Dub              { get; set; }
     [JsonProperty("original")]         public int Original         { get; set; }
@@ -264,6 +434,10 @@ public sealed class Disposition
 /// </summary>
 public sealed class Format
 {
+    /// <summary> Container-level metadata tags (music files carry artist/album/track tags here). </summary>
+    [JsonProperty("tags")]
+    public Tags? Tags { get; set; }
+
     /// <summary> Input filename. </summary>
     [JsonProperty("filename")]
     public string? Filename { get; set; }
@@ -303,6 +477,26 @@ public sealed class Format
     /// <summary> Probe score (higher = more confident detection). </summary>
     [JsonProperty("probe_score")]
     public int ProbeScore { get; set; }
+}
+
+/// <summary> One chapter as reported by <c>ffprobe -show_chapters</c>. </summary>
+public sealed class Chapter
+{
+    /// <summary> Chapter id as stored in the container. </summary>
+    [JsonProperty("id")]
+    public long Id { get; set; }
+
+    /// <summary> Start time in seconds (decimal string). </summary>
+    [JsonProperty("start_time")]
+    public string? StartTime { get; set; }
+
+    /// <summary> End time in seconds (decimal string). </summary>
+    [JsonProperty("end_time")]
+    public string? EndTime { get; set; }
+
+    /// <summary> Chapter tags (the title lives in <c>tags.title</c>). </summary>
+    [JsonProperty("tags")]
+    public Tags? Tags { get; set; }
 }
 
 /// <summary>

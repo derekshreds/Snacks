@@ -43,16 +43,21 @@ internal sealed class ProbeBuilder
         string codec    = "aac",
         int    channels = 2,
         string lang     = "eng",
-        string? title   = null)
+        string? title   = null,
+        string? profile = null,
+        long?   bitRate = null,
+        long?   bpsTag  = null)
     {
         _streams.Add(new Stream
         {
             Index         = _streams.Count,
             CodecType     = "audio",
             CodecName     = codec,
+            Profile       = profile,
             Channels      = channels,
             ChannelLayout = ChannelLayoutFor(channels),
-            Tags          = new Tags { Language = lang, Title = title },
+            BitRate       = bitRate?.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            Tags          = new Tags { Language = lang, Title = title, Bps = bpsTag?.ToString(System.Globalization.CultureInfo.InvariantCulture) },
         });
         return this;
     }
@@ -64,14 +69,15 @@ internal sealed class ProbeBuilder
         string? title          = null,
         bool   hearingImpaired = false,
         bool   defaultFlag     = false,
-        bool   forced          = false)
+        bool   forced          = false,
+        long?  bytes           = null)
     {
         _streams.Add(new Stream
         {
             Index       = _streams.Count,
             CodecType   = "subtitle",
             CodecName   = codec,
-            Tags        = new Tags { Language = lang, Title = title },
+            Tags        = new Tags { Language = lang, Title = title, NumberOfBytes = bytes?.ToString(System.Globalization.CultureInfo.InvariantCulture) },
             Disposition = (hearingImpaired || defaultFlag || forced)
                 ? new Disposition
                   {

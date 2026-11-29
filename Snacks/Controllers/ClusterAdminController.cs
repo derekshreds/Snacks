@@ -18,6 +18,7 @@ public sealed class ClusterAdminController : ControllerBase
     private readonly ClusterService     _clusterService;
     private readonly TranscodingService _transcodingService;
     private readonly AutoScanService    _autoScanService;
+    private readonly Snacks.Services.Updates.UpdateCheckService? _updates;
 
     private static readonly JsonSerializerOptions _jsonOpts = new()
     {
@@ -28,7 +29,8 @@ public sealed class ClusterAdminController : ControllerBase
     public ClusterAdminController(
         ClusterService clusterService,
         TranscodingService transcodingService,
-        AutoScanService autoScanService)
+        AutoScanService autoScanService,
+        Snacks.Services.Updates.UpdateCheckService? updates = null)
     {
         ArgumentNullException.ThrowIfNull(clusterService);
         ArgumentNullException.ThrowIfNull(transcodingService);
@@ -36,6 +38,7 @@ public sealed class ClusterAdminController : ControllerBase
         _clusterService     = clusterService;
         _transcodingService = transcodingService;
         _autoScanService    = autoScanService;
+        _updates            = updates;
     }
 
     /******************************************************************
@@ -49,8 +52,23 @@ public sealed class ClusterAdminController : ControllerBase
     [HttpGet("config")]
     public IActionResult GetConfig()
     {
-        var config = _clusterService.GetConfig();
-        return new JsonResult(new
+        var options = HttpContext?.RequestServices?.GetService<Microsoft.Extensions.Options.IOptions<JsonOptions>>()?.Value.JsonSerializerOptions ?? _jsonOpts;
+        return new JsonResult(ConfigView(_clusterService.GetConfig(), options));
+    }
+
+    /// <summary>
+    ///     The body of <c>GET config</c>: every <see cref="ClusterConfig"/> setting except the shared secret, whose presence
+    ///     <c>hasSecret</c> reports. The settings form and API callers post this object back, so a setting left out here
+    ///     would be reset to its default by every save (<c>useHttps</c> and <c>staleReceiveTimeoutSeconds</c> were,
+    ///     which turned HTTPS off on every save; they follow the original members, whose order is unchanged).
+    ///     The playback-chunk settings are appended last and only when set (the settings form reads a missing member as off /
+    ///     default and posts back what it got).
+    /// </summary>
+    /// <param name="config"> The cluster configuration. </param>
+    /// <param name="options"> The serializer options of the response. </param>
+    internal static object ConfigView(ClusterConfig config, JsonSerializerOptions options)
+    {
+        var view = new
         {
             config.Enabled,
             config.Role,
@@ -70,12 +88,24 @@ public sealed class ClusterAdminController : ControllerBase
             config.SharedStoragePathRewriteFrom,
             config.SharedStoragePathRewriteTo,
             config.SharedStoragePathRewrites,
-        });
+            config.UseHttps,
+            config.StaleReceiveTimeoutSeconds,
+        };
+        if (!config.AcceptPlaybackChunks && config.PlaybackDevices == null && config.PlaybackEncoder == null) return view;
+
+        // Playback-chunk settings, echoed so the settings form's save (which posts this object back) keeps them.
+        var json = JsonSerializer.SerializeToNode(view, options)!.AsObject();
+        if (config.AcceptPlaybackChunks) json["acceptPlaybackChunks"] = true;
+        if (config.PlaybackDevices != null) json["playbackDevices"] = JsonSerializer.SerializeToNode(config.PlaybackDevices, options);
+        if (config.PlaybackEncoder != null) json["playbackEncoder"] = config.PlaybackEncoder;
+        return json;
     }
 
     /// <summary>
     ///     Saves and applies updated cluster configuration. A shared secret is required
-    ///     when enabling non-standalone cluster mode.
+    ///     when enabling non-standalone cluster mode. A body without a shared secret keeps
+    ///     the stored one; a body without a <c>nodeId</c>, or with a blank one, keeps this
+    ///     instance's identity.
     /// </summary>
     /// <param name="config"> The new cluster configuration to apply. </param>
     [HttpPost("config")]
@@ -83,8 +113,15 @@ public sealed class ClusterAdminController : ControllerBase
     {
         try
         {
+            var stored = _clusterService.GetConfig();
             if (string.IsNullOrEmpty(config.SharedSecret))
-                config.SharedSecret = _clusterService.GetConfig().SharedSecret;
+                config.SharedSecret = stored.SharedSecret;
+
+            // A body that omits nodeId still carries one: every new ClusterConfig mints a GUID. Taking it would give this
+            // instance a new identity on each such save and leave its old self entry in the node list as a ghost that the
+            // heartbeat keeps probing. Only a nodeId the body actually names replaces the stored one.
+            if (!config.NodeIdAssigned || string.IsNullOrWhiteSpace(config.NodeId))
+                config.NodeId = stored.NodeId;
 
             if (config.Enabled && config.Role != "standalone" && string.IsNullOrEmpty(config.SharedSecret))
                 return new JsonResult(new { success = false, error = "A shared secret is required to enable cluster mode." });
@@ -152,7 +189,7 @@ public sealed class ClusterAdminController : ControllerBase
             ? _clusterService.GetActiveJobs()
             : _transcodingService.GetActiveLocalJobs();
 
-        return new JsonResult(new
+        var status = new
         {
             enabled              = config.Enabled,
             role                 = config.Role,
@@ -175,7 +212,57 @@ public sealed class ClusterAdminController : ControllerBase
             localFailedJobs      = _transcodingService.LocalFailedJobs,
             nodeCount            = nodes.Count + 1,
             nodes                = nodes,
-        });
+        };
+
+        // While this master's media server runs, the playback-chunk slots it books for itself and its nodes are shown
+        // beside the batch chips. Otherwise (always on a transcoder-only install) the response is exactly the one above.
+        var options = HttpContext?.RequestServices?.GetService<Microsoft.Extensions.Options.IOptions<JsonOptions>>()?.Value.JsonSerializerOptions ?? _jsonOpts;
+        var result  = WithPlaybackSlots(status, _clusterService.GetPlaybackSlotUsage(), options);
+
+        // A master lists which nodes differ from it, which are behind it or the latest release, and which it turned
+        // away for their major version (with the reason and how to update each one).
+        if (_clusterService.IsMasterMode && _updates != null)
+            result = WithMember(result, "versionReport", BuildVersionReport(nodes), options);
+
+        return new JsonResult(result);
+    }
+
+    /// <summary> The master's update overview for the dashboard. </summary>
+    private Snacks.Services.Updates.ClusterVersionReport BuildVersionReport(IReadOnlyList<ClusterNode> nodes)
+    {
+        var policy = _updates!.GetPolicyForWorkers();
+        return Snacks.Services.Updates.ClusterVersionReport.Build(
+            masterVersion:     ClusterDiscoveryService.ClusterVersion,
+            latestVersion:     policy.LatestVersion,
+            targetVersion:     policy.TargetVersion,
+            nodes:             nodes,
+            rejected:          _clusterService.GetRejectedNodes(),
+            workersAutoUpdate: policy.AutoUpdate,
+            masterNodeId:      _clusterService.GetConfig().NodeId);
+    }
+
+    /// <summary> <paramref name="body"/>'s JSON with one more trailing member. </summary>
+    internal static object WithMember(object body, string name, object value, JsonSerializerOptions options)
+    {
+        var json = body as System.Text.Json.Nodes.JsonObject
+                   ?? JsonSerializer.SerializeToNode(body, body.GetType(), options)!.AsObject();
+        json[name] = JsonSerializer.SerializeToNode(value, value.GetType(), options);
+        return json;
+    }
+
+    /// <summary>
+    ///     <paramref name="status"/> itself when <paramref name="playbackSlots"/> is null (the transcoder's status, byte for
+    ///     byte), else its JSON with a trailing <c>playbackSlots</c> member.
+    /// </summary>
+    /// <param name="status"> The status object. </param>
+    /// <param name="playbackSlots"> The media server's playback-chunk slots, or null. </param>
+    /// <param name="options"> The serializer options of the response. </param>
+    internal static object WithPlaybackSlots(object status, IReadOnlyList<NodePlaybackSlotUsage>? playbackSlots, JsonSerializerOptions options)
+    {
+        if (playbackSlots == null) return status;
+        var json = JsonSerializer.SerializeToNode(status, status.GetType(), options)!.AsObject();
+        json["playbackSlots"] = JsonSerializer.SerializeToNode(playbackSlots, options);
+        return json;
     }
 
     /// <summary> Returns the list of connected cluster worker nodes. </summary>
@@ -345,7 +432,7 @@ public sealed class ClusterAdminController : ControllerBase
             timeZoneId       = tz.Id,
             displayName      = tz.IsDaylightSavingTime(now) ? tz.DaylightName : tz.StandardName,
             utcOffsetMinutes = (int)tz.GetUtcOffset(now).TotalMinutes,
-            localTimeIso     = now.ToString("yyyy-MM-ddTHH:mm:ss"),
+            localTimeIso     = now.ToString("yyyy'-'MM'-'dd'T'HH':'mm':'ss", System.Globalization.CultureInfo.InvariantCulture),   // parsed by Date.parse
             isUtc            = tz.BaseUtcOffset == TimeSpan.Zero && !tz.SupportsDaylightSavingTime,
         });
     }

@@ -128,9 +128,10 @@
                 <div class="settings-tabs-wrapper">
                     <button type="button" class="settings-tab-arrow settings-tab-arrow-left" aria-label="Scroll tabs left"><i class="fas fa-chevron-left"></i></button>
                     <ul class="nav nav-tabs settings-tabs" role="tablist">
-                        @* Eight tabs, grouped by mental model: what to make (General → Video),
+                        @* Nine tabs, grouped by mental model: what to make (General → Video),
                            what to keep (Audio & Subtitles), then music, library sources,
-                           external connections, the cluster, and system housekeeping. Related
+                           external connections, the optional media server, the cluster, and
+                           system housekeeping. Related
                            panels that used to be standalone tabs (Mux, Networking, Scheduling,
                            Security) now render as titled sections inside these panes — fewer
                            tabs to scan for non-technical users, nothing removed for power users.
@@ -141,6 +142,7 @@
                         <li class="nav-item" data-role-visible="master standalone"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#musicTab" type="button" role="tab"><i class="fas fa-music me-1"></i> Music</button></li>
                         <li class="nav-item" data-role-visible="master standalone"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#libraryTab" type="button" role="tab"><i class="fas fa-folder-tree me-1"></i> Library</button></li>
                         <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#integrationsTab" type="button" role="tab"><i class="fas fa-plug me-1"></i> Connections</button></li>
+                        <li class="nav-item" data-role-visible="master standalone"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#mediaServerTab" type="button" role="tab"><i class="fas fa-circle-play me-1"></i> Media Server</button></li>
                         <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#clusterTab" type="button" role="tab"><i class="fas fa-network-wired me-1"></i> Cluster</button></li>
                         <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#systemTab" type="button" role="tab"><i class="fas fa-screwdriver-wrench me-1"></i> System</button></li>
                     </ul>
@@ -190,6 +192,9 @@
                         </div>
                     </div>
 
+                    @* Optional media server (module views live in Views/MediaServer/). Never runs on worker nodes. *@
+                    <div class="tab-pane fade" id="mediaServerTab" role="tabpanel" data-role-visible="master standalone">@await Html.PartialAsync("~/Views/MediaServer/_MediaServerSettings.cshtml")</div>
+
                     <div class="tab-pane fade" id="clusterTab" role="tabpanel">
                         @await Html.PartialAsync("_ClusterSettings")
                         <div data-role-visible="master standalone">
@@ -203,6 +208,8 @@
                     <div class="tab-pane fade" id="systemTab" role="tabpanel">
                         <div class="settings-section-title"><i class="fas fa-lock me-2"></i>Security</div>
                         @await Html.PartialAsync("_SecuritySettings")
+                        <div class="settings-section-title mt-4"><i class="fas fa-circle-arrow-up me-2"></i>Updates</div>
+                        @await Html.PartialAsync("_UpdateSettings")
                         <div class="settings-section-title mt-4"><i class="fas fa-screwdriver-wrench me-2"></i>Advanced</div>
                         @await Html.PartialAsync("_AdvancedSettings")
                     </div>
@@ -238,9 +245,9 @@
             <hr>
         </div>
         <div id="overrideHardwareConcurrency" style="display: none;">
-            <h6 class="fw-bold mb-2"><i class="fas fa-microchip me-1"></i> Hardware Concurrency</h6>
+            <h6 class="fw-bold mb-2"><i class="fas fa-microchip me-1"></i> Hardware Devices</h6>
             <div class="text-muted small mb-2">
-                Per-device slot pools. Disable a device to keep it idle, or raise the slot count to run more simultaneous encodes on it.
+                Every detected GPU, each with its own slots. Turn one off to keep it idle, or raise its slots to run more encodes on it at once.
             </div>
             <div id="nodeDeviceList" class="mb-3">
                 <div class="text-muted small"><em>Detected devices appear here once capabilities are reported.</em></div>
@@ -293,7 +300,7 @@
                         <input class="form-check-input override-toggle" type="checkbox" id="ovr_HardwareAcceleration" data-field="HardwareAcceleration">
                         <label class="form-check-label" for="ovr_HardwareAcceleration">Hardware Acceleration</label>
                         <select class="form-select form-select-sm mt-1" id="ovrHardwareAcceleration" disabled>
-                            <option value="auto">Auto Detect</option><option value="intel">Intel Quick Sync (QSV)</option><option value="amd">AMD AMF</option><option value="nvidia">NVIDIA NVENC</option><option value="apple">Apple VideoToolbox</option><option value="none">Software Only</option>
+                            <option value="auto">Auto Detect</option><option value="intel">Intel Quick Sync (QSV)</option><option value="amd">AMD AMF</option><option value="nvidia">NVIDIA NVENC</option><option value="apple">Apple VideoToolbox</option><option value="rockchip">Rockchip MPP (experimental)</option><option value="none">Software Only</option>
                         </select>
                         <div class="form-text">Force software (Software Only) for device profiles that need Baseline/level flags, e.g. iPod Classic.</div>
                     </div>

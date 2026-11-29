@@ -17,6 +17,7 @@
 
 import { clusterApi, autoScanApi }                  from '../api.js';
 import { escapeHtml }                               from '../utils/dom.js';
+import { deviceDetail, deviceList, vendorOf }       from './hardware-cards.js';
 import { openModal, closeModal, showConfirmModal }  from '../utils/modal-controller.js';
 import { defaultBitrateForCodec }                   from '../settings/encoder-form.js';
 import { initChipInput, getChipValues, setChipValues } from '../settings/chip-input.js';
@@ -375,10 +376,10 @@ export class OverrideDialog {
         const status = await clusterApi.getStatus();
         let devices;
         if (status?.nodeId === nodeId)
-            devices = status.selfCapabilities?.devices || [];
+            devices = deviceList(status.selfCapabilities);
         else {
             const node = (status?.nodes || []).find(n => n.nodeId === nodeId);
-            devices = node?.capabilities?.devices || [];
+            devices = deviceList(node?.capabilities);
         }
         return devices.filter(d => d.deviceId !== 'cpu');
     }
@@ -402,10 +403,13 @@ export class OverrideDialog {
         }
 
         container.innerHTML = devices.map(d => {
-            const cur     = saved?.[d.deviceId] || {};
+            // A card without its own entry inherits its vendor's (saved before cards existed);
+            // saving writes per-card entries, so the inherited values carry over.
+            const cur     = saved?.[d.deviceId] || saved?.[vendorOf(d.deviceId)] || {};
             const enabled = cur.enabled !== false;            // default: enabled
             const max     = cur.maxConcurrency ?? d.defaultConcurrency ?? 1;
             const codecs  = (d.supportedCodecs || []).join(', ').toUpperCase() || '—';
+            const detail  = deviceDetail(d);
 
             return `
                 <div class="d-flex align-items-center mb-2 p-2 border rounded" data-device-id="${escapeHtml(d.deviceId)}">
@@ -416,7 +420,7 @@ export class OverrideDialog {
                         <div class="fw-bold" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
                             ${escapeHtml(d.displayName || d.deviceId)}
                         </div>
-                        <small class="text-muted">Codecs: ${escapeHtml(codecs)}</small>
+                        <small class="text-muted">${detail ? `${escapeHtml(detail)} — ` : ''}Codecs: ${escapeHtml(codecs)}</small>
                     </div>
                     <div class="ms-3" style="width: 110px;">
                         <label class="small text-muted mb-1" for="dev_max_${escapeHtml(d.deviceId)}">Max slots</label>

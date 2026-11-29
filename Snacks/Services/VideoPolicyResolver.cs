@@ -207,6 +207,7 @@ public static class VideoPolicyResolver
             VideoRuleField.BitDepth         => facts.BitDepth,
             VideoRuleField.IsHdr            => facts.IsHdr,
             VideoRuleField.Is4K             => facts.Is4K,
+            VideoRuleField.CodecTag         => VideoSourceFacts.NormalizeCodecTag(facts.CodecTag),
             _ => null,
         };
 

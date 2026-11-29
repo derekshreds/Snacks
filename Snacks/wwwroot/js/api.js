@@ -580,3 +580,17 @@ export const appApi = {
     /** Triggers a backend restart; see `electron-app/main.js` for the relaunch flow. */
     restart: () => postJson('/api/restart'),
 };
+
+export const updatesApi = {
+    /** Versions, the update settings in effect (or the master managing them) and how to update this install. */
+    getStatus:    ()         => getJson('/api/updates/status'),
+
+    /** Saves the release-check and automatic-update switches (refused on a worker: its master owns them). */
+    saveSettings: (settings) => postJson('/api/updates/settings', settings),
+
+    /** Asks the app to install its downloaded update: `now` or `idle` (it winds down first), `force` (Restart now). */
+    restart:      (mode)     => postJson('/api/updates/restart', { mode }),
+
+    /** Remembers on this install that the unsandboxed-AppImage note was read. */
+    dismissSandboxNote: ()   => postJson('/api/updates/notes/sandbox/dismiss', {}),
+};

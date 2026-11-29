@@ -1,0 +1,15 @@
+/* ==========================================================================
+   TV mode refinements across views (html[data-tv]).
+   Base TV scale, focus treatment and opaque chrome live in tokens.css / layout.css / components.css;
+   the player's TV rules live in player.css, the search keypad in views/search.css.
+   One focus language on TV and desktop: no rings, no glows.
+   ========================================================================== */
+
+/* TV focus uses the same language as the desktop, a step larger (tokens.css TV blocks): tiles lift,
+   buttons and tabs invert to a white platter, rows brighten. The glow rings that were here are gone
+   (the item itself shows it is current). */
+
+/* Hover-only affordances have no place on a remote. */
+html[data-tv] .card-actions-box { display: none; }
+
+

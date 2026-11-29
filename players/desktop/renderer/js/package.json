@@ -1,0 +1,5 @@
+{
+  "type": "module",
+  "private": true,
+  "description": "Marks renderer/js as ES modules so node --test can import the DOM-free core without warnings."
+}

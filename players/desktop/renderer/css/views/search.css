@@ -1,0 +1,199 @@
+/* ==========================================================================
+   Search (views/search.js, components/search-keypad.js).
+   ========================================================================== */
+
+.search-page {
+  flex: 1 0 auto;
+  padding-top: var(--space-7);
+}
+.search-head { padding: 0 var(--gutter); }
+
+/* ---- The field (the text-field recipe, drawn on the box; the input is its data-current-host) ----
+   Rest: the translucent platter field, white text, placeholder text-3. Focused by a click (not current): only
+   the edge brightens. Current (keyboard / remote): the field inverts — white field, dark text, dark caret, dark
+   placeholder and icon; field, text, icon and edge fade together (140 ms in, 180 ms out). No ring, no accent. */
+.search-field { max-width: 60rem; }
+.search-box {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: calc(var(--control-h-lg) + 16px); /* even px per root step: 64 / 68 / 72 / 88 */
+  padding: 0 12px 0 20px;
+  border-radius: var(--r-3);
+  background: var(--platter-rest);
+  border: 1px solid var(--c-hairline);
+  color: var(--c-text-3);
+  transition: background-color var(--t-focus-out) var(--ease-out), border-color var(--t-focus-out) var(--ease-out),
+    color var(--t-focus-out) var(--ease-out);
+}
+.search-box > .icon { width: var(--icon-ui); height: var(--icon-ui); }
+.search-box:focus-within:not([data-has-current]) { border-color: rgb(255 255 255 / 0.5); }
+.search-box[data-has-current] {
+  background: var(--current-platter);
+  border-color: transparent;
+  color: rgb(10 11 16 / 0.6);
+  transition-duration: var(--t-focus-in);
+}
+.search-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  background: none;
+  border: 0;
+  outline: none;
+  font-family: var(--font-sans);
+  font-size: var(--fs-title);
+  font-weight: var(--fw-semibold);
+  letter-spacing: var(--tracking-title);
+  color: var(--c-text);
+  caret-color: var(--c-text);
+  transition: color var(--t-focus-out) var(--ease-out);
+}
+/* The placeholder's colour comes from a custom property the field's box sets when current. A selector that tests a focus
+   attribute AND names ::placeholder (a UA shadow pseudo-element) makes Blink invalidate the whole subtree on every
+   data-has-current change: every grid exit / entry restyled the 3,200-title grid. Same colours. */
+.search-input::placeholder { color: var(--search-placeholder, var(--c-text-3)); font-weight: var(--fw-medium); }
+.search-box[data-has-current] { --search-placeholder: rgb(10 11 16 / 0.5); }
+.search-box[data-has-current] .search-input { color: var(--on-current-platter); caret-color: var(--on-current-platter); transition-duration: var(--t-focus-in); }
+.search-input::-webkit-search-cancel-button { display: none; }
+/* High-visibility focus and forced colours: the outline goes on the field's box, not the bare input inside it. */
+html[data-focus-hv] .search-input[data-current] { outline: none; }
+html[data-focus-hv] .search-box[data-has-current] { outline: 3px solid #fff; outline-offset: 3px; }
+@media (forced-colors: active) {
+  .search-box[data-has-current] { outline: 3px solid Highlight; outline-offset: 2px; }
+}
+
+/* Clear: an icon button on the button recipe, inside the box. Over the inverted field it rests dark-on-light. */
+.search-clear { flex: none; --btn-ink: var(--c-text-2); }
+.search-clear .icon { width: var(--icon-inline); height: var(--icon-inline); }
+.search-box[data-has-current] .search-clear:not([data-current]) { --btn-rest: rgb(10 11 16 / 0.08); --btn-ink: rgb(10 11 16 / 0.7); }
+.search-esc { flex: none; margin-right: 8px; }
+.search-box[data-has-current] .search-esc { color: rgb(10 11 16 / 0.55); border-color: rgb(10 11 16 / 0.2); }
+html[data-tv] .search-esc { display: none; }
+
+/* ---- Results: one row per type, headings at title-2, cards on the shared lift ---- */
+.search-results { margin-top: var(--space-2); }
+.search-groups { transition: opacity var(--t-image) var(--ease-out); }
+.search-groups[data-stale] { opacity: 0.7; }
+.search-group:first-child, .search-loading > :first-child { margin-top: var(--space-6); }
+.search-group .shelf-title { font-size: 1.375rem; font-weight: var(--fw-semibold); letter-spacing: -0.012em; line-height: 1.2; }
+.search-tile { display: contents; }
+/* Result cards at the browse grid's size (216 px posters beside the grid's 176 read as a different
+   product): as many per row as the grid's auto-fill would place across the same width — its minimum column and gap —
+   counted from the row's own width (a container), at every window size and in TV mode; wide cards keep the shelf. */
+.search-group:not(.shelf--landscape) .shelf-viewport { container-type: inline-size; }
+.search-group:not(.shelf--landscape) .shelf-track {
+  --n: max(1, round(down, calc((100cqw - 2 * var(--gutter-px) + var(--gap)) / (var(--grid-min, var(--poster-min)) + var(--gap))), 1));
+}
+html[data-tv] .search-group:not(.shelf--landscape) .shelf-track { --grid-min: 11rem; }
+.search-results > .empty-state { margin-top: var(--space-10); }
+
+.search-recent { padding: 0 var(--gutter); margin-top: var(--space-7); max-width: calc(60rem + 2 * var(--gutter)); }
+.search-recent-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.search-recent-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.search-recent-chip { position: relative; display: inline-flex; }
+.search-recent-chip .chip { height: var(--control-h-sm); padding: 0 calc(var(--control-h-sm) + 4px) 0 16px; gap: 8px; }
+.search-recent-chip .chip .icon { width: var(--icon-inline); height: var(--icon-inline); opacity: 0.7; }
+/* Pointer-only remove button (data-focus-skip): sits on the chip's end, never lit by the keyboard. */
+.search-recent-remove {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  display: grid;
+  place-items: center;
+  width: calc(var(--control-h-sm) - 8px);
+  height: calc(var(--control-h-sm) - 8px);
+  border-radius: 50%;
+  color: var(--c-text-3);
+}
+html[data-input="pointer"] .search-recent-remove:hover { color: var(--c-text); background: var(--platter-rest); }
+.search-recent-chip .chip[data-current] + .search-recent-remove { color: rgb(10 11 16 / 0.6); }
+.search-recent-remove .icon { width: var(--icon-inline); height: var(--icon-inline); }
+html[data-tv] .search-recent-remove { display: none; }
+html[data-tv] .search-recent-chip .chip { padding-right: 16px; }
+
+/* ---- TV: keypad beside live results (views/search.js, components/search-keypad.js) ----
+   The pad stays put (sticky) while the results column scrolls row by row under it. */
+.search-page--tv {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: start;
+  padding-top: var(--space-6);
+}
+.search-pad {
+  --key: var(--control-h);
+  --key-gap: 8px;
+  position: sticky;
+  top: calc(var(--topbar-h) + var(--space-5));
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: calc(6 * var(--key) + 5 * var(--key-gap));
+  margin-left: var(--gutter);
+  box-sizing: content-box;
+}
+.search-page--tv .search-field { max-width: none; }
+.search-page--tv .search-box { height: var(--control-h-lg); padding: 0 16px; border-radius: var(--r-2); }
+.search-page--tv .search-input { font-size: var(--fs-title-sm); }
+/* Results get a narrower inner gutter: the pad already sets the page margin on the left. */
+.search-main { min-width: 0; --gutter: var(--space-7); }
+.search-page--tv .search-results { margin-top: 0; }
+.search-page--tv .search-group:first-child,
+.search-page--tv .search-loading > :first-child { margin-top: 0; }
+.search-page--tv .search-recent { margin-top: 0; }
+.search-page--tv .search-results > .empty-state { margin-top: var(--space-9); }
+
+/* Keys (the key recipe): square keys of an even control size per root step, so the platters land on
+   whole device pixels. ::before = the resting platter, ::after = the white platter fading in under the current
+   key (opacity only), the label turning dark with it; the platter rests at 0.92 and grows to 1 when current (the
+   label never scales); pressed scales it to 0.94. Never a fill or border colour beside a fading layer. */
+.keypad-grid {
+  display: grid;
+  grid-template-columns: repeat(6, var(--key));
+  grid-auto-rows: var(--key);
+  gap: var(--key-gap);
+}
+.keypad-key {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--c-text);
+  font-size: var(--fs-body-lg);
+  font-weight: var(--fw-semibold);
+  text-transform: uppercase;
+  transition: color var(--t-label) var(--ease-out);
+}
+.keypad-key::before,
+.keypad-key::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: var(--r-2);
+  transform: scale(0.92);
+  transition: transform var(--t-focus-out) var(--ease-out), opacity var(--t-focus-out) var(--ease-out);
+}
+.keypad-key::before { background: var(--platter-rest); }
+.keypad-key::after { background: var(--current-platter); opacity: 0; }
+.keypad-key[data-current] { color: var(--on-current-platter); }
+.keypad-key[data-current]::before,
+.keypad-key[data-current]::after { transform: none; transition-duration: var(--t-focus-in); }
+.keypad-key[data-current]::after { opacity: 1; }
+.keypad-key:active::before,
+.keypad-key:active::after { transform: scale(0.94); transition-duration: var(--t-press-in); }
+.keypad-key .icon { width: var(--icon-inline); height: var(--icon-inline); }
+.keypad-key--wide { grid-column: span 3; font-size: var(--fs-body-sm); text-transform: none; color: var(--c-text-2); }
+.keypad-key--wide[data-current] { color: var(--on-current-platter); }
+.keypad-key--full { grid-column: 1 / -1; }
+/* Wide keys rest inset by about the same few px as the square ones (a uniform 0.92 would pull the long Clear key in
+   by 15 px a side). */
+.keypad-key--wide::before,
+.keypad-key--wide::after { transform: scale(0.96, 0.92); }
+.keypad-key--full::before,
+.keypad-key--full::after { transform: scale(0.98, 0.92); }
+html[data-motion="reduced"] .keypad-key::before,
+html[data-motion="reduced"] .keypad-key::after { transform: none; }

@@ -1,0 +1,1161 @@
+/* ==========================================================================
+   Video player (js/player/*). Its look: circular platters on the bar, platter
+   pills and an opaque Up Next card at a fixed place above it, the empty/error recipe for messages, opaque
+   e3 panels with one sliding row and a 120 ms closing fade. Motion uses the motion tokens only; nothing that
+   holds text rests in a transformed layer; reduced motion is html[data-motion="reduced"].
+
+   DOM (js/player/player.js + ui/*.js):
+     #layer-player [hidden] [data-closing] [data-pip]
+       .player-stage [data-controls=visible|hidden] [data-phase] [data-paused] [data-first-frame] [data-subtitles]
+         video.player-video
+         .player-subs [data-size] [data-background]      our own WebVTT renderer
+         .player                                          lit-html chrome (playerTemplate)
+           .player-backdrop [data-gone]  · .player-hit  · .player-center
+           .player-chrome [inert]  (.player-top, .player-bottom)
+           .player-overlays (Skip Intro/Credits, Up Next) · .player-hud-slot · .player-stats · .player-message
+       .player-popovers > .player-popover-root > .player-popover   (Audio & Subtitles, Quality, Speed)
+
+   Stacking inside the stage (isolated): video < hit area < backdrop < centre glyphs < message cards
+   < chrome (the top bar stays crisp and usable over a card) < subtitles (above the scrims so text
+   stays white) < overlays/HUD < stats.
+   Custom properties set from JS through CSSOM only (strict CSP): --played, --hover, --buffer-*,
+   --at, --preview-x/--preview-y, --trick-w/--trick-h, --sheet-w/--sheet-h/--sheet-x/--sheet-y, --level, --progress; on <html>
+   --player-bottom-h (the control row's height, published by player.js).
+   ========================================================================== */
+
+/* ---- Layer: opens with a fade; PiP collapses it while the video lives on ---- */
+.layer-player {
+  /* Whole even CSS px: a 3.2vw gutter put the control row's glyphs between device pixels
+     (the TV Play triangle 0.875 device px off the grid read 0.70 of its reference); positions only, no stroke change. */
+  --player-gutter: round(clamp(1.5rem, 3.2vw, 4.5rem), 2px);
+  --player-ctl: var(--player-btn);
+  --subs-lift: max(0px, 9rem - 7vh);
+  background: #000;
+  animation: player-in var(--t-chrome-in) var(--ease-out) backwards;
+}
+.layer-player[data-closing] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--t-route-out) var(--ease-in);
+}
+.layer-player[data-pip] {
+  inset: auto 0 0 auto;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  background: transparent;
+  animation: none;
+}
+
+/* Once the player covers the window, stop painting the app underneath (it stays mounted). */
+html[data-player-covering] #app,
+html[data-player-covering] #layer-search { visibility: hidden; }
+
+/* ---- Stage ---- */
+.player-stage {
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+  overflow: hidden;
+  background: #000;
+  color: var(--c-text);
+  font-family: var(--font-text);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.player-stage[data-controls="hidden"],
+.player-stage[data-controls="hidden"] * { cursor: none; }
+
+.player-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: contain;
+  background: #000;
+}
+
+.player {
+  position: absolute;
+  inset: 0;
+}
+.player .spacer { flex: 1 1 auto; }
+
+.player-hit {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
+/* ---- Loading backdrop (title art until the first frame) ---- */
+.player-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: #000;
+  pointer-events: none;
+  transition: opacity var(--t-art) var(--ease-in-out), visibility 0s linear var(--t-art);
+}
+.player-backdrop[data-gone] { opacity: 0; visibility: hidden; }
+.player-backdrop .player-backdrop-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+  /* No scale and no filter on the loading art: the scrim below darkens it. */
+}
+.player-backdrop-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 80% 70% at 50% 50%, rgb(0 0 0 / 0.45), rgb(0 0 0 / 0.82)),
+    linear-gradient(to top, rgb(0 0 0 / 0.8), rgb(0 0 0 / 0) 55%);
+}
+.player-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--space-7);
+  padding: var(--player-gutter);
+  text-align: center;
+}
+.player-loading-logo {
+  position: relative;
+  width: min(30rem, 46vw);
+  height: clamp(5rem, 15vh, 9.5rem);
+}
+.player-loading-logo .art { position: absolute; inset: 0; }
+/* The title's first layout is its final one (no layout shift on start): its line box is fixed, and the status
+   pill under it keeps its place when loading ends (data-idle: hidden, still laid out), so nothing re-centres. */
+.player-loading-title {
+  max-width: min(60rem, 80vw);
+  min-height: calc(var(--fs-display-xl) * var(--lh-tight));
+  font-family: var(--font-sans);
+  font-size: var(--fs-display-xl);
+  font-weight: var(--fw-heavy);
+  line-height: var(--lh-tight);
+  letter-spacing: var(--tracking-display);
+  text-wrap: balance;
+  text-shadow: 0 4px 30px rgb(0 0 0 / 0.6);
+}
+.player-loading-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4) var(--space-2) var(--space-3);
+  border-radius: var(--radius-pill);
+  background: rgb(0 0 0 / 0.6);
+  color: var(--c-text-2);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
+  animation: player-fade var(--t-sheet) var(--ease-out) 0.25s backwards;
+}
+.player-loading-status[data-idle] { visibility: hidden; }
+.player-loading-status:has(.player-status-text) { border-radius: var(--r-2); }
+
+/* ---- Buffering ring, play/pause pulse, paused glyph ---- */
+.player-ring {
+  width: 1.25rem;
+  height: 1.25rem;
+  flex: none;
+  border-radius: 50%;
+  border: 2px solid rgb(255 255 255 / 0.22);
+  border-top-color: #fff;
+  animation: player-spin 0.9s linear infinite;
+}
+.player-ring--lg {
+  width: 4.5rem;
+  height: 4.5rem;
+  border-width: 3px;
+  animation: player-spin 0.9s linear infinite, player-fade var(--t-chrome-in) var(--ease-out) backwards;
+}
+.player-center {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.player-center > * { grid-area: 1 / 1; }
+/* The wait for the server (status-model.js): two calm lines under the buffering ring — what is happening, then what to
+   expect — on one dark plate, and after a long visible wait a "Try now · Back" pair under them. Centred in the grid
+   cell like the ring, so the margin moves it by half: 136 px puts the plate's top 12 px below the ring. */
+.player-wait {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.player-wait > * { grid-area: 1 / 1; }
+.player-wait-lines {
+  align-self: center;
+  margin-top: calc(var(--space-12) + var(--space-8));
+  padding: var(--space-2) var(--space-5);
+  border-radius: var(--r-2);
+  background: rgb(0 0 0 / 0.6);
+  text-align: center;
+}
+.player-status-lines {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.player-status-title {
+  color: var(--c-text);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
+}
+.player-status-text {
+  color: var(--c-text-2);
+  font-size: var(--fs-body-sm);
+  font-variant-numeric: tabular-nums;
+}
+.player-loading-status .player-status-lines { align-items: flex-start; }
+.player-wait-actions {
+  align-self: center;
+  display: flex;
+  gap: var(--space-3);
+  margin-top: calc(2 * (var(--space-12) + var(--space-8)));
+  pointer-events: auto;
+  animation: player-fade var(--t-sheet) var(--ease-out) backwards;
+}
+/* Before the first frame: the same row under the loading status, in the loading column (the backdrop takes
+   no pointer events; the row does). */
+.player-loading .player-wait-actions { margin-top: 0; align-self: auto; }
+.player-pulse,
+.player-paused-glyph {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgb(10 11 16 / 0.62);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08), 0 12px 40px rgb(0 0 0 / 0.35);
+}
+.player-pulse {
+  width: 88px;
+  height: 88px;
+  animation: player-pulse 650ms var(--ease-out) both;
+}
+.player-pulse .icon { width: 36px; height: 36px; }
+.player-paused-glyph {
+  width: 100px;
+  height: 100px;
+  /* Fades in as the pause pulse fades out. */
+  animation: player-fade var(--t-sheet) var(--ease-out) 0.6s backwards;
+}
+.player-paused-glyph .icon { width: 42px; height: 42px; margin-left: 4px; }
+/* A pulse in flight owns the centre (also under reduced motion, where nothing animates). */
+.player-pulse ~ .player-paused-glyph { visibility: hidden; }
+
+/* ---- Chrome: scrims + top bar + bottom bar, faded/slid out when idle ---- */
+.player-chrome {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  transition: opacity var(--t-chrome-in) var(--ease-out);
+}
+.player-stage[data-controls="hidden"] .player-chrome {
+  opacity: 0;
+  transition-duration: var(--t-chrome-out);
+}
+.player-scrim {
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+}
+/* Legibility comes from the scrims, never from glyph shadows. */
+.player-scrim--top {
+  top: 0;
+  height: min(12rem, 32vh);
+  background: linear-gradient(to bottom, rgb(0 0 0 / 0.62) 0%, rgb(0 0 0 / 0.3) 50%, rgb(0 0 0 / 0) 100%);
+}
+.player-scrim--bottom {
+  bottom: 0;
+  height: min(18rem, 50vh);
+  background: linear-gradient(to top, rgb(0 0 0 / 0.86) 0%, rgb(0 0 0 / 0.6) 40%, rgb(0 0 0 / 0) 100%);
+}
+
+.player-top,
+.player-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: auto;
+}
+.player-top {
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: round(var(--space-4), 2px);
+  padding: round(var(--space-6), 2px) var(--player-gutter) 0;
+}
+/* Show / hide is opacity only: no slide, so the controls never rest in a translated layer. */
+
+.player-titles { min-width: 0; }
+.player-title {
+  overflow: hidden;
+  font-family: var(--font-sans);
+  font-size: var(--fs-title);
+  font-weight: var(--fw-bold);
+  line-height: var(--lh-snug);
+  letter-spacing: var(--tracking-title);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.player-subtitle {
+  overflow: hidden;
+  margin-top: var(--space-0);
+  color: var(--c-text-2);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.player-bottom {
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: round(var(--space-2), 2px);
+  padding: 0 var(--player-gutter) round(var(--space-6), 2px);
+}
+.player-timeline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+.player-time {
+  flex: none;
+  min-width: 4.25em;
+  color: var(--c-text-2);
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
+}
+.player-time--remaining { text-align: right; }
+.player-controls {
+  display: flex;
+  align-items: center;
+  gap: round(var(--space-1), 2px);
+  margin-inline: calc(-1 * round(var(--space-2), 2px));
+}
+
+/* ---- Control buttons: icon only at rest (white over the scrim, no drop-shadow);
+   current = a white circular platter (opacity) with a dark icon; pressed = the platter scales 0.94.
+   Even CSS px boxes and icons per root step, so both land on whole device pixels at DPR 1, 1.5 and 2.
+   Text buttons (Quality "Original") are pill platters. ---- */
+.player-btn {
+  --size: var(--player-btn);
+  position: relative;
+  isolation: isolate;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--size);
+  height: var(--size);
+  border-radius: var(--radius-pill);
+  color: #fff;
+  transition: color var(--t-label) var(--ease-out);
+}
+.player-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--current-platter);
+  opacity: 0;
+  transform: scale(var(--player-platter-rest, 1));
+  transition: opacity var(--t-focus-out) var(--ease-out), transform var(--t-press-out) var(--ease-out);
+}
+.player-btn .icon { width: var(--icon-player); height: var(--icon-player); }
+.player-btn[data-current] { color: var(--on-current-platter); }
+.player-btn[data-current]::before { opacity: 1; transform: none; transition-duration: var(--t-focus-in), var(--t-press-out); }
+.player-btn:active::before { transform: scale(0.94); transition-duration: var(--t-focus-in), var(--t-press-in); }
+.player-btn--primary { --size: var(--player-btn-primary); }
+.player-btn--primary .icon { width: var(--icon-player-primary); height: var(--icon-player-primary); }
+.player-btn--small { --size: var(--control-h-sm); }
+.player-btn--small .icon { width: var(--icon-inline); height: var(--icon-inline); }
+.player-btn--text {
+  display: inline-flex;
+  gap: var(--space-2);
+  width: auto;
+  padding: 0 var(--space-4);
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-semibold);
+  font-variant-numeric: tabular-nums;
+}
+.player-btn--text .icon { width: var(--icon-ui); height: var(--icon-ui); }
+.player-btn-text { white-space: nowrap; }
+/* Pressed toggles (subtitles on, stats open, PiP) keep a 4 px accent dot under the icon. */
+.player-btn[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  bottom: 4px;
+  left: calc(50% - 2px);
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--c-accent-strong);
+}
+.player-btn[aria-pressed="true"][data-current]::after { background: var(--c-accent-deep); }
+
+/* ---- Volume: the slider unfolds on hover / keyboard focus ---- */
+.player-volume {
+  display: flex;
+  align-items: center;
+}
+.player-volume-slider {
+  --level: 1;
+  width: 0;
+  height: var(--player-ctl);
+  margin: 0;
+  opacity: 0;
+  background: transparent;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+  /* Width never animates (that would relayout every frame): it opens at once (the spacer after it absorbs the change) and fades. */
+  transition: opacity var(--t-focus-out) var(--ease-out);
+}
+html[data-input="pointer"] .player-volume:hover .player-volume-slider,
+.player-volume[data-has-current] .player-volume-slider {
+  width: 6.5rem;
+  margin: 0 var(--space-3) 0 var(--space-1);
+  opacity: 1;
+}
+.player-volume-slider[data-current] { box-shadow: none; }
+.player-volume-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, #fff calc(var(--level) * 100%), rgb(255 255 255 / 0.28) 0);
+}
+/* The knob (the slider recipe) rests at scale(0): while Mute is current only the track is revealed; the slider itself
+   current (or under the pointer) shows the knob and the 6 px track, so moving onto it reads as a change of current. */
+.player-volume-slider::-webkit-slider-thumb {
+  width: 16px;
+  height: 16px;
+  margin-top: calc((4px - 16px) / 2);
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 6px rgb(0 0 0 / 0.5);
+  transform: scale(0);
+  transition: transform var(--t-focus-out) var(--ease-out);
+  -webkit-appearance: none;
+  appearance: none;
+}
+.player-volume-slider[data-current]::-webkit-slider-runnable-track { height: 6px; margin-top: -1px; }
+.player-volume-slider[data-current]::-webkit-slider-thumb,
+html[data-input="pointer"] .player-volume-slider:hover::-webkit-slider-thumb { transform: none; transition-duration: var(--t-focus-in); }
+.player-volume-slider[data-current]::-webkit-slider-thumb { margin-top: calc((6px - 16px) / 2); }
+
+/* ---- Scrubber (ui/scrubber.js) ---- */
+snacks-scrubber.scrubber {
+  --played: 0;
+  --hover: 0;
+  --buffer-start: 0;
+  --buffer-end: 0;
+  --track-h: 4px;
+  position: relative;
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 1.75rem;
+  container-type: inline-size;
+  cursor: pointer;
+  touch-action: none;
+}
+/* Scrubber recipe: the track is drawn 6 px tall and rests at scaleY(0.667) (4 px); current,
+   hovered or dragging it grows to 1 and the knob appears (scale 0 → 1). Transform only; radius constant. */
+.scrubber-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 6px;
+  margin-top: -3px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: rgb(255 255 255 / 0.22);
+  transform: scaleY(0.667);
+  transition: transform var(--t-focus-out) var(--ease-out);
+}
+.scrubber[data-current] .scrubber-track,
+.scrubber[data-dragging] .scrubber-track,
+.scrubber[data-scrubbing] .scrubber-track,
+html[data-input="pointer"] .scrubber:hover .scrubber-track { transform: none; transition-duration: var(--t-focus-in); }
+.scrubber-buffered,
+.scrubber-hover,
+.scrubber-played {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+}
+.scrubber-buffered {
+  left: calc(var(--buffer-start) * 100%);
+  right: calc((1 - var(--buffer-end)) * 100%);
+  background: rgb(255 255 255 / 0.3);
+}
+.scrubber-hover {
+  width: calc(var(--hover) * 100%);
+  background: rgb(255 255 255 / 0.38);
+  opacity: 0;
+  transition: opacity var(--t-focus-out) var(--ease-out);
+}
+.scrubber[data-hovering] .scrubber-hover { opacity: 1; transition-duration: var(--t-focus-in); }
+/* scaleX: the per-frame position update never triggers layout. */
+.scrubber-played {
+  right: 0;
+  background: linear-gradient(to right, var(--c-accent-deep), var(--c-accent-strong));
+  transform: scaleX(var(--played));
+  transform-origin: left center;
+}
+.scrubber-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--at) * 100%);
+  width: 3px;
+  margin-left: -1.5px;
+  background: rgb(0 0 0 / 0.7);
+}
+.scrubber-thumb {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.5);
+  transform: translateX(calc(var(--played) * 100cqw)) scale(0);
+  transition: transform var(--t-focus-out) var(--ease-out);
+  pointer-events: none;
+}
+html[data-input="pointer"] .scrubber:hover .scrubber-thumb,
+.scrubber[data-dragging] .scrubber-thumb,
+.scrubber[data-scrubbing] .scrubber-thumb,
+.scrubber[data-current] .scrubber-thumb { transform: translateX(calc(var(--played) * 100cqw)) scale(1); transition-duration: var(--t-focus-in); }
+.scrubber[data-dragging] .scrubber-thumb,
+.scrubber[data-scrubbing] .scrubber-thumb { transition: none; }
+html[data-tv] .scrubber-thumb { width: 22px; height: 22px; margin: -11px 0 0 -11px; }
+
+/* Hover / drag / remote preview: trickplay thumbnail + chapter + time, centred on the time. */
+.scrubber-preview {
+  position: absolute;
+  bottom: calc(100% + 0.6rem);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  /* Follows the pointer by transform, not `left`: no relayout per pointer move (with `left` each move
+     was a layout shift). scrubber.js computes the whole offset, centred on the time and with the thumbnail on the
+     device pixel grid (--preview-y is that sub-pixel nudge). */
+  transform: translate(var(--preview-x, 0px), var(--preview-y, 0px));
+  pointer-events: none;
+}
+/* The box is the tile's own size on the device grid (scrubber.js: 640 px tiles at DPR 2 → 320 CSS px); the clamp is
+   the layout's wish before a manifest arrives. */
+.trick {
+  position: relative;
+  width: var(--trick-w, clamp(11rem, 16vw, 20rem));
+  height: var(--trick-h, auto);
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  margin-bottom: var(--space-1);
+  border-radius: var(--radius-md);
+  background: rgb(20 22 30 / 0.85);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.22), var(--shadow-3);
+}
+.trick .trick-sheet {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--sheet-w, 0);
+  height: var(--sheet-h, 0);
+  max-width: none;
+  opacity: 0;
+  transform: translate(var(--sheet-x, 0), var(--sheet-y, 0));
+}
+.trick[data-ready] .trick-sheet { opacity: 1; }
+/* Chapter and time share one dark plate ("Main · 1:30"): one label treatment, its contrast never the frame's. */
+.scrubber-preview-label {
+  display: flex;
+  align-items: baseline;
+  max-width: 22rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: var(--radius-sm);
+  background: rgb(10 11 16 / 0.82);
+  color: var(--c-text);
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-semibold);
+  white-space: nowrap;
+}
+.scrubber-preview-chapter {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--c-text-2);
+  font-weight: var(--fw-medium);
+  text-overflow: ellipsis;
+}
+.scrubber-preview-chapter::after { content: "\00a0·\00a0"; }
+.scrubber-preview-chapter[hidden] { display: none; }
+.scrubber-preview-time { flex: none; }
+
+/* ---- Subtitles (subtitles.js): sized/styled from Settings, lifted above visible controls ---- */
+.player-subs {
+  --sub-size: max(1rem, 3.9vh);
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  pointer-events: none;
+}
+.player-stage:not([data-first-frame]) .player-subs,
+.player-stage[data-blocking] .player-subs { visibility: hidden; }
+/* Styled ASS (ass-renderer.js): libass's canvas, placed and sized by JASSUB over the video (never sized here), gated like the
+   WebVTT overlay. */
+.player-stage:not([data-first-frame]) canvas.JASSUB,
+.player-stage[data-blocking] canvas.JASSUB { visibility: hidden; }
+.player-subs[data-size="small"] { --sub-size: max(0.875rem, 3.1vh); }
+.player-subs[data-size="large"] { --sub-size: max(1.125rem, 4.8vh); }
+.player-subs[data-size="xlarge"] { --sub-size: max(1.25rem, 5.9vh); }
+.sub-region {
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.12em;
+}
+.sub-region--top { top: 6%; }
+.sub-region--middle { top: 50%; transform: translateY(-50%); }
+/* Bottom cues sit above the controls while they show. The lift is a change of `bottom` (layout), so the
+   text always rests untransformed (crisp at every density); the glide between the two places is a
+   one-shot transform animation from where the cues were (FLIP), restarted by each change of state. */
+.sub-region--bottom { bottom: 7%; }
+.player-stage[data-first-frame] .sub-region--bottom { animation: subs-fall var(--t-chrome-out) var(--ease-out); }
+.player-stage[data-controls="visible"][data-first-frame] .sub-region--bottom {
+  bottom: calc(7% + var(--subs-lift));
+  animation: subs-rise var(--t-chrome-in) var(--ease-out);
+}
+@keyframes subs-rise { from { transform: translateY(var(--subs-lift)); } }
+@keyframes subs-fall { from { transform: translateY(calc(-1 * var(--subs-lift))); } }
+.sub-cue { max-width: 100%; text-align: center; }
+.sub-cue[data-align="start"] { align-self: flex-start; text-align: left; }
+.sub-cue[data-align="end"] { align-self: flex-end; text-align: right; }
+.sub-text {
+  padding: 0.04em 0.3em;
+  border-radius: 0.14em;
+  color: #fff;
+  font-family: var(--font-text);
+  font-size: var(--sub-size);
+  font-weight: var(--fw-semibold);
+  line-height: 1.3;
+  letter-spacing: 0;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.sub-text i { font-style: italic; }
+.sub-text b { font-weight: var(--fw-heavy); }
+.player-subs[data-background="shadow"] .sub-text { text-shadow: 0 0 0.12em rgb(0 0 0 / 0.95), 0 0.04em 0.18em rgb(0 0 0 / 0.9), 0 0 0.5em rgb(0 0 0 / 0.5); }
+.player-subs[data-background="box"] .sub-text { background: rgb(0 0 0 / 0.74); }
+.player-subs[data-background="none"] .sub-text { text-shadow: 0 0 0.06em rgb(0 0 0 / 0.95), 0 0 0.02em rgb(0 0 0 / 0.95); }
+
+/* ---- Skip intro / Skip credits / Up Next: bottom-right, at one fixed place above the control row
+   (shown or hidden), so they never move and their text never rests in a transformed layer ---- */
+.player-overlays {
+  position: absolute;
+  right: var(--player-gutter);
+  bottom: calc(var(--player-bottom-h, 8.5rem) + var(--space-4));
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-4);
+  pointer-events: none;
+}
+.player-overlays > * { pointer-events: auto; }
+
+/* Skip pills: the button recipe as a pill on an opaque e3 rest platter with a hairline edge; current =
+   the white platter with a dark label. */
+.player-pill {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: var(--control-h-lg);
+  padding: 0 var(--space-5) 0 var(--space-6);
+  border-radius: var(--radius-pill);
+  color: #fff;
+  font-family: var(--font-sans);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  letter-spacing: -0.005em;
+  animation: player-rise var(--t-sheet) var(--ease-out) backwards;
+  transition: color var(--t-label) var(--ease-out);
+}
+.player-pill::before,
+.player-pill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  transform: scale(var(--player-platter-rest, 1));
+  transition: opacity var(--t-focus-out) var(--ease-out), transform var(--t-press-out) var(--ease-out);
+}
+.player-pill::before {
+  background: var(--surface-e3);
+  box-shadow: inset 0 0 0 1px var(--c-hairline-strong), var(--shadow-popover);
+}
+.player-pill::after { background: var(--current-platter); opacity: 0; }
+.player-pill .icon { width: var(--icon-inline); height: var(--icon-inline); }
+.player-pill[data-current] { color: var(--on-current-platter); }
+.player-pill[data-current]::before,
+.player-pill[data-current]::after { transform: none; }
+.player-pill[data-current]::after { opacity: 1; transition-duration: var(--t-focus-in), var(--t-press-out); }
+.player-pill:active::before,
+.player-pill:active::after { transform: scale(0.97); transition-duration: var(--t-focus-in), var(--t-press-in); }
+
+/* Up Next: an opaque e3 card — the next episode's still, an eyebrow (the countdown), its title and
+   meta, and two platter buttons. The countdown is a hairline bar along the still's lower edge that fills
+   by scaleX (painted per frame through --progress: composite only). */
+/* Geometry in even CSS px per root step (tokens.css --upnext-*): the still is 16:9 at a width that is a
+   multiple of 32, so its height is even too, and the still lands on whole device px at 1×, 1.5× and 2×. The hairline
+   is an inset shadow (a 1 px border would put the still on a half device px at 1.5×). The text column is centred by
+   its text height and the buttons' widths follow their labels, so chrome.js moves the card, the button row and each
+   button onto the device grid once laid out; the spacing inside the buttons is even px, so their
+   icons land with them. */
+.upnext {
+  display: grid;
+  grid-template-columns: var(--upnext-art-w) fit-content(var(--upnext-body-w));
+  align-items: center;
+  gap: var(--upnext-gap);
+  padding: var(--upnext-pad) var(--upnext-pad-end) var(--upnext-pad) var(--upnext-pad);
+  border-radius: var(--r-3);
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-popover), inset 0 0 0 1px var(--c-hairline);
+  animation: player-rise var(--t-sheet) var(--ease-out) backwards;
+}
+.upnext-art {
+  position: relative;
+  width: var(--upnext-art-w);
+  height: calc(var(--upnext-art-w) * 9 / 16);
+  overflow: hidden;
+  border-radius: var(--r-2);
+  background: var(--surface-e2);
+}
+.upnext-art .art {
+  position: absolute;
+  inset: 0;
+}
+.upnext-art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+  pointer-events: none;
+}
+.upnext-art-fallback {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--c-text-3);
+}
+.upnext-art-fallback .icon { width: var(--icon-player); height: var(--icon-player); }
+.upnext-progress {
+  --progress: 0;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: rgb(0 0 0 / 0.5);
+}
+.upnext-progress::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  transform: scaleX(var(--progress));
+  transform-origin: 0 50%;
+}
+.upnext-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.upnext-eyebrow {
+  color: var(--c-text-2);
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-semibold);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+}
+.upnext-title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  font-size: var(--fs-title-sm);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-snug);
+  letter-spacing: var(--tracking-title);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.upnext-meta { color: var(--c-text-2); font-size: var(--fs-caption); }
+.upnext-actions {
+  display: flex;
+  gap: round(var(--space-2), 2px);
+  margin-top: round(var(--space-3), 2px);
+}
+/* Even-px spacing, and the label starts at the padding (not centred in a width rounded up to device px), so the Play
+   icon lands on the device grid with its button. */
+.upnext-actions .btn { justify-content: flex-start; gap: round(var(--space-2), 2px); padding: 0 round(var(--space-5), 2px); }
+
+/* ---- HUD: volume / seek / speed feedback ---- */
+/* Centred by flex, not translate(-50%): the HUD text never rests at a fractional transform. */
+.player-hud-slot {
+  position: absolute;
+  top: max(4.5rem, 11%);
+  left: 0;
+  right: 0;
+  z-index: 8;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.player-hud {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-5) var(--space-2) var(--space-4);
+  border-radius: var(--radius-pill);
+  background: var(--surface-e3);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08), var(--shadow-2);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  animation: player-hud 1100ms var(--ease-out) both;
+}
+.player-hud .icon { width: var(--icon-ui); height: var(--icon-ui); }
+.player-hud-meter {
+  --level: 0;
+  width: 6rem;
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, #fff calc(var(--level) * 100%), rgb(255 255 255 / 0.25) 0);
+}
+
+/* ---- Stats ("I"): an opaque e3 panel under the top bar; label / value rows with tabular figures ---- */
+.player-stats {
+  position: absolute;
+  top: calc(var(--space-6) + var(--player-btn) + var(--space-4));
+  left: var(--player-gutter);
+  z-index: 9;
+  width: min(28rem, calc(100% - 2 * var(--player-gutter)));
+  max-height: calc(100% - var(--player-btn) - 2 * var(--space-10));
+  overflow: auto;
+  padding: var(--space-3) var(--space-3) var(--space-5) var(--space-5);
+  border: 1px solid var(--c-hairline);
+  border-radius: var(--r-3);
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-popover);
+  animation: player-pop var(--t-panel-in) var(--ease-out) backwards;
+}
+.player-stats-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+.player-stats-title {
+  font-family: var(--font-sans);
+  font-size: var(--fs-title-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: var(--tracking-title);
+}
+.player-stats-rows {
+  display: grid;
+  gap: var(--space-1);
+  padding-right: var(--space-2);
+}
+.player-stats-row {
+  display: grid;
+  grid-template-columns: 8.5rem minmax(0, 1fr);
+  gap: var(--space-3);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-snug);
+}
+.player-stats-row dt { color: var(--c-text-3); }
+.player-stats-row dd {
+  overflow-wrap: anywhere;
+  color: var(--c-text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- Messages: errors, stream limit, capacity, "Are you still watching?" ---- */
+/* The empty/error recipe on an opaque e3 card over the dimmed last frame: a 48 px line icon
+   (no badge, no violet), a title-2 headline, one sentence, platter buttons (one primary). */
+.player-message {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  padding: var(--space-8) var(--player-gutter);
+  background: radial-gradient(ellipse at center, rgb(0 0 0 / 0.58), rgb(0 0 0 / 0.84));
+  animation: player-fade var(--t-sheet) var(--ease-out) backwards;
+}
+.player-message-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  width: min(34rem, 100%);
+  max-height: 100%;
+  overflow: auto;
+  padding: var(--space-8) var(--space-8) var(--space-7);
+  border: 1px solid var(--c-hairline);
+  border-radius: var(--r-3);
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-popover);
+  text-align: center;
+  animation: player-rise var(--t-sheet) var(--ease-out) backwards;
+}
+.player-message-icon {
+  display: grid;
+  place-items: center;
+  margin-bottom: var(--space-2);
+  color: var(--c-text-2);
+}
+/* Owner decision 4: the player's thin-line icons keep their stroke (the 2 px default), whatever their size. */
+.player-message-icon .icon { width: 48px; height: 48px; stroke-width: var(--icon-stroke-sm); }
+.player-message[data-kind="error"] .player-message-icon { color: var(--c-danger-text); }
+.player-message-title {
+  font-family: var(--font-sans);
+  font-size: 1.375rem;
+  font-weight: var(--fw-semibold);
+  line-height: 1.2;
+  letter-spacing: -0.012em;
+  text-wrap: balance;
+}
+.player-message-name { font-weight: var(--fw-bold); }
+.player-message-text {
+  max-width: 28rem;
+  color: var(--c-text-2);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+}
+.player-message-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.player-sessions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  margin-top: var(--space-3);
+}
+.player-session {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-2);
+  border-radius: var(--r-2);
+  background: var(--surface-e2);
+  text-align: left;
+}
+.player-session-art {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--r-1);
+  background: var(--surface-e4);
+}
+.player-session-art .art { position: absolute; inset: 0; }
+.player-session-art .art-fallback .icon { width: 1.25rem; height: 1.25rem; }
+.player-session-body { min-width: 0; }
+.player-session-title {
+  overflow: hidden;
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-semibold);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.player-session-device { color: var(--c-text-3); font-size: var(--fs-caption); }
+
+/* ---- Popovers: Audio & Subtitles, Quality, Speed (ui/popover.js positions them) ---- */
+.layer-player > .player-popovers {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+}
+.player-popover-root {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+}
+.player-popover {
+  position: absolute;
+  min-width: 16rem;
+  max-width: calc(100% - 2rem);
+  max-height: min(72vh, 36rem);
+  overflow: auto;
+  padding: var(--space-3);
+  border: 1px solid var(--c-hairline);
+  border-radius: var(--r-3);
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-popover);
+  color: var(--c-text);
+  animation: player-pop var(--t-panel-in) var(--ease-out) backwards;
+}
+.player-popover[data-closing] { animation: player-pop-out var(--t-panel-out) var(--ease-in) both; }
+.player-popover--narrow { min-width: 11.5rem; }
+.player-panel-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(14.5rem, 1fr));
+  gap: var(--space-3);
+}
+.player-panel-column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.player-panel-column + .player-panel-column {
+  padding-left: var(--space-3);
+  border-left: 1px solid var(--c-hairline);
+}
+.player-panel-heading {
+  margin: var(--space-1) var(--space-3) var(--space-2);
+  color: var(--c-text-3);
+  font-family: var(--font-text);
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+}
+.player-panel-list {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0);
+  max-height: min(52vh, 26rem);
+  overflow: auto;
+}
+.player-panel-empty {
+  padding: var(--space-2) var(--space-3);
+  color: var(--c-text-3);
+  font-size: var(--fs-body-sm);
+}
+.player-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto var(--icon-inline);
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: var(--control-h);
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+  border-radius: var(--r-2);
+  color: var(--c-text-2);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  text-align: left;
+}
+/* Rows ride on the panel's sliding platter (popover.js): the current one is white with dark text; the
+   checked one is bold and white with the accent check at its end (deep accent on the white platter). */
+.player-option[aria-checked="true"] { font-weight: var(--fw-semibold); }
+.player-option[aria-checked="true"]:not([data-current]) { color: var(--c-text); }
+.player-option[data-current] .player-option-hint { color: rgb(10 11 16 / 0.6); }
+.player-option-label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.player-option-hint {
+  color: var(--c-text-3);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-regular);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.player-option-check {
+  display: grid;
+  place-items: center;
+  width: var(--icon-inline);
+  height: var(--icon-inline);
+  color: var(--c-accent-strong);
+}
+.player-option-check .icon { width: var(--icon-inline); height: var(--icon-inline); }
+.player-option[data-current] .player-option-check { color: var(--c-accent-deep); }
+
+/* ---- TV mode: the same recipes on the TV geometry tokens; the platter rests at 0.94 and grows to 1
+   (the icon is never scaled) ---- */
+html[data-tv] .layer-player { --player-platter-rest: var(--platter-rest-scale-tv); }
+/* The TV's own volume rules; a slider in the remote's focus path would swallow ←/→. */
+html[data-tv] .player-volume-slider { display: none; }
+
+/* ---- Narrow windows ---- */
+@media (max-width: 760px) {
+  .player-btn[data-control="back10"],
+  .player-btn[data-control="fwd10"],
+  .player-btn[data-control="speed"],
+  .player-btn[data-control="pip"] { display: none; }
+  .player-panel-columns { grid-template-columns: minmax(0, 1fr); }
+  .player-panel-column + .player-panel-column { padding-left: 0; border-left: 0; }
+  .upnext { --upnext-art-w: 160px; grid-template-columns: var(--upnext-art-w) minmax(0, 1fr); }
+}
+
+/* ---- Motion ---- */
+@keyframes player-in { from { opacity: 0; } }
+@keyframes player-fade { from { opacity: 0; } }
+@keyframes player-spin { to { transform: rotate(360deg); } }
+@keyframes player-rise { from { opacity: 0; transform: translateY(8px); } }
+@keyframes player-pop { from { opacity: 0; transform: translateY(4px); } }
+@keyframes player-pop-out { to { opacity: 0; } }
+@keyframes player-pulse {
+  0% { opacity: 0; transform: scale(0.72); }
+  22% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.35); }
+}
+@keyframes player-hud {
+  0% { opacity: 0; transform: translateY(-4px); }
+  12% { opacity: 1; transform: none; }
+  78% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* Reduced motion (the OS preference or the app setting, one flag html[data-motion="reduced"]):
+   nothing moves. Feedback, cards and panels appear and disappear at once (the global rule would clamp
+   these to 1 ms and leave the HUD at its invisible end state), and the cues jump to their place. */
+html[data-motion="reduced"] .player-volume-slider::-webkit-slider-thumb { transition: none; }
+html[data-motion="reduced"] :is(.player-hud, .player-pulse, .player-paused-glyph, .player-pill, .upnext, .player-message,
+  .player-message-card, .player-popover, .player-stats, .player-loading-status, .player-wait-actions, .layer-player, .sub-region--bottom) { animation: none; }

@@ -1,0 +1,67 @@
+{
+ "page": 1,
+ "results": [
+  {
+   "adult": false,
+   "backdrop_path": null,
+   "genre_ids": [
+    35
+   ],
+   "id": 7101,
+   "origin_country": [
+    "GB"
+   ],
+   "original_language": "en",
+   "original_name": "Northwind Station",
+   "overview": "x",
+   "popularity": 50.0,
+   "poster_path": "/t7101.jpg",
+   "first_air_date": "2005-01-10",
+   "name": "Northwind Station",
+   "vote_average": 7,
+   "vote_count": 10
+  },
+  {
+   "adult": false,
+   "backdrop_path": null,
+   "genre_ids": [
+    35
+   ],
+   "id": 7102,
+   "origin_country": [
+    "GB"
+   ],
+   "original_language": "en",
+   "original_name": "Northwind Station",
+   "overview": "x",
+   "popularity": 10.0,
+   "poster_path": "/t7102.jpg",
+   "first_air_date": "2011-06-01",
+   "name": "Northwind Station",
+   "vote_average": 7,
+   "vote_count": 10
+  },
+  {
+   "adult": false,
+   "backdrop_path": null,
+   "genre_ids": [
+    35
+   ],
+   "id": 7103,
+   "origin_country": [
+    "GB"
+   ],
+   "original_language": "en",
+   "original_name": "Northwind Station: Afterhours",
+   "overview": "x",
+   "popularity": 1.0,
+   "poster_path": "/t7103.jpg",
+   "first_air_date": "2012-01-01",
+   "name": "Northwind Station: Afterhours",
+   "vote_average": 7,
+   "vote_count": 10
+  }
+ ],
+ "total_pages": 1,
+ "total_results": 3
+}

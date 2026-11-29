@@ -75,7 +75,7 @@ public sealed class DeviceSlotSelectionTests
             && TranscodingService.CanDeviceEncodeCodec(d, d.DeviceId, codec));
         bool selectedVendorCanEncode = devices.Any(d =>
             d.DeviceId != "cpu"
-            && string.Equals(d.DeviceId, hwPref, StringComparison.OrdinalIgnoreCase)
+            && Snacks.Services.Hardware.HardwareCards.MatchesPreference(d.DeviceId, hwPref)
             && TranscodingService.CanDeviceEncodeCodec(d, d.DeviceId, codec));
 
         foreach (var device in devices)
@@ -333,5 +333,39 @@ public sealed class DeviceSlotSelectionTests
     {
         var devices = new List<HardwareDevice> { Cpu() };
         PickDevice(devices, "auto", "av1").Should().Be("cpu");
+    }
+
+    /// <summary>
+    ///     A vendor preference covers every card of that vendor: "intel" + AV1 lands on the Intel card that encodes AV1,
+    ///     not on the CPU, and a card id selects only that card.
+    /// </summary>
+    [Fact]
+    public void Vendor_preference_picks_whichever_of_its_cards_can_encode()
+    {
+        var igpu = new HardwareDevice { DeviceId = "intel:00:02.0", SupportedCodecs = ["h264", "h265"], IsHardware = true };
+        var arc  = new HardwareDevice { DeviceId = "intel:03:00.0", SupportedCodecs = ["h264", "h265", "av1"], IsHardware = true };
+        var devices = new List<HardwareDevice> { igpu, arc, Cpu() };
+
+        PickDevice(devices, "intel", "av1").Should().Be("intel:03:00.0");
+        PickDevice(devices, "intel", "h265").Should().Be("intel:00:02.0");
+        PickDevice(devices, "intel:03:00.0", "h265").Should().Be("intel:03:00.0");
+        TranscodingService.IsDeviceEligibleUnderHwPref("nvidia:1", "intel", true, true).Should().BeFalse();
+        TranscodingService.IsDeviceEligibleUnderHwPref("nvidia:1", "nvidia", true, true).Should().BeTrue();
+    }
+
+    /// <summary>
+    ///     An HDR source with tone mapping off is kept off Rockchip MPP (8-bit only) so the CPU keeps its HDR10 — unless
+    ///     the user pinned an rkmpp encoder, which must stay schedulable on the card (the CPU never offers it).
+    /// </summary>
+    [Fact]
+    public void Hdr_without_tone_mapping_skips_rockchip_unless_its_encoder_is_pinned()
+    {
+        var rk = new HardwareDevice { DeviceId = "rockchip:0", Vendor = "rockchip", SupportedCodecs = ["h264", "h265"], Encoders = ["h264_rkmpp", "hevc_rkmpp"], IsHardware = true };
+
+        TranscodingService.CanDeviceServeItem(rk, rk.DeviceId, "h265", sourceIsHdr: true, tonemapHdrToSdr: false, exactEncoderPinned: false).Should().BeFalse();
+        TranscodingService.CanDeviceServeItem(rk, rk.DeviceId, "h265", sourceIsHdr: true, tonemapHdrToSdr: false, exactEncoderPinned: true).Should().BeTrue();
+        TranscodingService.CanDeviceServeItem(rk, rk.DeviceId, "h265", sourceIsHdr: true, tonemapHdrToSdr: true, exactEncoderPinned: false).Should().BeTrue();
+        TranscodingService.CanDeviceServeItem(rk, rk.DeviceId, "av1", sourceIsHdr: false, tonemapHdrToSdr: false, exactEncoderPinned: false).Should().BeFalse();
+        TranscodingService.CanDeviceServeItem(null, "cpu", "h265", sourceIsHdr: true, tonemapHdrToSdr: false, exactEncoderPinned: false).Should().BeTrue();
     }
 }

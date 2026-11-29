@@ -360,6 +360,16 @@ public sealed class IntegrationService
     private sealed record PathMapping(LibraryRoot Root, string MappedPath);
 
     /// <summary>
+    ///     Shares the established Docker/bind-mount mapping (<see cref="MapPath"/>) with the media server's exact
+    ///     Sonarr/Radarr file matching: the Snacks path rewritten onto <paramref name="providerRoot"/>, or
+    ///     <see langword="null"/> when no trailing segment of the root appears in the path.
+    /// </summary>
+    /// <param name="snacksFilePath"> A file path as Snacks sees it. </param>
+    /// <param name="providerRoot"> A movie/series folder as the Arr sees it. </param>
+    internal static string? MapLibraryPath(string snacksFilePath, string providerRoot) =>
+        MapPath(snacksFilePath, [new LibraryRoot("catalog", providerRoot)])?.MappedPath;
+
+    /// <summary>
     ///     Given a Snacks file path, finds the <paramref name="roots"/> entry whose
     ///     trailing path segments also appear in the Snacks path, and returns the
     ///     Snacks path rewritten onto that root. Handles Docker/bind-mount layouts

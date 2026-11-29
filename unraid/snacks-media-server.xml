@@ -1,0 +1,49 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>Snacks</Name>
+  <Repository>derekshreds/snacks-docker:latest</Repository>
+  <Registry>https://hub.docker.com/r/derekshreds/snacks-docker</Registry>
+  <Network>host</Network>
+  <MyIP/>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/derekshreds/Snacks/issues</Support>
+  <Project>https://github.com/derekshreds/Snacks</Project>
+  <Overview>
+    Automated video library encoder with the optional built-in media server switched on. This is the same container as the "Snacks" template; use this one if you also want to stream your movies, shows and music to the Snacks Player app (profiles, households, PINs, parental controls, adaptive quality, HDR, subtitles). Transcoded output is the same as with the plain template; while the media server is on, replacing or deleting a file someone is watching waits up to PlaybackLeaseWaitSeconds (120 s). Both templates are named "Snacks" and edit the same container.
+
+    The media server is pinned on with SNACKS_MEDIA_Enabled=true (the Settings switch shows a lock; remove the variable to control it from the GUI). Players connect to the web port 6767 — host networking needs no extra port. Libraries must be inside the Media Library path (/app/work/uploads). Its database and artwork live in the Config path. The Transcode Cache path holds disposable video segments (default limit 20 GB): put it on a cache pool or SSD.
+
+    Players are accepted from your local network only. For remote players, enable control-panel sign-in, turn on "Allow players outside my local network" and publish 6767 only through your own HTTPS reverse proxy that sends X-Forwarded-For (without it every client looks local). Guide: /docs/index.html on your running Snacks server.
+
+    Batch encodes yield the CPU to playback only with --cap-add=SYS_NICE in Extra Parameters (root only: no effect when PUID/PGID are set); otherwise they keep their priority while someone watches.
+
+    Hardware acceleration: pass /dev/dri (the default device entry below) for Intel iGPU. For NVIDIA, install the Nvidia-Driver plugin and set Extra Parameters to "--runtime=nvidia" with NVIDIA_VISIBLE_DEVICES=all and NVIDIA_DRIVER_CAPABILITIES=compute,video,utility.
+  </Overview>
+  <Category>MediaApp:Video MediaServer:Video MediaServer:Music Tools:Utilities</Category>
+  <WebUI>http://[IP]:[PORT:6767]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/derekshreds/Snacks/master/unraid/snacks-media-server.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/derekshreds/Snacks/master/electron-app/icons/snacks.png</Icon>
+  <ExtraParams/>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires/>
+  <Config Name="WebUI" Target="6767" Default="6767" Mode="tcp" Description="Snacks web interface. Host networking is required for cluster discovery, so this is informational only — Unraid will not bind it." Type="Port" Display="always-hide" Required="false" Mask="false">6767</Config>
+  <Config Name="Media Library" Target="/app/work/uploads" Default="/mnt/user/Media" Mode="rw" Description="Path to your video library. Snacks reads originals here and (optionally) writes encoded files back in place." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/Media</Config>
+  <Config Name="Config" Target="/app/work/config" Default="/mnt/user/appdata/snacks/config" Mode="rw" Description="Persists settings.json and the SQLite database across container updates." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/snacks/config</Config>
+  <Config Name="Logs" Target="/app/work/logs" Default="/mnt/user/appdata/snacks/logs" Mode="rw" Description="Per-encode FFmpeg log files." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/snacks/logs</Config>
+  <Config Name="App Updates" Target="/app/work/app" Default="/mnt/user/appdata/snacks/app" Mode="rw" Description="Server updates Snacks downloads and installs itself (Settings, System, Updates), kept when the container is recreated. A release that needs a new image still shows update ready on the Docker tab." Type="Path" Display="advanced" Required="false" Mask="false">/mnt/user/appdata/snacks/app</Config>
+  <Config Name="Transcode Cache" Target="/app/work/transcode-cache" Default="/mnt/user/appdata/snacks/transcode-cache" Mode="rw" Description="Media server: disposable transcoded video segments, limited by the cache size setting (20 GB by default). Use a dedicated folder on a cache pool or SSD, or a new empty folder in RAM such as /tmp/snacks-transcode-cache (then set SNACKS_MEDIA_TranscodeCacheMaxGb below the RAM you can spare); Snacks refuses a folder holding anything else, so /tmp itself is refused." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/snacks/transcode-cache</Config>
+  <Config Name="Intel/AMD GPU (/dev/dri)" Target="/dev/dri" Default="/dev/dri" Mode="" Description="Pass through Intel iGPU or AMD GPU for VAAPI/QSV hardware acceleration. Remove this entry if your server has no compatible GPU." Type="Device" Display="always" Required="false" Mask="false">/dev/dri</Config>
+  <Config Name="ASPNETCORE_ENVIRONMENT" Target="ASPNETCORE_ENVIRONMENT" Default="Production" Mode="" Description="ASP.NET Core environment. Leave as Production." Type="Variable" Display="advanced-hide" Required="false" Mask="false">Production</Config>
+  <Config Name="SNACKS_WORK_DIR" Target="SNACKS_WORK_DIR" Default="/app/work" Mode="" Description="Internal working directory inside the container. Do not change unless you know what you're doing." Type="Variable" Display="advanced-hide" Required="false" Mask="false">/app/work</Config>
+  <Config Name="SNACKS_INSTALL_KIND" Target="SNACKS_INSTALL_KIND" Default="unraid" Mode="" Description="Tells Snacks it is managed by Unraid, so its update notice points to the Docker tab&apos;s &quot;update ready&quot;. Do not change." Type="Variable" Display="advanced-hide" Required="false" Mask="false">unraid</Config>
+  <Config Name="FFMPEG_PATH" Target="FFMPEG_PATH" Default="/usr/lib/jellyfin-ffmpeg/ffmpeg" Mode="" Description="Path to the bundled jellyfin-ffmpeg binary. Do not change." Type="Variable" Display="advanced-hide" Required="false" Mask="false">/usr/lib/jellyfin-ffmpeg/ffmpeg</Config>
+  <Config Name="FFPROBE_PATH" Target="FFPROBE_PATH" Default="/usr/lib/jellyfin-ffmpeg/ffprobe" Mode="" Description="Path to the bundled jellyfin-ffmpeg ffprobe binary. Do not change." Type="Variable" Display="advanced-hide" Required="false" Mask="false">/usr/lib/jellyfin-ffmpeg/ffprobe</Config>
+  <Config Name="LIBVA_DRIVER_NAME" Target="LIBVA_DRIVER_NAME" Default="" Mode="" Description="Optional VAAPI driver override. Leave blank for auto-detect (tries iHD then i965). Set to 'iHD' for modern Intel (Gen9+), 'i965' for older Intel." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Media Server" Target="SNACKS_MEDIA_Enabled" Default="true" Mode="" Description="Runs the built-in media server (pinned on). Delete this variable to switch the media server in Settings → Media Server instead. Any media server setting can be pinned with another SNACKS_MEDIA_&lt;Property&gt; variable, e.g. SNACKS_MEDIA_TranscodeCacheMaxGb=50 or SNACKS_MEDIA_AllowRemotePlayers=true." Type="Variable" Display="always" Required="false" Mask="false">true</Config>
+  <Config Name="SNACKS_API_KEY" Target="SNACKS_API_KEY" Default="" Mode="" Description="Optional API key for automation (pause/resume the queue, trigger scans via curl) when sign-in is enabled. Sent as an X-Api-Key header or Bearer token. Leave blank if unused. Any setting can also be pinned with custom SNACKS_SET_* / SNACKS_SCAN_* / SNACKS_INTEG_* variables — see the Snacks HTML documentation under Data &amp; backups." Type="Variable" Display="advanced" Required="false" Mask="true"/>
+</Container>

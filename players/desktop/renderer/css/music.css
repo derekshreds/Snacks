@@ -1,0 +1,922 @@
+/* ==========================================================================
+   Music: equalizer, album cards, sliders, track lists, music pages, album / artist heroes, the dock,
+   Now Playing and the queue panel. Tokens only (css/tokens.css). Text is rem so TV mode scales it;
+   icon and control boxes use the even-px tokens so they land on whole device pixels at every
+   density. Every focus look keys on the engine's [data-current]: rows brighten under one sliding
+   fill, buttons invert to the white platter, covers lift. :hover only reveals pointer-only extras, gated
+   by html[data-input="pointer"]. Nothing animates width, height, box-shadow or filter.
+   ========================================================================== */
+
+/* ---- Equalizer (now playing) ---------------------------------------------------------------- */
+.eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  width: var(--icon-inline);
+  height: calc(var(--icon-inline) - 2px);
+  color: var(--c-accent-strong);
+}
+.eq i {
+  flex: 1;
+  height: 100%;
+  border-radius: 1px;
+  background: currentColor;
+  transform-origin: bottom;
+  transform: scaleY(0.35);
+  animation: eq-bounce 0.9s var(--ease-in-out) infinite alternate;
+}
+.eq i:nth-child(2) { animation-duration: 0.7s; animation-delay: -0.35s; }
+.eq i:nth-child(3) { animation-duration: 1.05s; animation-delay: -0.6s; }
+.eq i:nth-child(4) { animation-duration: 0.8s; animation-delay: -0.2s; }
+@keyframes eq-bounce {
+  0% { transform: scaleY(0.25); }
+  45% { transform: scaleY(0.95); }
+  100% { transform: scaleY(0.45); }
+}
+/* Paused (or nothing playing): bars hold still. */
+html:not([data-music-state="playing"]) .eq i { animation-play-state: paused; }
+/* Reduced motion (the one flag, html[data-motion]): static bars, never a 1 ms strobe. */
+html[data-motion="reduced"] .eq i { animation: none; }
+html[data-motion="reduced"] .eq i:nth-child(1) { transform: scaleY(0.45); }
+html[data-motion="reduced"] .eq i:nth-child(2) { transform: scaleY(0.85); }
+html[data-motion="reduced"] .eq i:nth-child(3) { transform: scaleY(0.6); }
+html[data-motion="reduced"] .eq i:nth-child(4) { transform: scaleY(0.75); }
+
+/* ---- Album cards: now-playing badge (the card itself is the shared tile recipe) ------------------- */
+.album-card-badge {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: var(--control-h-sm);
+  height: var(--control-h-sm);
+  border-radius: 50%;
+  background: rgb(10 11 16 / 0.72);
+  opacity: 0;
+  transform: scale(0.8);
+  transition: opacity var(--t-focus-out) var(--ease-out), transform var(--t-focus-out) var(--ease-out);
+}
+.album-card-badge .eq { width: 12px; height: 10px; color: #fff; }
+.album-card[data-now-playing] .album-card-badge { opacity: 1; transform: none; transition-duration: var(--t-focus-in); }
+.album-card[data-now-playing] .card-title { color: var(--c-accent-strong); }
+
+/* Artist cards: a missing portrait is the artist's initials (components.css .art-initials), a step larger. */
+.artist-card .art-fallback.art-initials { font-size: var(--fs-title-lg); }
+
+/* ---- Slider (music/slider.js): scrubber + volume ------------------------------------------------
+   Recipe (the scrubber / volume slider): the track is drawn at 6 px and rests at scaleY(0.667) (4 px);
+   current = full height, the knob grows from scale(0), the fill brightens from text-2 to white. The knob
+   rides on a transform (container units), so playback ticks never relayout. The radius never changes. */
+snacks-slider {
+  position: relative;
+  display: block;
+  height: 24px;
+  color: var(--c-text-2);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  transition: color var(--t-label) var(--ease-out);
+}
+snacks-slider[aria-disabled] { cursor: default; opacity: 0.5; }
+.slider-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 6px;
+  margin-top: -3px;
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.2);
+  container-type: inline-size;
+  transform: scaleY(0.6667);
+  transition: transform var(--t-focus-out) var(--ease-out);
+}
+.slider-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  transform-origin: left center;
+  transform: scaleX(var(--value, 0));
+}
+.slider-thumb {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.45);
+  transform: translateX(calc(var(--value, 0) * 100cqw)) scale(0);
+  transition: transform var(--t-focus-out) var(--ease-out);
+}
+snacks-slider:is([data-current], [data-dragging]) { color: #fff; transition-duration: var(--t-focus-in); }
+snacks-slider:is([data-current], [data-dragging]) .slider-track { transform: none; transition-duration: var(--t-focus-in); }
+snacks-slider:is([data-current], [data-dragging]) .slider-thumb { transform: translateX(calc(var(--value, 0) * 100cqw)) scale(1); transition-duration: var(--t-focus-in); }
+/* While dragging, the knob follows the pointer at once (no easing behind the finger). */
+snacks-slider[data-dragging] .slider-thumb { transition: none; }
+.slider-tooltip {
+  position: absolute;
+  bottom: calc(100% + var(--space-2));
+  left: calc(var(--hover, 0) * 100%);
+  transform: translateX(-50%);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--r-1);
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-2), inset 0 0 0 1px var(--c-hairline);
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-semibold);
+  font-variant-numeric: tabular-nums;
+  color: var(--c-text);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* ---- Track list (components/track-list.js) -----------------------------------------------------------
+   List-row recipe: rows are transparent and equal height; one --row-current fill slides between
+   them (core/platter.js, transform only); the current row's number gives way to a play glyph and its text
+   brightens. The playing row shows the accent equalizer. The fill fades in where it first appears and
+   out when focus leaves the list; it never snaps on beside a fade. */
+snacks-track-list { display: block; }
+.track-list-body {
+  --track-num-w: 40px;
+  --track-row-h: round(up, 3.5rem, 2px);
+  --track-more-w: var(--control-h-sm);
+  position: relative; /* the row fill's offset parent */
+}
+.track-disc {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-6) 0 var(--space-2);
+  padding: 0 var(--space-3);
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--c-text-3);
+}
+.track-disc:first-of-type { margin-top: 0; }
+.track-disc .icon { width: var(--icon-inline); height: var(--icon-inline); }
+.track-rows { display: flex; flex-direction: column; }
+/* The row button and its pointer-only "more" button share one grid cell (no positioned row, so the rows
+   are the fill's offset children and the fill covers the whole row). */
+.track-row { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; }
+.track-row > * { grid-area: 1 / 1; }
+.track-main {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: var(--track-num-w) minmax(0, 1fr) auto var(--track-more-w);
+  align-items: center;
+  column-gap: var(--space-3);
+  width: 100%;
+  height: var(--track-row-h);
+  padding: 0 var(--space-2) 0 var(--space-3);
+  border-radius: var(--r-2);
+  text-align: left;
+  color: var(--c-text-3);
+  transition: color var(--t-label) var(--ease-out);
+}
+.track-main[data-current] { color: var(--c-text-2); transition-duration: var(--t-focus-in); }
+/* Hairlines between rows (after the number column); the two around the lit row step aside. */
+.track-main::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: calc(var(--space-3) + var(--track-num-w) + var(--space-3));
+  right: var(--space-3);
+  height: 1px;
+  background: var(--c-hairline);
+  pointer-events: none;
+  transition: opacity var(--t-focus-out) var(--ease-out);
+}
+.track-row:first-child .track-main::before { content: none; }
+.track-row[data-has-current] .track-main::before,
+.track-row[data-has-current] + .track-row .track-main::before { opacity: 0; transition-duration: var(--t-focus-in); }
+.track-list--top .track-list-body { --track-num-w: 32px; --track-cover: round(2.75rem, 2px); }
+.track-list--top .track-main { grid-template-columns: var(--track-num-w) var(--track-cover) minmax(0, 1.5fr) minmax(0, 1fr) auto var(--track-more-w); }
+.track-list--top .track-main::before { left: calc(var(--space-3) + var(--track-num-w) + var(--track-cover) + var(--space-3) * 2); }
+.track-num {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 24px;
+  font-size: var(--fs-body-sm);
+  font-variant-numeric: tabular-nums;
+}
+.track-num > * { grid-area: 1 / 1; }
+.track-num-text, .track-num-play, .track-num-pause, .track-eq { transition: opacity var(--t-label) var(--ease-out); }
+.track-num-play, .track-num-pause { width: var(--icon-inline); height: var(--icon-inline); color: var(--c-text); opacity: 0; }
+.track-main[data-current] .track-num-text { opacity: 0; }
+.track-main[data-current] .track-num-play { opacity: 1; }
+/* The playing row: the equalizer; when it is also current, the glyph says what Enter does (pause / play). */
+.track-row[data-playing] .track-num-text,
+.track-row[data-playing] .track-main[data-current] .track-num-play { opacity: 0; }
+html[data-music-state="playing"] .track-row[data-playing] .track-main[data-current] .track-eq { opacity: 0; }
+html[data-music-state="playing"] .track-row[data-playing] .track-main[data-current] .track-num-pause { opacity: 1; }
+html:not([data-music-state="playing"]) .track-row[data-playing] .track-main[data-current] .track-eq { opacity: 0; }
+html:not([data-music-state="playing"]) .track-row[data-playing] .track-main[data-current] .track-num-play { opacity: 1; }
+.track-cover {
+  position: relative;
+  width: var(--track-cover);
+  height: var(--track-cover);
+  border-radius: var(--r-1);
+  overflow: hidden;
+  background: var(--surface-e2);
+}
+.track-cover .art-fallback .icon { width: var(--icon-inline); height: var(--icon-inline); }
+.track-text { display: flex; flex-direction: column; min-width: 0; }
+.track-title {
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  color: var(--c-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.track-row[data-playing] .track-title { font-weight: var(--fw-semibold); }
+.track-artist, .track-album {
+  font-size: var(--fs-caption);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.track-album { font-size: var(--fs-body-sm); }
+.track-duration { font-size: var(--fs-body-sm); font-variant-numeric: tabular-nums; }
+.track-row[data-unavailable] .track-main { opacity: 0.45; }
+/* Pointer-only "more" (keyboard: the context-menu key; remote: long-press OK). */
+.track-more {
+  --btn-h: var(--control-h-sm);
+  position: relative;
+  z-index: 2;
+  justify-self: end;
+  margin-right: var(--space-2);
+  opacity: 0;
+  pointer-events: none;
+}
+html[data-input="pointer"] .track-row[data-has-current] .track-more { opacity: 1; pointer-events: auto; }
+html[data-tv] .track-more { display: none; }
+/* TV: no "more" column at all (no trailing gap), so the duration sits at the row's edge like everything else. */
+html[data-tv] .track-main { grid-template-columns: var(--track-num-w) minmax(0, 1fr) auto; }
+html[data-tv] .track-list--top .track-main { grid-template-columns: var(--track-num-w) var(--track-cover) minmax(0, 1.5fr) minmax(0, 1fr) auto; }
+
+/* ---- Music pages: header, tabs, toolbar, rows ------------------------------------------------------------ */
+.music-page { padding-top: var(--space-7); }
+.music-header { align-items: center; margin-bottom: var(--space-2); }
+.music-page--grid .music-header { margin-bottom: var(--space-6); }
+.music-header-main { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-4) var(--space-6); }
+/* Segmented recipe: one platter (core/platter.js) — grey under the selected tab, white with a dark
+   label under the current one. */
+.music-tabs {
+  position: relative;
+  display: inline-flex;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-e2);
+  box-shadow: inset 0 0 0 1px var(--c-hairline);
+}
+.music-tab {
+  display: inline-flex;
+  align-items: center;
+  height: var(--control-h-sm);
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--c-text-2);
+}
+.music-tab[aria-current="page"]:not([data-current]) { color: var(--c-text); }
+.music-toolbar { display: flex; align-items: center; gap: var(--space-4); }
+.music-count { color: var(--c-text-3); font-size: var(--fs-body-sm); font-variant-numeric: tabular-nums; }
+.music-sort .icon { margin-left: var(--space-1); }
+/* Home rows are full-bleed shelves (they carry their own gutter). */
+.music-page:has(.music-rows) { padding-left: 0; padding-right: 0; }
+.music-page:has(.music-rows) > .music-header,
+.music-page:has(.music-rows) > .empty-state { margin-left: var(--gutter); margin-right: var(--gutter); }
+.music-rows > :first-child { margin-top: var(--space-4); }
+.music-error { padding-top: calc(var(--topbar-h) + var(--space-9)); }
+
+/* ---- Album / artist hero ------------------------------------------------------------------------------------
+   The cover at its exact width (views/music-model.js mirrors --music-cover-w to request the right file),
+   over a blurred copy of itself (a 92 px source: a 64 px blur needs no detail) tinted from artwork.colors,
+   with a gradient scrim so the text stays ≥ 4.5:1. Type: micro eyebrow, display title,
+   title-3 artist, caption meta with tabular figures. */
+.music-detail { position: relative; }
+.music-hero {
+  --music-cover-w: round(clamp(11rem, 21vw, 19rem), 2px);
+  position: relative;
+  isolation: isolate;
+  padding: calc(var(--topbar-h) + var(--space-9)) var(--gutter) var(--space-8);
+}
+.music-hero-backdrop {
+  position: absolute;
+  inset: 0 0 -6rem;
+  z-index: -2;
+  overflow: hidden;
+  background:
+    radial-gradient(70% 90% at 18% 10%, color-mix(in oklab, var(--ambient-bg) 85%, transparent), transparent 75%),
+    var(--c-canvas);
+  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 55%, transparent 100%);
+}
+.music-hero-backdrop .art {
+  position: absolute;
+  inset: -20%;
+  width: 140%;
+  height: 140%;
+  max-width: none;
+  object-fit: cover;
+  filter: blur(64px) saturate(1.5) brightness(0.62);
+}
+.music-hero-backdrop .art:is([data-loaded], [data-shown]) { opacity: 0.85; }
+.music-hero::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 -6rem;
+  z-index: -1;
+  background:
+    linear-gradient(to right, rgb(7 8 12 / 0.55), rgb(7 8 12 / 0.1) 70%),
+    linear-gradient(to bottom, rgb(7 8 12 / 0.25), rgb(7 8 12 / 0) 40%, rgb(7 8 12 / 0.7) 85%, var(--c-canvas));
+  pointer-events: none;
+}
+.music-hero-inner {
+  display: flex;
+  align-items: flex-end;
+  gap: round(clamp(1.5rem, 3vw, 3.5rem), 2px); /* even px: the actions beside the cover sit on whole device px */
+  max-width: var(--content-max);
+  margin: 0 auto;
+}
+.music-cover {
+  position: relative;
+  flex: none;
+  width: var(--music-cover-w);
+  aspect-ratio: 1;
+  border-radius: var(--r-2);
+  overflow: hidden;
+  background: var(--surface-e2);
+  box-shadow: 0 30px 70px -18px rgb(0 0 0 / 0.75);
+}
+.music-cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+  pointer-events: none;
+}
+.music-cover > .skeleton { position: absolute; inset: 0; border-radius: inherit; }
+.music-cover .art-fallback .icon { width: 48px; height: 48px; }
+.music-cover-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.artist-portrait { border-radius: 50%; }
+.artist-portrait .art-fallback { font-size: var(--fs-title-lg); }
+.music-hero-info { min-width: 0; padding-bottom: var(--space-1); }
+.music-eyebrow {
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+  text-transform: uppercase;
+  color: var(--c-text-2);
+}
+.music-title {
+  margin: var(--space-2) 0 var(--space-2);
+  font-size: var(--fs-display);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--tracking-display);
+  line-height: 1.05;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.music-skeleton-title { width: min(26rem, 60vw); height: 2.75rem; margin-bottom: var(--space-3); }
+.music-hero-artist { font-size: var(--fs-title-sm); font-weight: var(--fw-semibold); line-height: 1.3; color: var(--c-text); }
+.music-artist-link { color: var(--c-text); }
+.music-meta { margin-top: var(--space-2); color: var(--c-text-2); font-size: var(--fs-caption); font-variant-numeric: tabular-nums; }
+.music-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
+.music-actions .btn-icon.btn-lg { width: var(--btn-h); }
+.music-section { position: relative; padding: 0 var(--gutter); max-width: calc(var(--content-max) + 2 * var(--gutter)); margin: 0 auto; }
+.music-tracks { margin-top: var(--space-2); }
+.music-top { margin-top: var(--space-2); }
+.music-top .section-header { margin-bottom: var(--space-2); }
+.music-detail snacks-shelf { position: relative; }
+
+@media (max-width: 760px) {
+  .music-hero-inner { flex-direction: column; align-items: flex-start; }
+  .music-hero { --music-cover-w: round(min(16rem, 70vw), 2px); }
+}
+
+/* ---- The dock (components/mini-player.js) --------------------------------------------------------------------
+   An opaque e3 surface (no backdrop blur), even-px heights: --dock-h is whole px, so the
+   outlet's padding and the reveal band never land on half pixels. Controls are the shared button recipe;
+   the cover is a tile (rests at 0.94, lifts to 1 with its shadow when current). */
+.dock-slot > .mini-player {
+  display: block;
+  padding: 0 var(--gutter) var(--space-3);
+  pointer-events: none;
+}
+html[data-chrome="bare"] .dock-slot > .mini-player { display: none; }
+.mini-bar {
+  --mini-cover: calc(var(--control-h-lg) + 4px);
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  max-width: var(--content-max);
+  height: calc(var(--control-h-lg) + 24px);
+  margin: 0 auto;
+  padding: 0 12px 0 10px; /* px, not rem: the transport and its glyphs land on whole device pixels */
+  border-radius: var(--r-3);
+  background: var(--surface-e3);
+  box-shadow: 0 18px 50px -12px rgb(0 0 0 / 0.7), inset 0 0 0 1px var(--c-hairline), inset 0 1px 0 rgb(255 255 255 / 0.05);
+  pointer-events: auto;
+  animation: dock-in var(--t-sheet) var(--ease-out) backwards; /* no fill after the end: no lingering transform layer under the text */
+}
+@keyframes dock-in { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+.mini-progress {
+  position: absolute;
+  left: var(--space-4);
+  right: var(--space-4);
+  top: 0;
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: rgb(255 255 255 / 0.08);
+  overflow: hidden;
+}
+.mini-progress::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to right, var(--c-accent-deep), var(--c-accent-strong));
+  transform-origin: left center;
+  transform: scaleX(var(--progress, 0));
+}
+.mini-now { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.mini-cover {
+  position: relative;
+  isolation: isolate;
+  flex: none;
+  width: var(--mini-cover);
+  height: var(--mini-cover);
+  border-radius: var(--r-1);
+  transform: scale(var(--lift-rest-scale));
+  transition: transform var(--t-focus-out) var(--ease-out);
+}
+.mini-cover::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  box-shadow: var(--lift-shadow);
+  opacity: 0;
+  transition: opacity var(--t-focus-out) var(--ease-out);
+}
+.mini-cover-art { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; background: var(--surface-e2); }
+.mini-cover .art-fallback .icon { width: var(--icon-ui); height: var(--icon-ui); }
+.mini-cover-hint {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: rgb(0 0 0 / 0.5);
+  color: #fff;
+  opacity: 0;
+  transition: opacity var(--t-focus-out) var(--ease-out);
+}
+.mini-cover-hint .icon { width: var(--icon-ui); height: var(--icon-ui); }
+.mini-cover[data-current] { transform: none; transition-duration: var(--t-focus-in); }
+.mini-cover[data-current]::before,
+.mini-cover[data-current] .mini-cover-hint { opacity: 1; transition-duration: var(--t-focus-in); }
+.mini-meta { min-width: 0; }
+.mini-title {
+  display: block;
+  max-width: 100%;
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  color: var(--c-text);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mini-sub {
+  font-size: var(--fs-caption);
+  color: var(--c-text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mini-dot { margin: 0 var(--space-1); }
+.mini-sub .link-quiet:not([data-current]) { color: inherit; }
+.mini-title[data-current] { text-decoration: underline 2px; text-underline-offset: 3px; }
+.mini-error { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--c-danger-text-soft); }
+.mini-error .icon { width: var(--icon-inline); height: var(--icon-inline); }
+.mini-transport { display: flex; align-items: center; gap: 8px; }
+.mini-play { --btn-h: var(--control-h); }
+.mini-play .icon { width: var(--icon-ui); height: var(--icon-ui); }
+.mini-btn { --btn-h: var(--control-h-sm); --btn-ink: var(--c-text-2); }
+.mini-btn .icon { width: var(--icon-inline); height: var(--icon-inline); }
+.mini-extras { display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
+.mini-time {
+  margin-right: var(--space-2);
+  font-size: var(--fs-caption);
+  color: var(--c-text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.mini-time-sep { margin: 0 0.3em; opacity: 0.6; }
+.mini-volume { display: flex; align-items: center; }
+.mini-volume-slider { width: 88px; margin: 0 var(--space-2) 0 var(--space-1); }
+.mini-close { margin-left: var(--space-1); }
+@media (max-width: 1180px) {
+  .mini-optional, .mini-time { display: none; }
+}
+@media (max-width: 900px) {
+  .mini-volume-slider { display: none; }
+  .mini-bar { grid-template-columns: minmax(0, 1fr) auto auto; }
+}
+/* TV: the remote has its own volume; a slider in the dock row would trap Left/Right. */
+html[data-tv] .mini-volume-slider { display: none; }
+
+/* ---- Toggle state (shuffle, repeat, mute): the video player's control language — the icon
+   stays white and a 4 px accent dot sits under it, also on the white platter when the button is current. */
+.toggle-dot {
+  position: absolute;
+  left: 50%;
+  bottom: 3px;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: var(--c-accent);
+  opacity: 0;
+  transition: opacity var(--t-label) var(--ease-out);
+}
+[aria-pressed="true"] > .toggle-dot { opacity: 1; }
+[aria-pressed="true"][data-current] > .toggle-dot { background: var(--c-accent-deep); }
+
+/* ---- Now Playing (components/now-playing.js) -----------------------------------------------------------------
+   The cover at its exact width over a blurred, ambient-tinted copy (92 px source); the player icon language:
+   transport glyphs white over the scrim, the white platter when current, the light primary for Play/Pause. */
+snacks-now-playing { display: block; }
+.np {
+  --np-cover-w: round(min(56vh, 36vw), 2px);
+  position: relative;
+  isolation: isolate;
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--c-canvas);
+}
+.np[data-queue-open] { --np-cover-w: round(min(52vh, 28vw), 2px); }
+.np-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  background: radial-gradient(80% 80% at 30% 40%, color-mix(in oklab, var(--ambient-bg) 80%, transparent), var(--c-canvas) 85%);
+}
+.np-backdrop .art {
+  position: absolute;
+  inset: -15%;
+  width: 130%;
+  height: 130%;
+  max-width: none;
+  object-fit: cover;
+  filter: blur(90px) saturate(1.7) brightness(0.62);
+  transition: opacity var(--t-art) var(--ease-in-out);
+}
+.np-backdrop .art:is([data-loaded], [data-shown]) { opacity: 0.95; }
+.np-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(60% 70% at 30% 45%, transparent, rgb(7 8 12 / 0.45) 100%),
+    linear-gradient(to bottom, rgb(7 8 12 / 0.2), rgb(7 8 12 / 0.55));
+}
+.np-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: calc(var(--space-4) + var(--safe-top)) var(--gutter) 0;
+}
+.np-close { --btn-h: var(--control-h); }
+.np-close .icon { width: var(--icon-ui); height: var(--icon-ui); }
+.np-context {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  line-height: var(--lh-snug);
+}
+.np-context-label {
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--c-text-3);
+}
+.np-context-link {
+  max-width: 100%;
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-semibold);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Queue toggle: pressed = a brighter resting platter (the panel is open); current = the white platter. */
+.np-queue-toggle { --btn-h: var(--control-h); }
+.np-queue-toggle[aria-pressed="true"] { --btn-rest: var(--platter-rest-primary); }
+.np-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.np[data-queue-open] .np-body { grid-template-columns: minmax(0, 1fr) round(clamp(20rem, 28vw, 30rem), 2px); }
+.np-main {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: round(clamp(2rem, 4.5vw, 5.5rem), 2px); /* even px columns: the transport sits on whole device px */
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-5) var(--gutter) var(--space-8);
+}
+.np-cover { flex: none; width: var(--np-cover-w); height: var(--np-cover-w); }
+.np-cover-art {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--r-3);
+  overflow: hidden;
+  background: var(--surface-e2);
+  box-shadow: 0 50px 100px -30px rgb(0 0 0 / 0.85);
+  animation: np-cover-in var(--t-sheet) var(--ease-out) backwards; /* no forwards fill: the paused scale must win */
+  transition: transform 400ms var(--ease-out);
+}
+.np-cover-art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07);
+  pointer-events: none;
+}
+.np-cover-art .art-fallback .icon { width: 64px; height: 64px; }
+.np-cover-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+@keyframes np-cover-in { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: none; } }
+/* Paused: the cover steps back a little (Apple Music). It rests at its full raster size while playing. */
+html[data-music-state="paused"] .np-cover-art { transform: scale(0.94); }
+.np-info { flex: 1; min-width: 0; max-width: 34rem; display: flex; flex-direction: column; gap: var(--space-4); }
+.np-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 1.2em;
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+  text-transform: uppercase;
+  color: var(--c-text-2);
+}
+.np-status .icon { width: var(--icon-inline); height: var(--icon-inline); color: var(--c-danger); }
+.np-title {
+  font-size: var(--fs-display);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--tracking-display);
+  line-height: 1.05;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.np-byline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  margin-top: calc(-1 * var(--space-2));
+  font-size: var(--fs-title-sm);
+  font-weight: var(--fw-semibold);
+  line-height: 1.3;
+  color: var(--c-text-2);
+}
+.np-link { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.np-byline .link-quiet { color: var(--c-text-2); }
+.np-byline .link-quiet[data-current] { color: var(--c-text); }
+.np-link-album { font-weight: var(--fw-medium); }
+.np-scrub { margin-top: var(--space-3); }
+.np-scrubber { height: 28px; }
+.np-times {
+  display: flex;
+  justify-content: space-between;
+  min-height: 1.35em;
+  margin-top: var(--space-1);
+  font-size: var(--fs-caption);
+  line-height: 1.35;
+  color: var(--c-text-3);
+  font-variant-numeric: tabular-nums;
+}
+.np-transport { display: flex; align-items: center; justify-content: space-between; width: min(100%, round(24rem, 2px)); gap: 8px; }
+.np-btn { --btn-h: var(--control-h); --btn-ink: var(--c-text); }
+.np-btn .icon { width: var(--icon-ui); height: var(--icon-ui); }
+.np-skip { --btn-h: var(--player-btn); }
+.np-skip .icon { width: var(--icon-player); height: var(--icon-player); }
+.np-play { --btn-h: calc(var(--player-btn-primary) + 16px); }
+.np-play .icon { width: var(--icon-player-primary); height: var(--icon-player-primary); }
+.np-play[aria-busy="true"] > .icon { opacity: 0; }
+.np-play > .spinner { position: absolute; --spinner-size: var(--icon-player-primary); border-color: rgb(10 11 16 / 0.2); border-top-color: var(--c-text-inverse); }
+.np-volume { display: flex; align-items: center; gap: var(--space-2); max-width: 20rem; }
+.np-volume-slider { flex: 1; }
+/* The queue: an opaque elevated panel (e3), never translucent over the moving art (text stays crisp on Windows). */
+.np-queue {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin: var(--space-4) var(--gutter) var(--space-6) 0;
+  border-radius: var(--r-3);
+  background: var(--surface-e3);
+  box-shadow: 0 24px 60px rgb(0 0 0 / 0.45), inset 0 0 0 1px var(--c-hairline);
+  overflow: hidden;
+  animation: np-queue-in var(--t-panel-in) var(--ease-out) backwards; /* no fill after the end (text never rests in a transformed layer) */
+}
+@keyframes np-queue-in { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+.np--empty .np-empty { flex: 1; display: grid; place-items: center; padding: var(--space-8) var(--gutter); }
+.np--empty { background: radial-gradient(60% 60% at 50% 40%, rgb(106 43 217 / 0.14), transparent 70%), var(--c-canvas); }
+
+@media (max-width: 1000px) {
+  .np-main { flex-direction: column; justify-content: center; gap: var(--space-6); }
+  .np, .np[data-queue-open] { --np-cover-w: round(min(38vh, 60vw), 2px); }
+  .np-info { width: 100%; }
+  /* Narrow: the queue slides over the player instead of sharing the width. */
+  .np[data-queue-open] .np-body { grid-template-columns: minmax(0, 1fr); }
+  .np-queue { position: absolute; top: 4.5rem; right: var(--space-3); bottom: var(--space-3); width: min(26rem, calc(100vw - 2 * var(--space-3))); margin: 0; z-index: 2; }
+}
+@media (max-height: 640px) {
+  .np, .np[data-queue-open] { --np-cover-w: round(min(48vh, 30vw), 2px); }
+  .np-info { gap: var(--space-3); }
+}
+/* TV: the remote has its own volume, and a slider in the row would trap Left/Right (mute stays). */
+html[data-tv] .np-volume-slider { display: none; }
+
+/* ---- Queue panel (components/queue-panel.js) ---------------------------------------------------------------
+   Rows are virtual (placed by index); one row fill (.queue-highlight) slides by the same index maths, so the
+   look moves by transform only and never doubles up with a hover look. */
+snacks-queue-panel {
+  --queue-row-h: round(up, 3.75rem, 2px);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  padding: var(--space-5) var(--space-3) var(--space-3);
+}
+.queue-measure { position: absolute; top: 0; left: 0; width: 1px; height: var(--queue-row-h); visibility: hidden; pointer-events: none; }
+.queue-heading {
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--c-text-3);
+}
+.queue-now .queue-heading { margin: 0 var(--space-2) var(--space-2); }
+.queue-current {
+  display: grid;
+  grid-template-columns: var(--queue-cover) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2);
+  border-radius: var(--r-2);
+  background: var(--surface-e4);
+}
+snacks-queue-panel { --queue-cover: round(2.75rem, 2px); }
+.queue-cover {
+  position: relative;
+  width: var(--queue-cover);
+  height: var(--queue-cover);
+  border-radius: var(--r-1);
+  overflow: hidden;
+  background: var(--surface-e2);
+}
+.queue-cover .art-fallback { padding: 0; }
+.queue-cover .art-fallback .icon { width: var(--icon-inline); height: var(--icon-inline); }
+.queue-eq.eq {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 30% 26%;
+  gap: 3px;
+  color: #fff;
+  background: rgb(7 8 12 / 0.5);
+}
+.queue-text { display: flex; flex-direction: column; min-width: 0; }
+.queue-title, .queue-artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.queue-title { font-size: var(--fs-body-sm); font-weight: var(--fw-semibold); color: var(--c-text); }
+.queue-artist { font-size: var(--fs-caption); }
+.queue-duration { font-size: var(--fs-caption); font-variant-numeric: tabular-nums; }
+.queue-current .queue-artist, .queue-current .queue-duration { color: var(--c-text-2); }
+.queue-upnext { flex: 1; min-height: 0; display: flex; flex-direction: column; margin-top: var(--space-5); }
+.queue-upnext-head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-3); padding: 0 var(--space-2) var(--space-2); }
+.queue-meta { margin-top: 2px; font-size: var(--fs-caption); color: var(--c-text-3); font-variant-numeric: tabular-nums; }
+.queue-clear { --btn-h: var(--control-h-sm); padding: 0 var(--space-3); }
+.queue-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.queue-list { position: relative; height: calc(var(--count, 0) * var(--queue-row-h)); }
+.queue-highlight {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--queue-row-h);
+  border-radius: var(--r-2);
+  background: var(--row-current);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(calc(var(--hl, 0) * var(--queue-row-h)));
+  transition: transform var(--t-slide) var(--ease-slide), opacity var(--t-focus-out) var(--ease-out);
+}
+.queue-highlight[data-lit] { opacity: 1; transition-duration: var(--t-slide), var(--t-focus-in); }
+.queue-highlight[data-instant] { transition: opacity var(--t-focus-in) var(--ease-out); }
+.queue-row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--queue-row-h);
+  display: grid;
+  grid-template-columns: var(--queue-cover) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-2);
+  border-radius: var(--r-2);
+  color: var(--c-text-3);
+  transform: translateY(calc(var(--i, 0) * var(--queue-row-h)));
+  transition: transform var(--t-slide) var(--ease-slide), color var(--t-label) var(--ease-out);
+  cursor: pointer;
+  user-select: none;
+  contain: layout style;
+}
+.queue-row[data-current], .queue-row[data-lit] { color: var(--c-text-2); transition-duration: var(--t-slide), var(--t-focus-in); }
+snacks-queue-panel[data-dragging] .queue-row { cursor: grabbing; }
+.queue-row[data-dragging] {
+  z-index: 2;
+  transition: color var(--t-label) var(--ease-out);
+  transform: translateY(calc(var(--i, 0) * var(--queue-row-h) + var(--drag-y, 0px))) scale(1.02);
+  background: var(--surface-e4);
+  box-shadow: var(--shadow-3);
+}
+/* Drag affordance: a grip over the cover (pointer only; the whole row drags). */
+.queue-grip {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(#fff, #fff) center calc(50% - 5px) / 14px 2px no-repeat,
+    linear-gradient(#fff, #fff) center 50% / 14px 2px no-repeat,
+    linear-gradient(#fff, #fff) center calc(50% + 5px) / 14px 2px no-repeat,
+    rgb(7 8 12 / 0.55);
+  opacity: 0;
+  transition: opacity var(--t-focus-out) var(--ease-out);
+  cursor: grab;
+}
+html[data-input="pointer"] .queue-row[data-lit] .queue-grip, .queue-row[data-dragging] .queue-grip { opacity: 1; transition-duration: var(--t-focus-in); }
+/* Duration and the remove button share one cell: × replaces the time on the lit row (pointer) and the current
+   row (keyboard: Delete removes). */
+.queue-end { display: grid; align-items: center; justify-items: end; }
+.queue-end > * { grid-area: 1 / 1; }
+.queue-duration { transition: opacity var(--t-label) var(--ease-out); }
+.queue-remove { --btn-h: var(--control-h-sm); --btn-ink: var(--c-text-3); opacity: 0; pointer-events: none; transition: opacity var(--t-label) var(--ease-out), color var(--t-label) var(--ease-out); }
+.queue-remove .icon { width: var(--icon-inline); height: var(--icon-inline); }
+html[data-input="pointer"] .queue-row[data-lit] .queue-remove,
+.queue-row[data-current] .queue-remove { opacity: 1; pointer-events: auto; }
+html[data-input="pointer"] .queue-row[data-lit] .queue-end .queue-duration,
+.queue-row[data-current] .queue-end .queue-duration { opacity: 0; }
+.queue-hint { margin: var(--space-3) var(--space-2) 0; font-size: var(--fs-micro); color: var(--c-text-3); }
+.queue-hint kbd { font-size: var(--fs-micro); }
+html[data-tv] .queue-hint { display: none; }
+.queue-empty { padding: var(--space-2); color: var(--c-text-3); font-size: var(--fs-body-sm); line-height: var(--lh-relaxed); }
+.queue-empty strong { color: var(--c-text-2); }
+html[data-tv] .queue-grip, html[data-tv] .queue-remove { display: none; }
+/* High-visibility focus: rows fill the list's width inside its scroller, so their frame is drawn inside them. */
+html[data-focus-hv] .queue-row[data-current] { outline-offset: -3px; }
+html[data-tv] .queue-row[data-current] .queue-end .queue-duration { opacity: 1; }

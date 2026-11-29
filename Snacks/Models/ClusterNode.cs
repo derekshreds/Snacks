@@ -28,6 +28,12 @@ public sealed class ClusterNode
     /// <summary> Software version running on this node. </summary>
     public string Version { get; set; } = "";
 
+    /// <summary>
+    ///     How the node was installed — <c>desktop</c>, <c>docker</c>, <c>unraid</c> or <c>manual</c> — which decides how
+    ///     it is updated (see <see cref="Snacks.Services.Updates.InstallKind"/>). Empty from nodes older than this field.
+    /// </summary>
+    public string InstallKind { get; set; } = "";
+
     /// <summary> UTC timestamp of the last successful heartbeat. </summary>
     public DateTime LastHeartbeat { get; set; } = DateTime.UtcNow;
 
@@ -71,6 +77,30 @@ public sealed class ClusterNode
     public bool IsPaused { get; set; }
 
     /// <summary>
+    ///     Whether this node is winding down for an update (or installing it): it takes no new jobs until it restarts. From
+    ///     its heartbeat; never the user's pause.
+    /// </summary>
+    public bool IsUpdating { get; set; }
+
+    /// <summary>
+    ///     The node's own update state from its heartbeat — <c>downloading</c>, <c>needs-click</c> (Windows: a person has to
+    ///     click Restart on that machine), <c>winding-down</c> or <c>installing</c> — or null when there is none to report.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? UpdateState { get; set; }
+
+    /// <summary> The version <see cref="UpdateState"/> is about. </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? UpdateVersion { get; set; }
+
+    /// <summary> Whether the node installs updates itself (from its heartbeat): the desktop app or a self-updating container. </summary>
+    public bool SelfUpdates { get; set; }
+
+    /// <summary> While winding down: how many encodes it is still finishing. </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? UpdateEncodes { get; set; }
+
+    /// <summary>
     ///     Transient (master-computed) flag indicating that the current
     ///     wall-clock time falls outside this node's configured schedule
     ///     windows. Set on every dispatch tick and on settings save, and
@@ -87,7 +117,7 @@ public sealed class ClusterNode
 ///     Used by the master for intelligent job dispatch — matching jobs to
 ///     nodes with the right GPU, encoders, and disk space.
 /// </summary>
-public sealed class WorkerCapabilities
+public sealed class WorkerCapabilities : System.Text.Json.Serialization.IJsonOnDeserialized
 {
     /// <summary>
     ///     Advanced-video wire protocol understood by this worker. Missing on older
@@ -123,13 +153,37 @@ public sealed class WorkerCapabilities
     public bool CanAcceptJobs { get; set; } = true;
 
     /// <summary>
-    ///     Hardware devices this node can drive concurrently. One entry per
-    ///     vendor family the worker detected. Each device contributes its
+    ///     Hardware devices this node can drive concurrently. Each device contributes its
     ///     <see cref="HardwareDevice.DefaultConcurrency"/> slots to the master's
     ///     dispatch pool, optionally overridden by
     ///     <see cref="NodeSettings.DeviceSettings"/>.
+    ///
+    ///     <para>On the wire this is one entry per vendor — what masters that predate
+    ///     cards understand. A reader of this build replaces it with <see cref="Cards"/>
+    ///     when the sender included them, so in memory it holds one entry per card.</para>
     /// </summary>
     public List<HardwareDevice> Devices { get; set; } = new();
+
+    /// <summary>
+    ///     One entry per card (<c>intel:00:02.0</c>, <c>nvidia:1</c>, …) plus the
+    ///     <c>cpu</c> and <c>music</c> devices. Null — and then not serialised — from
+    ///     nodes that predate cards; a master only sends card ids to nodes that send these.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<HardwareDevice>? Cards { get; set; }
+
+    /// <summary> Makes <see cref="Devices"/> the per-card list when <see cref="Cards"/> carries one. </summary>
+    public void PreferCards()
+    {
+        if (Cards is { Count: > 0 }) Devices = Cards;
+    }
+
+    /// <inheritdoc />
+    void System.Text.Json.Serialization.IJsonOnDeserialized.OnDeserialized()
+    {
+        Devices ??= new();
+        PreferCards();
+    }
 
     /// <summary>
     ///     Whether this node implements the music transcoding pipeline. Defaults
@@ -139,6 +193,14 @@ public sealed class WorkerCapabilities
     ///     only to nodes that can actually run them.
     /// </summary>
     public bool SupportsMusic { get; set; } = true;
+
+    /// <summary>
+    ///     What the node offers for playback transcode chunks (<see cref="NodePlaybackCapabilities"/>). Null — and then
+    ///     not serialised at all — unless the node's playback gate is open, so a transcoder-only cluster exchanges exactly the
+    ///     payload it always did. Not part of the batch routing signature: playback results never wake batch dispatch.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public NodePlaybackCapabilities? Playback { get; set; }
 }
 
 /// <summary> Operational status of a cluster node. </summary>

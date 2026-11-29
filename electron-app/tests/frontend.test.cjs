@@ -105,3 +105,191 @@ test('the public Luna settings UI is pinned to the official endpoint', async () 
     assert.ok(styles.includes('.luna-service-link:visited'));
     assert.ok(styles.includes('color: var(--primary)'));
 });
+
+// The settings pane's envWarnings.
+// The pane is loaded with its imports stubbed and a minimal DOM: each environment value the server cannot use is listed at the top of the
+// pane by its variable, and a note goes beside its field (a locked one, or an editable one whose variable was skipped); a reload
+// without warnings clears them.
+function minimalDom(ids) {
+    class Text {
+        constructor(text) { this.textContent = String(text); this.children = []; }
+    }
+    class Element {
+        constructor(tag) {
+            this.tagName = tag.toUpperCase();
+            this.children = [];
+            this.parent = null;
+            this.attributes = {};
+            this.className = '';
+            this.id = '';
+            this.type = '';
+            this.value = '';
+            this.checked = false;
+            this.disabled = false;
+            this.dataset = {};
+            this.ownText = '';
+            this.classList = { add() {}, remove() {}, toggle() {}, contains: () => false };
+            this.listeners = {};
+        }
+        get parentElement() { return this.parent; }
+        get textContent() { return this.ownText + this.children.map((child) => child.textContent).join(''); }
+        set textContent(value) { this.ownText = String(value); this.children = []; }
+        setAttribute(name, value) { this.attributes[name] = String(value); }
+        getAttribute(name) { return this.attributes[name] ?? null; }
+        removeAttribute(name) { delete this.attributes[name]; }
+        hasAttribute(name) { return name in this.attributes; }
+        appendChild(node) { node.parent = this; this.children.push(node); return node; }
+        prepend(node) { node.parent = this; this.children.unshift(node); }
+        remove() { if (this.parent) this.parent.children = this.parent.children.filter((child) => child !== this); this.parent = null; }
+        insertAdjacentElement(where, node) {
+            assert.equal(where, 'afterend');
+            const siblings = this.parent.children;
+            node.parent = this.parent;
+            siblings.splice(siblings.indexOf(this) + 1, 0, node);
+            return node;
+        }
+        closest() { return null; }
+        querySelectorAll(selector) {
+            // `.class`, or `.class[data-for="id"]` as the pane's inline errors are found.
+            const parsed = /^\.([\w-]+)(?:\[data-for="([^"]+)"\])?$/.exec(selector);
+            const wanted = parsed ? parsed[1] : null;
+            const forId = parsed ? parsed[2] : undefined;
+            const found = [];
+            const walk = (node) => {
+                for (const child of node.children ?? []) {
+                    if (wanted && typeof child.className === 'string' && child.className.split(/\s+/).includes(wanted)
+                        && (forId === undefined || child.dataset?.for === forId)) found.push(child);
+                    walk(child);
+                }
+            };
+            walk(this);
+            return found;
+        }
+        querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
+        addEventListener(type, listener) { (this.listeners[type] ??= []).push(listener); }
+        focus() {}
+    }
+    const byId = new Map();
+    const panel = new Element('div');
+    panel.id = 'mediaServerSettingsPanel';
+    byId.set(panel.id, panel);
+    for (const id of ids) {
+        const input = new Element('input');
+        input.id = id;
+        input.type = 'number';
+        panel.appendChild(input);
+        byId.set(id, input);
+    }
+    return {
+        panel,
+        document: {
+            getElementById: (id) => byId.get(id) ?? null,
+            createElement: (tag) => new Element(tag),
+            createTextNode: (text) => new Text(text),
+            querySelector: () => null,
+        },
+    };
+}
+
+test('the media server pane shows every environment warning at its top and beside its field, and clears them on a reload without', async () => {
+    const source = await readFile(path.join(repoRoot, 'Snacks/wwwroot/js/settings/panels/media-server-panel.js'), 'utf8');
+    const stubs = [
+        'const mediaServerApi = { getSettings: async () => globalThis.__mediaServerPanelData, saveSettings: async () => globalThis.__mediaServerPanelData };',
+        'const setMediaServerNavVisible = async () => {};',
+        'const applyEnvLocks = () => false;',
+        'const addEnvLockNote = () => {};',
+        "const escapeHtml = (value) => String(value ?? '');",
+    ].join('\n');
+    const stubbed = source.replace(/^import .*;$/gm, '');
+    assert.equal((stubbed.match(/^import /gm) ?? []).length, 0, 'every import stubbed');
+    const { panel, document } = minimalDom(['mediaServerPinLockoutInitialSeconds', 'mediaServerAccessTokenLifetimeMinutes']);
+    global.document = document;
+    const url = `data:text/javascript;base64,${Buffer.from(stubs + '\n' + stubbed).toString('base64')}#${Date.now()}-${Math.random()}`;
+    const { loadMediaServerPanel } = await import(url);
+
+    const status = { state: 'off', enabled: false, storage: {}, database: {} };
+    globalThis.__mediaServerPanelData = {
+        settings: { pinLockoutInitialSeconds: 5, accessTokenLifetimeMinutes: 720 },
+        envLocked: ['accessTokenLifetimeMinutes'],
+        envWarnings: [
+            { variable: 'SNACKS_MEDIA_AccessTokenLifetimeMinutes', field: 'accessTokenLifetimeMinutes', value: '1',
+              message: 'Player sign-in lifetime (minutes) must be between 3 and 10080.', using: 720 },
+            { variable: 'SNACKS_MEDIA_PinLockoutInitialSeconds', field: 'pinLockoutInitialSeconds', value: 'abc',
+              message: 'Not a value of this setting: it must be a whole number. The saved value of this setting applies.', using: 5 },
+        ],
+        defaults: {},
+        status,
+    };
+    await loadMediaServerPanel();
+    const box = panel.children[0];
+    assert.equal(box.id, 'mediaServerEnvWarnings', 'the list is at the top of the pane');
+    const items = box.querySelectorAll('.mb-0')[0].children.map((item) => item.textContent);
+    assert.equal(items.length, 2);
+    assert.ok(items[0].startsWith('SNACKS_MEDIA_AccessTokenLifetimeMinutes=1: '));
+    assert.ok(items[0].endsWith('Using 720.'));
+    assert.ok(items[1].startsWith('SNACKS_MEDIA_PinLockoutInitialSeconds=abc: '));
+    for (const [id, variable] of [['mediaServerAccessTokenLifetimeMinutes', 'SNACKS_MEDIA_AccessTokenLifetimeMinutes'],
+                                  ['mediaServerPinLockoutInitialSeconds', 'SNACKS_MEDIA_PinLockoutInitialSeconds']]) {
+        const field = document.getElementById(id);
+        const note = panel.children[panel.children.indexOf(field) + 1];
+        assert.ok(note && note.className.includes('media-server-env-warning'), `a note beside ${id}`);
+        assert.ok(note.textContent.startsWith(variable + '='), `the note beside ${id} names its variable`);
+    }
+
+    globalThis.__mediaServerPanelData = { ...globalThis.__mediaServerPanelData, envLocked: [], envWarnings: [] };
+    await loadMediaServerPanel();
+    assert.equal(panel.querySelectorAll('.media-server-env-warning').length, 0, 'a reload without warnings clears them');
+    delete global.document;
+    delete globalThis.__mediaServerPanelData;
+});
+
+// A save the server refuses with `fieldErrors` (a 400 naming
+// the submitted field, e.g. a first PIN lock longer than an environment's longest lock) shows the refusal beside that field — the field marked
+// invalid, its message right after it — not only "see the highlighted fields" with nothing highlighted; editing the field clears it.
+test('the media server pane shows a refused save beside the field the server names, and editing the field clears it', async () => {
+    const source = await readFile(path.join(repoRoot, 'Snacks/wwwroot/js/settings/panels/media-server-panel.js'), 'utf8');
+    const message = 'Must be no longer than the longest lock (SNACKS_MEDIA_PinLockoutMaxMinutes=0 sets pinLockoutMaxMinutes; the server runs 15.)';
+    const stubs = [
+        'const mediaServerApi = { getSettings: async () => globalThis.__mediaServerPanelData, saveSettings: async () => { '
+            + 'throw Object.assign(new Error("Settings not saved."), { fieldErrors: globalThis.__mediaServerFieldErrors }); } };',
+        'const setMediaServerNavVisible = async () => {};',
+        'const applyEnvLocks = () => false;',
+        'const addEnvLockNote = () => {};',
+        "const escapeHtml = (value) => String(value ?? '');",
+    ].join('\n');
+    const stubbed = source.replace(/^import .*;$/gm, '');
+    const { panel, document } = minimalDom(['mediaServerPinLockoutInitialSeconds', 'mediaServerAccessTokenLifetimeMinutes', 'mediaServerSaveBtn', 'mediaServerSaveStatus']);
+    global.document = document;
+    const url = `data:text/javascript;base64,${Buffer.from(stubs + '\n' + stubbed).toString('base64')}#${Date.now()}-${Math.random()}`;
+    const { initMediaServerPanel, loadMediaServerPanel } = await import(url);
+
+    globalThis.__mediaServerPanelData = {
+        settings: { pinLockoutInitialSeconds: 5, accessTokenLifetimeMinutes: 720 },
+        envLocked: [], envWarnings: [], defaults: {},
+        status: { state: 'off', enabled: false, storage: {}, database: {} },
+    };
+    globalThis.__mediaServerFieldErrors = { pinLockoutInitialSeconds: message };
+    initMediaServerPanel();
+    await loadMediaServerPanel();
+    const field = document.getElementById('mediaServerPinLockoutInitialSeconds');
+    field.value = '1000';
+    const save = document.getElementById('mediaServerSaveBtn').listeners.click;
+    assert.equal(save?.length, 1, 'the save button is bound');
+    await save[0]();
+
+    assert.equal(field.getAttribute('aria-invalid'), 'true', 'the field the server named is marked invalid');
+    const feedback = panel.children[panel.children.indexOf(field) + 1];
+    assert.ok(feedback && feedback.className.includes('invalid-feedback'), 'the refusal sits right after its field');
+    assert.equal(feedback.textContent, message, 'with the server\'s own message');
+    assert.equal(field.getAttribute('aria-describedby'), feedback.id);
+    const other = document.getElementById('mediaServerAccessTokenLifetimeMinutes');
+    assert.equal(other.getAttribute('aria-invalid'), null, 'a field the server did not name is left alone');
+    assert.equal(document.getElementById('mediaServerSaveStatus').textContent, 'Not saved — see the highlighted fields.');
+
+    for (const listener of field.listeners.input ?? []) listener();
+    assert.equal(field.getAttribute('aria-invalid'), null, 'editing the field clears its refusal');
+    assert.equal(panel.querySelectorAll('.invalid-feedback').length, 0);
+    delete global.document;
+    delete globalThis.__mediaServerPanelData;
+    delete globalThis.__mediaServerFieldErrors;
+});

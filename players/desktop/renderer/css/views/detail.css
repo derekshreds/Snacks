@@ -1,0 +1,663 @@
+/* ==========================================================================
+   Detail pages: movie, show (+ episode route), person.
+   Components styled here: detail-header.js, episode-list.js, cast-row.js.
+   The Home panel's language on a page: a native-aspect picture behind a fixed title
+   box, one facts line, one status line in the title's colour, the premise, the people and the action row; below,
+   rows that lift (cast circles, posters) and lists with one sliding highlight. No rings, no blur, no filters on
+   glyphs or logos; only transform, opacity and one or two label colours animate.
+   ========================================================================== */
+
+/* ---- Page + ambient glow (artwork.colors via vars(): --ambient-bg / --ambient-accent, --title-accent) ---- */
+.detail-page {
+  --detail-peek: 9rem;           /* the first section below the header peeks into the first screen */
+  --text-col: min(46rem, 62vw);  /* the header's text column; the scrim under it is sized from it */
+  --title-accent: var(--c-accent-strong);
+  position: relative;
+  isolation: isolate;
+  flex: 1 0 auto;
+  padding-bottom: var(--space-11);
+}
+.detail-page::before {
+  /* Tinted light that the picture melts into; spans the header and the first sections below it (static). */
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: min(190vh, 160rem);
+  background:
+    radial-gradient(70% 55% at 12% 46%, color-mix(in oklab, var(--ambient-bg) 72%, transparent), transparent 72%),
+    radial-gradient(55% 40% at 88% 8%, color-mix(in oklab, var(--ambient-accent) 16%, transparent), transparent 70%),
+    linear-gradient(to bottom, color-mix(in oklab, var(--ambient-bg) 42%, var(--c-canvas)) 0%, var(--c-canvas) 100%);
+  z-index: -2;
+  pointer-events: none;
+}
+
+/* ---- Header ---- */
+.detail-hero {
+  position: relative;
+  min-height: max(calc(100vh - var(--detail-peek)), 34rem);
+  display: flex;
+  align-items: flex-end;
+  /* The bottom padding holds the icon buttons' labels (they appear under the current button). */
+  padding: calc(var(--topbar-h) + var(--space-8)) var(--gutter) var(--space-9);
+}
+
+/* The picture at its own aspect, full width (never cover-cropped, never wider than its file at 1:1 device px:
+   --art-max), anchored top-right; it runs under the peek of the first section and feathers into the glow. */
+.detail-backdrop {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: -1;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
+  /* The picture and its scrims fade out together (a static mask), so no scrim edge ever shows below the art. */
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 55%, transparent 98%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 55%, transparent 98%);
+}
+.detail-backdrop-art.art {
+  display: block;
+  flex: none;
+  width: 100%;
+  height: auto;
+  max-width: var(--art-max, none);
+  aspect-ratio: var(--art-ratio, auto 16 / 9);
+  object-fit: contain;
+}
+/* A picture narrower than the window (a small original) also feathers on its left edge. */
+.detail-backdrop-art[data-narrow] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 18%);
+  mask-image: linear-gradient(to right, transparent 0%, #000 18%);
+}
+.detail-backdrop::after {
+  /* Static scrims sized from the text column (not the window): under every line of the header text the canvas is
+     ≥ 0.8 opaque, so text stays ≥ 4.5:1 over the brightest art; past the column it fades out over a fifth of the
+     width, and the bar reads over the top. */
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(to right, rgb(7 8 12 / 0.9) 0, rgb(7 8 12 / 0.84) calc(var(--gutter) + var(--text-col)),
+      rgb(7 8 12 / 0.4) calc(var(--gutter) + var(--text-col) + 8vw), rgb(7 8 12 / 0) calc(var(--gutter) + var(--text-col) + 22vw)),
+    linear-gradient(to bottom, rgb(7 8 12 / 0.55) 0%, rgb(7 8 12 / 0) 18%);
+}
+.detail-backdrop-empty {
+  /* No picture (Playback Matrix titles): the title's own colour field, never a blank box. */
+  width: 100%;
+  height: min(100vh, 56.25vw);
+  background:
+    radial-gradient(60% 70% at 70% 30%, color-mix(in oklab, var(--title-accent) 18%, transparent), transparent 70%),
+    linear-gradient(160deg, color-mix(in oklab, var(--ambient-bg) 80%, #000), var(--c-canvas));
+}
+
+.detail-hero-content {
+  position: relative;
+  width: 100%;
+  max-width: var(--text-col);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.detail-kicker {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  color: var(--c-text-2);
+}
+
+/* Title box: a fixed box, the logo contained bottom-left at ≤ 1:1 device px, or the title in display type
+   (display-xl 64 / 52 / 44 px at 1920 by length) on the same baseline — nothing below it ever moves. */
+.detail-title-box {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  width: min(33rem, 100%);
+  height: 9.5rem;
+}
+.detail-logo.art {
+  width: 100%;
+  height: 100%;
+  max-width: var(--logo-max, 100%);
+  object-fit: contain;
+  object-position: left bottom;
+  /* No drop-shadow on logos: the scrim carries legibility. Hidden until its 1:1 fit is known. */
+}
+.detail-logo:not([data-fitted]) { opacity: 0; }
+.detail-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  font-size: calc(64rem / 17);
+  font-weight: var(--fw-bold);
+  letter-spacing: -0.03em;
+  line-height: 1;
+  text-wrap: balance;
+  padding-bottom: 0.06em; /* descenders inside the clamp */
+}
+.detail-title[data-size="l"] { font-size: calc(52rem / 17); }
+.detail-title[data-size="m"] { font-size: calc(44rem / 17); }
+/* The heading text names the logo for assistive tech; it becomes the visible title if the logo fails or is small. */
+.detail-logo-text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.detail-logo:is([data-failed], [data-small]) { display: none; }
+.detail-logo:is([data-failed], [data-small]) + .detail-logo-text {
+  position: static;
+  width: auto;
+  height: auto;
+  clip-path: none;
+  white-space: normal;
+  animation: detail-title-in var(--t-image) var(--ease-out);
+}
+@keyframes detail-title-in { from { opacity: 0; } }
+
+/* Facts (title-3, 18 px at 1920): genres · years · length · ends · rating chip · ★ · badges. */
+.detail-meta {
+  margin-top: var(--space-4);
+  gap: var(--space-1) var(--space-2);
+  font-size: calc(18rem / 17);
+  font-weight: var(--fw-medium);
+  color: rgb(236 238 244 / 0.9); /* brighter than --c-text-2: it sits on artwork (≥ 4.5:1 measured) */
+}
+/* Chips: the shared .fact-chip recipe (components.css), the same as Home's panel. */
+.detail-score { display: inline-flex; align-items: center; gap: var(--space-1); }
+.detail-score .icon { width: var(--icon-inline); height: var(--icon-inline); color: var(--c-rating); }
+
+/* The one status line, in the title's colour (the Home panel's reason slot). */
+.detail-status {
+  display: flex;
+  align-items: center;
+  gap: round(var(--space-2), 2px); /* the text starts on whole device px after the 6 px dot */
+  margin-top: var(--space-2);
+  font-size: calc(18rem / 17);
+  font-weight: var(--fw-semibold);
+  color: var(--title-accent);
+  font-variant-numeric: tabular-nums;
+}
+.detail-status::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.detail-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+  font-size: var(--fs-caption);
+  color: var(--c-text-2);
+  font-variant-numeric: tabular-nums;
+}
+.detail-progress .progress { width: round(19rem, 2px); }
+
+.detail-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+  max-width: 38rem;
+  font-size: var(--fs-body-sm);
+  color: var(--c-warning);
+}
+.detail-notice .icon { width: var(--icon-inline); height: var(--icon-inline); margin-top: 0.15rem; flex: none; }
+
+.detail-overview {
+  margin-top: var(--space-5);
+  max-width: 44rem;
+  font-size: calc(19rem / 17);
+  line-height: 1.47;
+  letter-spacing: -0.005em;
+  color: rgb(240 242 247 / 0.9);
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.detail-people {
+  margin-top: var(--space-3);
+  max-width: 44rem;
+  font-size: calc(16rem / 17);
+  color: var(--c-text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Action row: Play/Resume (the one primary), Trailer, then the icon circles (My List, watched, More) and the
+   version. The button recipe is shared (components.css); icon circles show their name under them while current. */
+.detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: var(--space-7);
+}
+/* Play is as wide as its label with even-px padding, so its glyph sits on whole device pixels at 1×, 1.5× and 2×
+   (a centred label in a min-width box put the triangle 0.2–0.7 device px off the grid). */
+.detail-play { padding-inline: round(1.5rem, 2px) round(1.75rem, 2px); }
+.detail-actions { gap: round(0.75rem, 2px); }
+.detail-toggle[aria-pressed="true"] .icon { color: var(--c-accent-strong); transition: color var(--t-label) var(--ease-out); }
+.detail-toggle[aria-pressed="true"][data-current] .icon { color: var(--c-accent-deep); }
+.detail-action-hint {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 50%;
+  width: round(12rem, 2px);
+  margin-left: calc(round(12rem, 2px) / -2);
+  text-align: center;
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-semibold);
+  color: var(--c-text);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--t-focus-out) var(--ease-out);
+}
+.btn[data-current] > .detail-action-hint { opacity: 1; transition-duration: var(--t-focus-in); }
+.detail-version { --select-h: var(--control-h-lg); height: var(--control-h-lg); max-width: 20rem; }
+.detail-version-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.version-menu { max-width: min(36rem, calc(100vw - 2rem)); }
+
+/* Loading header: the same boxes as the real one. */
+.detail-skeleton-title { width: min(26rem, 70%); height: 6rem; border-radius: var(--r-2); }
+.detail-skeleton-meta { width: 18rem; margin-top: var(--space-5); }
+.detail-skeleton-button { width: round(8.5rem, 2px); height: var(--control-h-lg); border-radius: var(--r-2); }
+.detail-skeleton-button.short { width: var(--control-h-lg); border-radius: var(--radius-pill); }
+.detail-skeleton-overview { width: min(40rem, 100%); margin-top: var(--space-5); }
+.detail-hero--loading .detail-actions { margin-top: var(--space-7); }
+
+/* ---- Body sections ---- */
+.detail-body { position: relative; }
+.detail-section {
+  padding: 0 var(--gutter);
+  margin-top: var(--section-gap);
+  scroll-margin-top: calc(var(--topbar-h) + var(--banner-h) + var(--space-4));
+}
+/* Every heading on the page reads the same (title-2, 22 px at 1920), the shared rows' included. */
+.detail-section-title,
+:is(.detail-page, .person-page) .shelf-title {
+  font-size: calc(22rem / 17);
+  font-weight: var(--fw-semibold);
+  letter-spacing: -0.012em;
+  line-height: 1.2;
+}
+.detail-section-title { margin-bottom: var(--space-4); }
+.detail-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-9);
+  padding: 0 var(--gutter);
+  margin-top: var(--section-gap);
+  align-items: start;
+}
+.detail-columns > .detail-section { padding: 0; margin-top: 0; }
+.detail-columns--single { grid-template-columns: minmax(0, 46rem); }
+@media (max-width: 1000px) { .detail-columns { grid-template-columns: 1fr; } }
+
+.detail-tagline {
+  margin-bottom: var(--space-4);
+  font-size: var(--fs-body-lg);
+  font-weight: var(--fw-semibold);
+  color: var(--c-text);
+}
+.detail-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-2) var(--space-6);
+  font-size: var(--fs-body);
+}
+.detail-fact { display: contents; }
+.detail-fact dt { color: var(--c-text-3); font-weight: var(--fw-semibold); }
+.detail-fact dd { margin: 0; color: var(--c-text-2); }
+.detail-person { color: var(--c-text); }
+
+/* Technical details: a disclosure row (list-row recipe), the content fades in (no height animation). */
+.tech-toggle { margin: 0 calc(-1 * var(--space-4)); width: calc(100% + 2 * var(--space-4)); }
+.tech-toggle > .icon:first-child { width: var(--icon-ui); height: var(--icon-ui); }
+.tech-toggle .row-button-title { flex: none; font-weight: var(--fw-semibold); }
+.tech-toggle .row-button-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tech-chevron { width: var(--icon-inline); height: var(--icon-inline); flex: none; transition: transform var(--t-slide) var(--ease-slide); }
+.tech-toggle[aria-expanded="true"] .tech-chevron { transform: rotate(180deg); }
+.tech-grid {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-3) var(--space-6);
+  padding: var(--space-4) 0;
+  font-size: var(--fs-body-sm);
+  animation: detail-reveal var(--t-panel-in) var(--ease-out);
+}
+@keyframes detail-reveal { from { opacity: 0; } }
+.tech-row { display: contents; }
+.tech-row dt { color: var(--c-text-3); font-weight: var(--fw-semibold); }
+.tech-row dd { margin: 0; color: var(--c-text-2); font-variant-numeric: tabular-nums; }
+.tech-row dd > div + div { margin-top: var(--space-1); }
+
+/* ---- Cast & crew (cast-row.js): circles that lift; the name brightens with the lift ---- */
+.shelf--cast .shelf-track { --n: calc(var(--shelf-squares) + 2); }
+html[data-tv] .shelf--cast .shelf-track { --n: calc(var(--shelf-squares) + 1); }
+.card--person .card-art { background: color-mix(in oklab, var(--ambient-bg) 60%, var(--c-surface-solid)); }
+.card--person .art-fallback {
+  font-family: var(--font-sans);
+  font-size: var(--fs-title);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.02em;
+  color: rgb(255 255 255 / 0.88);
+  background:
+    radial-gradient(120% 90% at 25% 10%, oklch(0.46 0.07 var(--type-h, 270) / 0.9), transparent 64%),
+    linear-gradient(165deg, oklch(0.36 0.06 var(--type-h, 270)), oklch(0.24 0.05 calc(var(--type-h, 270) + 36)));
+}
+.card--person .card-body { padding-top: var(--space-3); }
+.card--person .cast-name { color: var(--c-text-2); transition: color var(--t-label) var(--ease-out); }
+.card--person .card-link[data-current] .cast-name { color: var(--c-text); }
+.card--person .cast-role { white-space: nowrap; }
+
+/* ---- Show page: season segmented control + episode list ---- */
+.season-section { padding: 0 var(--gutter); margin-top: var(--space-4); }
+.season-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin-bottom: var(--space-3);
+}
+/* Segmented recipe: transparent tabs on one sliding platter — grey under the selected season, white with a
+   dark label under the current tab (data-look="platter-item"); a quiet track holds them together. */
+.season-tabs {
+  position: relative; /* the platter (core/platter.js) is placed in this box */
+  isolation: isolate;
+  display: inline-flex;
+  flex-wrap: wrap; /* never hide a season behind an invisible horizontal scroll */
+  gap: 2px;
+  min-width: 0;
+  padding: 4px;
+  border-radius: calc(var(--control-h) / 2 + 4px);
+  background: var(--c-surface-1);
+  box-shadow: inset 0 0 0 1px var(--c-hairline);
+}
+.season-tabs--select { padding: 0; background: none; box-shadow: none; }
+.season-select { height: var(--control-h); }
+.menu.season-menu { min-width: 15rem; }
+.season-tab {
+  flex: none;
+  height: var(--control-h);
+  padding: 0 var(--space-5);
+  border-radius: var(--radius-pill);
+  font-weight: var(--fw-semibold);
+  font-size: var(--fs-body);
+  color: var(--c-text-2);
+}
+.season-tab[aria-selected="true"]:not([data-current]) { color: var(--c-text); }
+.season-bar-actions { margin-left: auto; display: flex; align-items: center; gap: var(--space-2); flex: none; }
+.season-watch[aria-pressed="true"] .icon { color: var(--c-accent-strong); }
+.season-watch[aria-pressed="true"][data-current] .icon { color: var(--c-accent-deep); }
+.season-summary { color: var(--c-text-3); font-size: var(--fs-body-sm); margin: 0 0 var(--space-3); font-variant-numeric: tabular-nums; }
+
+/* Episode list (list rows): one focusable per row; ONE sliding highlight (core/platter.js .platter--row) — a
+   soft --row-current fill, never inverted — under the current row; the still lifts 0.96 → 1; meta brightens. */
+.episode-list { display: block; }
+.episode-rows {
+  --still-w: round(16rem, 2px);
+  position: relative; /* the rows' offset parent: the highlight is placed in this box */
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0 calc(-1 * var(--space-3));
+}
+html[data-tv] .episode-rows { --still-w: round(13rem, 2px); }
+.episode {
+  display: grid;
+  grid-template-areas: "row";
+  min-width: 0;
+}
+.episode-main {
+  grid-area: row;
+  position: relative;
+  z-index: 1; /* above the highlight */
+  display: grid;
+  grid-template-columns: var(--still-w) minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: center;
+  min-width: 0;
+  padding: var(--space-3);
+  border-radius: var(--r-2);
+  text-align: left;
+  color: var(--c-text);
+  scroll-margin-block: var(--space-6);
+}
+.episode-still {
+  position: relative;
+  display: block;
+  aspect-ratio: var(--landscape-ratio);
+  border-radius: var(--r-2);
+  overflow: hidden;
+  background: linear-gradient(160deg, color-mix(in oklab, var(--ambient-bg) 80%, #fff 4%), var(--c-canvas-raised));
+  box-shadow: var(--shadow-1);
+  /* The still is laid out at its current size and rests at 0.96 (scaled down, never a raster scaled up, which would blur). */
+  transform: scale(0.96);
+  transition: transform var(--t-focus-out) var(--ease-out);
+}
+.episode-main[data-current] .episode-still { transform: none; transition-duration: var(--t-focus-in); }
+:root[data-motion="reduced"] .episode-still { transform: none; } /* reduced motion: no scale change at all, the row fill shows it */
+.episode-still .art-fallback { background: none; }
+.episode-main[data-current] .card-play { opacity: 1; }
+.episode-still::after {
+  /* A watched episode's still dims (an overlay, not a filter); the hairline catches light on dark stills. */
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+  pointer-events: none;
+}
+.episode[data-watched] .episode-still::after { background: rgb(7 8 12 / 0.38); }
+.episode[data-unavailable] .episode-still::after { background: rgb(7 8 12 / 0.6); }
+.episode-watched {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: round(1.5rem, 2px);
+  height: round(1.5rem, 2px);
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.92);
+  color: var(--c-text-inverse);
+}
+.episode-watched .icon { width: var(--icon-inline); height: var(--icon-inline); }
+.episode-progress {
+  position: absolute;
+  left: var(--space-2);
+  right: var(--space-2);
+  bottom: var(--space-2);
+  z-index: 1;
+}
+.episode-body { display: block; min-width: 0; }
+.episode-head { display: flex; align-items: baseline; gap: var(--space-3); min-width: 0; }
+.episode-number {
+  flex: none;
+  min-width: 1.4ch;
+  color: var(--c-text-3);
+  font-weight: var(--fw-bold);
+  font-variant-numeric: tabular-nums;
+}
+.episode-title {
+  min-width: 0;
+  font-size: calc(18rem / 17);
+  font-weight: var(--fw-semibold);
+  color: var(--c-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.episode-next {
+  flex: none;
+  align-self: center;
+  height: round(1.375rem, 2px);
+  padding: 0 round(0.5rem, 2px);
+  border: 0;
+  border-radius: var(--r-1);
+  /* A status, not a selection: white is the current platter's colour, so the badge is the selected-tab fill. */
+  background: var(--platter-selected);
+  color: var(--c-text);
+}
+.episode-meta { margin-top: var(--space-1); font-size: var(--fs-body-sm); transition: color var(--t-label) var(--ease-out); }
+.episode-main[data-current] .episode-meta { color: var(--c-text); }
+.episode-left { color: var(--title-accent); }
+.episode-overview {
+  margin-top: var(--space-2);
+  color: var(--c-text-2);
+  font-size: var(--fs-body-sm);
+  line-height: var(--lh-body);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  max-width: 60rem;
+  transition: color var(--t-label) var(--ease-out);
+}
+.episode-main[data-current] .episode-overview { color: rgb(236 238 244 / 0.86); }
+/* Pointer-only quick actions on the hovered row (never in the focus order; keys and the remote use the menu). */
+.episode-actions {
+  grid-area: row;
+  justify-self: end;
+  align-self: start;
+  z-index: 2;
+  display: flex;
+  gap: var(--space-2);
+  margin: var(--space-4) var(--space-4) 0 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--t-focus-out) var(--ease-out);
+}
+html[data-input="pointer"] .episode:hover .episode-actions { opacity: 1; pointer-events: auto; transition-duration: var(--t-focus-in); }
+html[data-tv] .episode-actions { display: none; }
+.episode-watch[aria-pressed="true"] .icon { color: var(--c-accent-strong); }
+.episode--skeleton .episode-main { width: 100%; }
+.episode--skeleton .episode-body .skeleton-line:first-child { width: 40%; height: 1rem; }
+.episode-empty { color: var(--c-text-3); padding: var(--space-6) 0; }
+@media (max-width: 760px) {
+  .episode-rows { --still-w: 9rem; }
+  .episode-main { gap: var(--space-3); }
+  .episode-overview { display: none; }
+}
+
+/* ---- Person page ---- */
+/* Under a transparent top bar (routes.js topbar: 'overlay'), like a title page: the field starts at the window's top. */
+.person-page { position: relative; isolation: isolate; padding-top: calc(var(--topbar-h) + var(--space-7)); }
+.person-page::before {
+  /* The person's own hue (their portrait circle's) around the portrait, and the glow of the title they are best known
+     for (static): the page is theirs, not a blank list. */
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: min(120vh, 90rem);
+  background:
+    radial-gradient(42% 46% at 12% 16%, oklch(0.42 0.08 var(--person-h, 270) / 0.55), transparent 70%),
+    radial-gradient(60% 60% at 10% 10%, color-mix(in oklab, var(--ambient-bg, #1a1d2a) 70%, transparent), transparent 72%),
+    radial-gradient(45% 40% at 85% 0%, color-mix(in oklab, var(--title-accent, var(--c-accent)) 12%, transparent), transparent 70%);
+  z-index: -1;
+  pointer-events: none;
+}
+/* Few titles (≤ 4): larger posters, so a 4K screen is not mostly empty canvas. */
+.person-grid[data-few] { --grid-min: 15rem; grid-template-columns: repeat(auto-fill, minmax(var(--grid-min), 18rem)); }
+html[data-tv] .person-grid[data-few] { --grid-min: 15rem; }
+.person-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-6) 0 var(--space-9);
+}
+.person-portrait {
+  position: relative;
+  flex: none;
+  width: 12rem; /* person.js PORTRAIT_REM: the file is requested at this size × DPR */
+  aspect-ratio: 1;
+  border-radius: 50%;
+  overflow: hidden;
+  background: linear-gradient(150deg, var(--c-surface-solid-2), var(--c-canvas-raised));
+  box-shadow: var(--shadow-2), inset 0 0 0 1px rgb(255 255 255 / 0.08);
+}
+.person-portrait .art { position: absolute; inset: 0; object-position: 50% 20%; }
+.person-portrait .art-fallback {
+  font-size: var(--fs-title-lg);
+  color: rgb(255 255 255 / 0.88);
+  background:
+    radial-gradient(120% 90% at 25% 10%, oklch(0.46 0.07 var(--type-h, 270) / 0.9), transparent 64%),
+    linear-gradient(165deg, oklch(0.36 0.06 var(--type-h, 270)), oklch(0.24 0.05 calc(var(--type-h, 270) + 36)));
+}
+.person-heading { min-width: 0; }
+.person-name {
+  font-size: calc(48rem / 17); /* display type: 48 px at 1920 */
+  font-weight: var(--fw-bold);
+  letter-spacing: -0.025em;
+  line-height: 1.05;
+  text-wrap: balance;
+}
+.person-skeleton-name { width: 20rem; height: 3rem; }
+.person-meta { margin-top: var(--space-3); color: var(--c-text-2); font-size: var(--fs-body); }
+.person-section + .person-section { margin-top: var(--section-gap); }
+.static-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--grid-min, var(--poster-min)), 1fr));
+  gap: var(--space-7) var(--row-gap);
+  align-items: start;
+}
+html[data-tv] .static-grid { --grid-min: 11rem; }
+.person-credits {
+  position: relative; /* the filmography's sliding highlight is placed in this box */
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-width: 60rem;
+  margin: 0 calc(-1 * var(--space-4));
+}
+.person-credit-link { position: relative; z-index: 1; gap: var(--space-5); }
+.person-credits .row-button[data-current] { background: transparent; } /* the sliding highlight draws it */
+.person-credit-year { flex: none; width: 3.5em; color: var(--c-text-3); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
+.person-credit-link .row-button-title { flex: 1; font-weight: var(--fw-semibold); }
+.person-credit-link .row-button-meta { font-size: var(--fs-body-sm); }
+.person-credit-link > .icon { width: var(--icon-inline); height: var(--icon-inline); }
+
+.detail-error { padding-top: calc(var(--topbar-h) + var(--space-10)); }
+
+/* ---- TV: 6.25 % safe gutters; every information line ≥ 24 px at 1920 (the root is 23 px there) ---- */
+html[data-tv] :is(.detail-page, .person-page) { --gutter: round(6.25vw, 2px); --gutter-px: var(--gutter); }
+html[data-tv] .detail-page { --text-col: min(44rem, 52vw); }
+html[data-tv] .detail-meta,
+html[data-tv] .detail-status { font-size: calc(26rem / 23); }
+html[data-tv] .detail-people,
+html[data-tv] .detail-progress,
+html[data-tv] .detail-notice,
+html[data-tv] .detail-facts,
+html[data-tv] .tech-grid,
+html[data-tv] .season-summary,
+html[data-tv] .episode-meta,
+html[data-tv] .episode-overview,
+html[data-tv] .person-meta,
+html[data-tv] .card--person .cast-role,
+html[data-tv] .card--person .cast-name,
+html[data-tv] .season-tab,
+html[data-tv] .tech-toggle .row-button-title,
+html[data-tv] .tech-toggle .row-button-meta,
+html[data-tv] .person-credit-link .row-button-title,
+html[data-tv] .person-credit-link .row-button-meta,
+html[data-tv] .detail-action-hint { font-size: calc(24rem / 23); }
+/* Exempt on TV (labels inside chips, not information lines): the rating / tech chips and "Up next" stay micro caps. */
+html[data-tv] .detail-overview { font-size: calc(26rem / 23); -webkit-line-clamp: 3; }
+html[data-tv] .episode-overview { -webkit-line-clamp: 1; }

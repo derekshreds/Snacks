@@ -76,6 +76,8 @@ public sealed class ClusterService : IHostedService, IDisposable
     ///     The Networking settings tab feeds this service.
     /// </summary>
     private readonly Snacks.Services.Cluster.TransferThrottle? _transferThrottle;
+    /// <summary> This instance's playback advertisement holder (also the media server's local playback cap); null in tests. </summary>
+    private readonly Snacks.Services.Cluster.ClusterPlaybackAdvertisement? _playbackAdvertisement;
     private readonly ConcurrentDictionary<string, int>         _downloadRetryCounts = new();
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _jobCts = new();
     private readonly ConcurrentDictionary<string, StateTransitionService.TransitionScope> _activeTransitions = new();
@@ -157,6 +159,18 @@ public sealed class ClusterService : IHostedService, IDisposable
 
     /// <summary> 1 while a heartbeat callback is in flight — Timer offers no overlap protection itself. </summary>
     private int _heartbeatRunning;
+
+    /// <summary>
+    ///     Nodes whose heartbeat probe is still in flight. Each node has at most one: a node that does not answer keeps
+    ///     its probe (and its own timeout) without holding back the next round, or any other node's heartbeat.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, byte> _heartbeatProbes = new(StringComparer.Ordinal);
+
+    /// <summary>
+    ///     Serializes everything that acts on heartbeat results — a round's timeout/removal pass and each probe's
+    ///     result — so node state, remote-job reconciliation and requeues never interleave, as when they ran in one loop.
+    /// </summary>
+    private readonly SemaphoreSlim _heartbeatApply = new(1, 1);
     private TaskCompletionSource     _recoveryComplete = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly SemaphoreSlim   _dispatchLock = new(1, 1);
 
@@ -192,9 +206,11 @@ public sealed class ClusterService : IHostedService, IDisposable
         Snacks.Services.Routing.JobKindRouters routers,
         FfmpegCapabilityService ffmpegCapabilities,
         Snacks.Services.Cluster.TransferThrottle? transferThrottle = null,
-        ILogger<ClusterService>? logger = null)
+        ILogger<ClusterService>? logger = null,
+        Snacks.Services.Cluster.ClusterPlaybackAdvertisement? playbackAdvertisement = null)
     {
         _transferThrottle = transferThrottle;
+        _playbackAdvertisement = playbackAdvertisement;
         _transcodingService  = transcodingService;
         _ffprobeService      = ffprobeService;
         _fileService         = fileService;
@@ -218,7 +234,14 @@ public sealed class ClusterService : IHostedService, IDisposable
 
         // Sub-services share the node registry and are configured after config load
         _discovery = new ClusterDiscoveryService(
-            _config, hubContext, httpClientFactory, transcodingService, ffmpegCapabilities, _nodes);
+            _config, hubContext, httpClientFactory, transcodingService, ffmpegCapabilities, _nodes)
+        {
+            // The node-side playback runtime's advertisement (null holder = a host without playback support).
+            PlaybackAdvertisement = playbackAdvertisement,
+            // A worker's copy of its master's update policy, kept across restarts.
+            PolicyStore = new Snacks.Services.Updates.MasterUpdatePolicyStore(Path.Combine(configDir, "master-update-policy.json")),
+        };
+        _discovery.IncompatibleNodeEvicted += OnIncompatibleNodeEvicted;
 
         _fileTransfer = new ClusterFileTransferService(hubContext, httpClientFactory, _transferThrottle);
 
@@ -238,7 +261,9 @@ public sealed class ClusterService : IHostedService, IDisposable
         // Capacity resolver translates ledger's (nodeId, deviceId) into the
         // master's effective per-device cap. Returns 0 for unknown / disabled
         // devices, which makes TryReserve refuse — matches today's HasFreeSlot
-        // behaviour exactly.
+        // behaviour exactly. The playback cap and the device's session limit
+        // are separate resolvers the batch path never consults while no playback
+        // chunk is booked (SlotClass).
         _slotLedger = new Snacks.Services.Slots.SlotLedger((nodeId, deviceId) =>
         {
             if (!_nodes.TryGetValue(nodeId, out var node)) return 0;
@@ -246,7 +271,31 @@ public sealed class ClusterService : IHostedService, IDisposable
             if (device == null) return 0;
             if (!IsDeviceEnabled(node, deviceId)) return 0;
             return EffectiveDeviceCapacity(node, device);
-        });
+        }, PlaybackDeviceCapacity, PlaybackSessionLimit);
+    }
+
+    /// <summary>
+    ///     The playback cap (<c>PlaybackMaxConcurrency</c>) of (node, device) — this instance's own devices from its
+    ///     <c>cluster.json</c> (defaults 3 hardware / 1 cpu), a remote node's from what it advertises (0 when it advertises
+    ///     nothing: an older node, or its playback gate is closed). 0 for unknown nodes and devices.
+    /// </summary>
+    private int PlaybackDeviceCapacity(string nodeId, string deviceId)
+    {
+        if (!_nodes.TryGetValue(nodeId, out var node)) return 0;
+        var device = node.Capabilities?.Devices?.FirstOrDefault(d => d.DeviceId == deviceId);
+        if (device == null) return 0;
+        return nodeId == _config.NodeId
+            ? ClusterCapacityPolicy.PlaybackDeviceCapacity(device, _config.PlaybackDevices, _playbackAdvertisement?.LocalPlaybackCapacity?.Invoke())
+            : ClusterCapacityPolicy.AdvertisedPlaybackCapacity(node.Capabilities?.Playback, deviceId);
+    }
+
+    /// <summary> The hardware session limit of (node, device), if one is configured (own config, or the node's advert). </summary>
+    private int? PlaybackSessionLimit(string nodeId, string deviceId)
+    {
+        if (!_nodes.TryGetValue(nodeId, out var node)) return null;
+        return nodeId == _config.NodeId
+            ? ClusterCapacityPolicy.PlaybackSessionLimit(_config.PlaybackDevices, deviceId)
+            : ClusterCapacityPolicy.AdvertisedSessionLimit(node.Capabilities?.Playback, deviceId);
     }
 
     /// <summary>
@@ -294,6 +343,7 @@ public sealed class ClusterService : IHostedService, IDisposable
         // updates _nodes regardless of role.
         _transcodingService.SetHardwareDetectedCallback(UpdateLocalSelfNode);
         Log.Information($"Cluster: Config loaded — enabled={_config.Enabled}, role={_config.Role}, nodeId={_config.NodeId}");
+        RaiseConfigApplied();
 
         if (_config.Enabled && _config.Role != "standalone")
         {
@@ -460,6 +510,22 @@ public sealed class ClusterService : IHostedService, IDisposable
     public ClusterConfig GetConfig() => _config;
 
     /// <summary>
+    ///     Raised after the cluster configuration was loaded at startup and after every
+    ///     <see cref="SaveConfigAndApplyAsync"/>, so role-dependent components (for example the
+    ///     optional media server, which never runs on a worker node) can re-evaluate
+    ///     <see cref="IsNodeMode"/>. Handlers run synchronously on the caller's thread and must
+    ///     not throw or block.
+    /// </summary>
+    public event Action? ConfigApplied;
+
+    /// <summary> Invokes <see cref="ConfigApplied"/>, isolating the caller from handler failures. </summary>
+    private void RaiseConfigApplied()
+    {
+        try { ConfigApplied?.Invoke(); }
+        catch (Exception ex) { Log.Warning(ex, "Cluster: a ConfigApplied handler failed"); }
+    }
+
+    /// <summary>
     ///     Returns the master's expected shared-storage output path for a job, or
     ///     <see langword="null"/> if the job is not running in shared-storage mode.
     ///     Set by <c>DispatchToNodeAsync</c> after the node accepts shared mode and
@@ -484,30 +550,43 @@ public sealed class ClusterService : IHostedService, IDisposable
     public async Task SaveConfigAndApplyAsync(ClusterConfig newConfig)
     {
         var oldRole    = _config.Role;
+        var oldNodeId  = _config.NodeId;
         _config        = newConfig;
-        SaveConfig();
 
-        _discovery.Config = newConfig;
-        _nodeJobs.Config  = newConfig;
-        // NodeId may have changed (if the user manually edited the config) —
-        // re-bind the local device-settings provider so the master scheduler
-        // resolves overrides against the correct NodeSettings entry, and
-        // re-stamp the encode-history identity for new ledger rows.
-        UpdateLocalDeviceSettingsProvider();
-        _transcodingService.SetLocalNodeIdentity(newConfig.NodeId, newConfig.NodeName);
-
-        if (newConfig.Enabled && newConfig.Role != "standalone")
+        // ConfigApplied fires whether or not the role transition below succeeds: the role
+        // (read from _config) has already changed, and listeners such as the media server's
+        // node-role check must re-evaluate even when starting or stopping cluster work throws.
+        try
         {
-            if (newConfig.Role == "node" && oldRole != "node")
-                await _transcodingService.StopAndClearQueue();
+            SaveConfig();
 
-            await StopClusterOperationsAsync();
-            StartClusterOperations();
+            _discovery.Config = newConfig;
+            _nodeJobs.Config  = newConfig;
+            ReplaceLocalSelfNode(oldNodeId);
+            // NodeId may have changed (if the user manually edited the config) —
+            // re-bind the local device-settings provider so the master scheduler
+            // resolves overrides against the correct NodeSettings entry, and
+            // re-stamp the encode-history identity for new ledger rows.
+            UpdateLocalDeviceSettingsProvider();
+            _transcodingService.SetLocalNodeIdentity(newConfig.NodeId, newConfig.NodeName);
+
+            if (newConfig.Enabled && newConfig.Role != "standalone")
+            {
+                if (newConfig.Role == "node" && oldRole != "node")
+                    await _transcodingService.StopAndClearQueue();
+
+                await StopClusterOperationsAsync();
+                StartClusterOperations();
+            }
+            else
+            {
+                await StopClusterOperationsAsync();
+                _transcodingService.SetLocalEncodingPaused(false);
+            }
         }
-        else
+        finally
         {
-            await StopClusterOperationsAsync();
-            _transcodingService.SetLocalEncodingPaused(false);
+            RaiseConfigApplied();
         }
 
         await _hubContext.Clients.All.SendAsync("ClusterConfigChanged", new
@@ -543,7 +622,7 @@ public sealed class ClusterService : IHostedService, IDisposable
 
         var masterNode = _nodes.Values.FirstOrDefault(n => n.Role == "master");
         return masterNode != null
-            ? $"{(_config.UseHttps ? "https" : "http")}://{masterNode.IpAddress}:{masterNode.Port}"
+            ? ClusterPeerUrl.Base(_config.UseHttps, masterNode.IpAddress, masterNode.Port)
             : null;
     }
 
@@ -622,6 +701,13 @@ public sealed class ClusterService : IHostedService, IDisposable
             newSettings = doc.RootElement.TryGetProperty("nodeSettings", out var nsProp)
                 ? JsonSerializer.Deserialize<NodeSettingsConfig>(nsProp.GetRawText(), _jsonOptions)
                 : null;
+
+            // The master's update policy (masters older than it send none: the worker keeps notice-only behaviour).
+            if (doc.RootElement.TryGetProperty("updatePolicy", out var upProp) && upProp.ValueKind == JsonValueKind.Object)
+            {
+                var policy = JsonSerializer.Deserialize<MasterUpdatePolicy>(upProp.GetRawText(), _jsonOptions);
+                if (policy != null) _discovery.PolicyStore.SetPolicy(policy);
+            }
         }
         catch
         {
@@ -703,8 +789,46 @@ public sealed class ClusterService : IHostedService, IDisposable
     /// <returns> A tuple of (started, rejectReason). </returns>
     public async Task<(bool Started, string? RejectReason)> StartAutonomousEncodingAsync(string jobId, JobMetadata metadata, string filePath)
     {
+        // A worker winding down for an update refuses new work the way a paused one does; its heartbeat says so too
+        // (updating), so the master normally sends it nothing in the first place.
+        if (_transcodingService.UpdateHold.IsActive)
+            return (false, "Node is updating");
         return await _nodeJobs.StartAutonomousEncodingAsync(jobId, metadata, filePath);
     }
+
+    /// <summary>
+    ///     Copies a heartbeat's <c>update</c> member — <c>{ state, version, encodes }</c> — onto the node. A missing or
+    ///     unreadable one clears it.
+    /// </summary>
+    internal static void ApplyUpdateReport(ClusterNode node, JsonElement update)
+    {
+        string? state = null, version = null;
+        int? encodes = null;
+        if (update.ValueKind == JsonValueKind.Object)
+        {
+            if (update.TryGetProperty("state", out var s) && s.ValueKind == JsonValueKind.String) state = s.GetString();
+            if (update.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.String) version = v.GetString();
+            if (update.TryGetProperty("encodes", out var e) && e.ValueKind == JsonValueKind.Number && e.TryGetInt32(out var n)) encodes = n;
+        }
+        // Only the states this master knows; anything else is ignored rather than shown.
+        if (state is not (Updates.WorkerUpdateStates.WindingDown or Updates.WorkerUpdateStates.NeedsClick
+                          or Updates.WorkerUpdateStates.Installing or Updates.WorkerUpdateStates.Downloading
+                          or Updates.WorkerUpdateStates.NeedsImage or Updates.WorkerUpdateStates.RolledBack))
+            state = null;
+        node.UpdateState   = state;
+        node.UpdateVersion = state == null ? null : version;
+        node.UpdateEncodes = state == null ? null : encodes;
+        node.IsUpdating    = state is Updates.WorkerUpdateStates.WindingDown or Updates.WorkerUpdateStates.Installing;
+    }
+
+    /// <summary> The update wind-down of this instance (<see cref="Updates.UpdateHold"/>). </summary>
+    public Updates.UpdateHold UpdateHold => _transcodingService.UpdateHold;
+
+    /// <summary>
+    ///     Whether a node may be sent new work as far as its own state goes: not paused, and not winding down for an
+    ///     update (both reported by its heartbeat). Slots, schedule and warm-up are checked separately.
+    /// </summary>
+    internal static bool AcceptsNewWork(ClusterNode node) => !node.IsPaused && !node.IsUpdating;
 
     /// <summary> Whether this node is currently processing a remote job. </summary>
     public bool IsProcessingRemoteJob() => _nodeJobs.IsProcessingRemoteJob();
@@ -779,9 +903,116 @@ public sealed class ClusterService : IHostedService, IDisposable
     /// <summary> Returns this node's hardware and software capabilities. </summary>
     public WorkerCapabilities GetCapabilities() => _discovery.GetCapabilities();
 
+    /// <summary>
+    ///     The playback-chunk slots this master's media server books (itself and its nodes) for the cluster dashboard;
+    ///     Else, on a host whose node playback gate is open, the chunks it encodes itself; else
+    ///     <see langword="null"/> — always while the media server is off and the gate closed, so the transcoder's status is
+    ///     unchanged. Never throws.
+    /// </summary>
+    public IReadOnlyList<NodePlaybackSlotUsage>? GetPlaybackSlotUsage()
+    {
+        try
+        {
+            // The media server's view of this host and its nodes while it runs; otherwise, while this host's node
+            // playback gate is open, the chunks it encodes for the master (a node's own panel). Never both: one host, one line.
+            var placement = _playbackAdvertisement?.SlotUsage?.Invoke();
+            if (placement != null) return placement;
+            var own = _playbackAdvertisement?.NodeSlotUsage?.Invoke();
+            return own == null ? null : [own];
+        }
+        catch (Exception ex)
+        {
+            Log.Debug(ex, "Cluster: playback slot usage unavailable");
+            return null;
+        }
+    }
+
     /// <summary> Registers or updates a cluster node. </summary>
     public (bool Accepted, string? RejectReason) RegisterOrUpdateNode(ClusterNode node, bool fromHandshake = false) =>
         _discovery.RegisterOrUpdateNode(node, fromHandshake);
+
+    /// <summary>
+    ///     Registers a node from an incoming handshake after the major-version rule (see
+    ///     <see cref="ClusterDiscoveryService.RegisterFromHandshake"/>).
+    /// </summary>
+    public (bool Accepted, string? RejectReason, bool VersionMismatch) RegisterFromHandshake(ClusterNode node) =>
+        _discovery.RegisterFromHandshake(node);
+
+    /// <summary> Peers recently turned away for their major version (for the dashboard). </summary>
+    public IReadOnlyList<RejectedClusterNode> GetRejectedNodes() => _discovery.GetRejectedNodes();
+
+    /// <summary> A worker's copy of its master's update policy. </summary>
+    public Snacks.Services.Updates.MasterUpdatePolicyStore MasterUpdatePolicies => _discovery.PolicyStore;
+
+    /// <summary>
+    ///     True while this instance runs any transcode: a local encode, a job a worker received or is receiving, a job the
+    ///     master has out on a node (its transfers would break), or a playback chunk. The desktop app never restarts to
+    ///     install an update while this is true.
+    /// </summary>
+    public bool IsTranscodeActive()
+    {
+        var (encodes, playbacks) = ActiveWork();
+        return encodes != 0 || playbacks != 0;
+    }
+
+    /// <summary>
+    ///     What runs here right now, for the update notice ("finishing 2 encodes"): encodes (local ones, jobs this worker
+    ///     received or is receiving, jobs the master has out on nodes) and playback chunks. (-1, 0) when it cannot be told:
+    ///     unknown counts as busy, a restart must never cut a transcode.
+    /// </summary>
+    public (int Encodes, int Playbacks) ActiveWork()
+    {
+        try
+        {
+            var encodes = _transcodingService.GetActiveLocalJobs().Count;
+            if (_config.Enabled && _config.Role == "node")
+                encodes += _nodeJobs.GetActiveJobs().Count + _nodeJobs.GetReceivingJobIds().Count;
+            encodes += _remoteJobs.Count;
+            var playback = GetPlaybackSlotUsage();
+            var playbacks = playback?.Sum(u => Math.Max(0, u.Used)) ?? 0;
+            return (encodes, playbacks);
+        }
+        catch (Exception ex)
+        {
+            Log.Debug(ex, "Cluster: could not tell whether a transcode runs");
+            return (-1, 0);
+        }
+    }
+
+    /// <summary>
+    ///     A registered node came back from a handshake with another major version (it was updated or rolled back under
+    ///     this master) and was removed. Requeues the jobs the master had on it, like the removal of an unreachable node.
+    /// </summary>
+    private void OnIncompatibleNodeEvicted(ClusterNode node)
+    {
+        if (!IsMasterMode) return;
+        _ = Task.Run(async () =>
+        {
+            await _heartbeatApply.WaitAsync();
+            try
+            {
+                var orphaned = _remoteJobs
+                    .Where(rj => rj.Value.AssignedNodeId == node.NodeId)
+                    .Select(rj => rj.Key)
+                    .ToList();
+                foreach (var jobId in orphaned)
+                {
+                    Log.Information($"Cluster: Requeueing job {jobId} from {node.Hostname}, which now runs another major version");
+                    await HandleNodeFailureAsync(jobId);
+                }
+                _nodeDispatchCooldowns.TryRemove(node.NodeId, out _);
+                _nodeConsecutiveFailures.TryRemove(node.NodeId, out _);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning($"Cluster: requeue after removing {node.Hostname} failed: {ex.Message}");
+            }
+            finally
+            {
+                _heartbeatApply.Release();
+            }
+        });
+    }
 
     /******************************************************************
      *  Remote Job Phase Queries
@@ -997,6 +1228,11 @@ public sealed class ClusterService : IHostedService, IDisposable
     ///     state, requeues work items, or DELETEs jobs/files on peers is gated on
     ///     <c>isMaster</c> — a worker issuing those DELETEs would tear down whatever the
     ///     master had legitimately running on the targeted peer.
+    ///     <para>Nodes are probed in parallel, each with its own timeout, and a round does not
+    ///     wait for them (<see cref="StartHeartbeatProbe"/>): a frozen or black-holed node used to
+    ///     add its 10 s probe timeout to every other node's heartbeat age, so a few of them
+    ///     pushed healthy nodes past <see cref="ClusterConfig.NodeTimeoutSeconds"/>. Results are
+    ///     still applied one at a time.</para>
     /// </summary>
     private async Task RunHeartbeatAsync()
     {
@@ -1014,9 +1250,55 @@ public sealed class ClusterService : IHostedService, IDisposable
         // so this is master/standalone only.
         UpdateLocalSelfNode();
 
+        await _heartbeatApply.WaitAsync();
+        try
+        {
+            await CheckNodesAndStartProbesAsync(isMaster, now, timeout, removeAfter);
+        }
+        finally
+        {
+            _heartbeatApply.Release();
+        }
+
+        // Periodic master conflict detection
+        if (IsMasterMode)
+        {
+            var otherMasters = _nodes.Values.Where(n => n.Role == "master").ToList();
+            if (otherMasters.Count > 0)
+            {
+                // Deterministic tiebreaker: lower NodeId wins
+                var selfNode = _discovery.BuildSelfNode();
+                var allMasters = otherMasters.Concat(new[] { selfNode }).OrderBy(n => n.NodeId, StringComparer.Ordinal).ToList();
+                var winner = allMasters.First();
+
+                if (winner.NodeId != _config.NodeId)
+                {
+                    Log.Warning($"Cluster: WARNING — another master detected: {otherMasters[0].Hostname}. " +
+                        $"This node lost tiebreak ({_config.NodeId} > {winner.NodeId}) — disabling dispatch");
+                    _dispatchTimer?.Dispose();
+                    _dispatchTimer = null;
+                    await _hubContext.Clients.All.SendAsync("ClusterWarning",
+                        $"Master conflict: {otherMasters[0].Hostname} has priority. Dispatch disabled on this node.");
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    ///     The serial part of a heartbeat round (under <see cref="_heartbeatApply"/>): drops nodes
+    ///     unreachable for <paramref name="removeAfter"/>, marks nodes silent for
+    ///     <paramref name="timeout"/> unreachable (requeueing their work on the master), and starts
+    ///     a probe of every other node except this instance's own entry, which
+    ///     <see cref="UpdateLocalSelfNode"/> refreshes in-process (probing it only called this
+    ///     instance through its own LAN address — refused, with a logged stack trace, while it
+    ///     listens on loopback only).
+    /// </summary>
+    private async Task CheckNodesAndStartProbesAsync(bool isMaster, DateTime now, TimeSpan timeout, TimeSpan removeAfter)
+    {
         foreach (var kvp in _nodes)
         {
             var node = kvp.Value;
+            if (kvp.Key == _config.NodeId) continue;
             var timeSinceHeartbeat = now - node.LastHeartbeat;
 
             if (timeSinceHeartbeat > removeAfter && node.Status == NodeStatus.Unreachable)
@@ -1086,100 +1368,137 @@ public sealed class ClusterService : IHostedService, IDisposable
                 continue;
             }
 
-            // Ping the node — with a short per-probe timeout. The authenticated
-            // client's 30-minute timeout is sized for file transfers; a heartbeat
-            // probe against a black-holed node must fail in seconds, not stall
-            // the whole heartbeat loop.
+            StartHeartbeatProbe(node, isMaster);
+        }
+    }
+
+    /// <summary>
+    ///     Probes <paramref name="node"/> in the background unless its previous probe is still in
+    ///     flight, then applies the answer under <see cref="_heartbeatApply"/>. The probe has a short
+    ///     timeout of its own: the authenticated client's 30-minute timeout is sized for file
+    ///     transfers, and a probe against a black-holed node must fail in seconds.
+    /// </summary>
+    /// <param name="node"> The node to probe (an entry of <c>_nodes</c>). </param>
+    /// <param name="isMaster"> Whether this round runs on the master. </param>
+    private void StartHeartbeatProbe(ClusterNode node, bool isMaster)
+    {
+        var nodeId = node.NodeId;
+        if (!_heartbeatProbes.TryAdd(nodeId, 0)) return;
+        _ = Task.Run(async () =>
+        {
+            try { await ProbeNodeAsync(node, isMaster); }
+            finally { _heartbeatProbes.TryRemove(nodeId, out _); }
+        });
+    }
+
+    /// <summary> One heartbeat probe of <paramref name="node"/> and, when it answered, its result. Never throws. </summary>
+    private async Task ProbeNodeAsync(ClusterNode node, bool isMaster)
+    {
+        HttpClient client;
+        string     baseUrl;
+        string     body;
+        try
+        {
+            client  = _discovery.CreateAuthenticatedClient();
+            baseUrl = NodeBaseUrl(node);
+            using var probeCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var response = await client.GetAsync($"{baseUrl}/api/cluster/heartbeat", probeCts.Token);
+            if (!response.IsSuccessStatusCode) return;
+            body = await response.Content.ReadAsStringAsync(probeCts.Token);
+        }
+        catch
+        {
+            // HTTP failed — don't update LastHeartbeat so timeout logic kicks in
+            return;
+        }
+
+        await _heartbeatApply.WaitAsync();
+        try
+        {
+            // Removed while the probe ran: nothing to apply it to. A handshake re-registers a node with a new entry (every
+            // 30 s); the answer is still that node's, so it updates whichever entry is current.
+            if (!_nodes.TryGetValue(node.NodeId, out var current)) return;
+            await ApplyHeartbeatAsync(current, body, isMaster, client, baseUrl);
+        }
+        catch
+        {
+            // A heartbeat that cannot be applied leaves the node as it was, as when a probe fails.
+        }
+        finally
+        {
+            _heartbeatApply.Release();
+        }
+    }
+
+    /// <summary> Applies one heartbeat answer of <paramref name="node"/> (status, pause flag, job reconciliation, capabilities). </summary>
+    private async Task ApplyHeartbeatAsync(ClusterNode node, string body, bool isMaster, HttpClient client, string baseUrl)
+    {
+        var heartbeat = JsonSerializer.Deserialize<JsonElement>(body);
+
+        // The node now runs another major version (updated or rolled back while registered): turn it away and remove it.
+        // Its own answer at its registered address, so — unlike an unsigned UDP announcement — it may change cluster
+        // state. Nodes older than this field send no version and are left alone.
+        if (heartbeat.TryGetProperty("version", out var versionProp) && versionProp.ValueKind == JsonValueKind.String
+            && versionProp.GetString() is { Length: > 0 } reported
+            && !ClusterDiscoveryService.IsVersionCompatible(reported))
+        {
+            _discovery.RejectFromHeartbeat(node, reported);
+            return;
+        }
+
+        node.LastHeartbeat = DateTime.UtcNow;
+        if (node.Status == NodeStatus.Unreachable)
+        {
+            node.Status = NodeStatus.Online;
+            Log.Information($"Cluster: Node {node.Hostname} reconnected");
+            _ = _notificationService.NotifyNodeOnlineAsync(NodeDisplayName(node));
+        }
+
+        if (heartbeat.TryGetProperty("isPaused", out var pausedProp))
+            node.IsPaused = pausedProp.GetBoolean();
+
+        // The node's own update state (UpdateCheckService.GetWorkerUpdateReport): a node winding down takes no new work,
+        // and the master's Updates list says what it is doing. Nodes older than this field send none.
+        ApplyUpdateReport(node, heartbeat.TryGetProperty("update", out var updateProp) ? updateProp : default);
+        node.SelfUpdates = heartbeat.TryGetProperty("selfUpdates", out var selfProp) && selfProp.ValueKind == JsonValueKind.True;
+
+        // Every worker is on the multi-slot protocol — reconcile
+        // each tracked job individually using the activeJobs[] /
+        // completedJobIds[] / receivingJobIds[] arrays.
+        await ReconcileMultiSlotHeartbeatAsync(node, heartbeat, isMaster, client, baseUrl);
+
+        if (heartbeat.TryGetProperty("capabilities", out var caps))
+        {
             try
             {
-                var client   = _discovery.CreateAuthenticatedClient();
-                var baseUrl  = NodeBaseUrl(node);
-                using var probeCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                var response = await client.GetAsync($"{baseUrl}/api/cluster/heartbeat", probeCts.Token);
-
-                if (response.IsSuccessStatusCode)
+                var updated = JsonSerializer.Deserialize<WorkerCapabilities>(caps.GetRawText(), _jsonOptions);
+                if (updated != null)
                 {
-                    var body      = await response.Content.ReadAsStringAsync();
-                    var heartbeat = JsonSerializer.Deserialize<JsonElement>(body);
-
-                    node.LastHeartbeat = DateTime.UtcNow;
-                    if (node.Status == NodeStatus.Unreachable)
+                    var routingChanged = !string.Equals(
+                        RoutingCapabilitySignature(node.Capabilities),
+                        RoutingCapabilitySignature(updated),
+                        StringComparison.Ordinal);
+                    node.Capabilities = updated;
+                    if (isMaster && routingChanged)
                     {
-                        node.Status = NodeStatus.Online;
-                        Log.Information($"Cluster: Node {node.Hostname} reconnected");
-                        _ = _notificationService.NotifyNodeOnlineAsync(NodeDisplayName(node));
-                    }
-
-                    if (heartbeat.TryGetProperty("isPaused", out var pausedProp))
-                        node.IsPaused = pausedProp.GetBoolean();
-
-                    // Every worker is on the multi-slot protocol — reconcile
-                    // each tracked job individually using the activeJobs[] /
-                    // completedJobIds[] / receivingJobIds[] arrays.
-                    await ReconcileMultiSlotHeartbeatAsync(node, heartbeat, isMaster, client, baseUrl);
-
-                    if (heartbeat.TryGetProperty("capabilities", out var caps))
-                    {
-                        try
+                        // An encoder, device, or protocol gate may just have
+                        // become satisfiable. Wake dispatch immediately instead
+                        // of leaving exact-profile jobs parked until the timer.
+                        _ = Task.Run(async () =>
                         {
-                            var updated = JsonSerializer.Deserialize<WorkerCapabilities>(caps.GetRawText(), _jsonOptions);
-                            if (updated != null)
-                            {
-                                var routingChanged = !string.Equals(
-                                    RoutingCapabilitySignature(node.Capabilities),
-                                    RoutingCapabilitySignature(updated),
-                                    StringComparison.Ordinal);
-                                node.Capabilities = updated;
-                                if (isMaster && routingChanged)
-                                {
-                                    // An encoder, device, or protocol gate may just have
-                                    // become satisfiable. Wake dispatch immediately instead
-                                    // of leaving exact-profile jobs parked until the timer.
-                                    _ = Task.Run(async () =>
-                                    {
-                                        try { await RunDispatchAsync(); }
-                                        catch (Exception ex) { Log.Warning($"Cluster: capability-wake dispatch error: {ex.Message}"); }
-                                    });
-                                }
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            Log.Warning(ex, "Could not parse capabilities from heartbeat for node {NodeId}", node.NodeId);
-                        }
+                            try { await RunDispatchAsync(); }
+                            catch (Exception ex) { Log.Warning($"Cluster: capability-wake dispatch error: {ex.Message}"); }
+                        });
                     }
-
-                    await _hubContext.Clients.All.SendAsync("WorkerUpdated", node);
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // HTTP failed — don't update LastHeartbeat so timeout logic kicks in
+                Log.Warning(ex, "Could not parse capabilities from heartbeat for node {NodeId}", node.NodeId);
             }
         }
 
-        // Periodic master conflict detection
-        if (IsMasterMode)
-        {
-            var otherMasters = _nodes.Values.Where(n => n.Role == "master").ToList();
-            if (otherMasters.Count > 0)
-            {
-                // Deterministic tiebreaker: lower NodeId wins
-                var selfNode = _discovery.BuildSelfNode();
-                var allMasters = otherMasters.Concat(new[] { selfNode }).OrderBy(n => n.NodeId, StringComparer.Ordinal).ToList();
-                var winner = allMasters.First();
-
-                if (winner.NodeId != _config.NodeId)
-                {
-                    Log.Warning($"Cluster: WARNING — another master detected: {otherMasters[0].Hostname}. " +
-                        $"This node lost tiebreak ({_config.NodeId} > {winner.NodeId}) — disabling dispatch");
-                    _dispatchTimer?.Dispose();
-                    _dispatchTimer = null;
-                    await _hubContext.Clients.All.SendAsync("ClusterWarning",
-                        $"Master conflict: {otherMasters[0].Hostname} has priority. Dispatch disabled on this node.");
-                }
-            }
-        }
+        await _hubContext.Clients.All.SendAsync("WorkerUpdated", node);
     }
 
     /// <summary>
@@ -1277,6 +1596,9 @@ public sealed class ClusterService : IHostedService, IDisposable
         foreach (var reported in reportedActive)
         {
             if (string.IsNullOrEmpty(reported.JobId)) continue;
+            // A playback chunk is never batch work — no progress, no anomaly line (nodes keep chunks out of
+            // activeJobs anyway; this is defence in depth).
+            if (Snacks.Services.Slots.SlotLedger.IsPlaybackJobId(reported.JobId)) continue;
             if (_slotLedger.Contains(reported.JobId))
             {
                 _slotLedger.UpdateProgress(reported.JobId, reported.Progress, reported.Phase);
@@ -1380,6 +1702,8 @@ public sealed class ClusterService : IHostedService, IDisposable
         // applied per-active-entry.
         foreach (var reported in reportedActive)
         {
+            // Never cancel (or look up) a playback chunk as an orphan batch job.
+            if (Snacks.Services.Slots.SlotLedger.IsPlaybackJobId(reported.JobId)) continue;
             if (_remoteJobs.ContainsKey(reported.JobId)) continue;
 
             var dbFile = await _mediaFileRepo.GetByRemoteWorkItemIdAsync(reported.JobId);
@@ -1426,6 +1750,8 @@ public sealed class ClusterService : IHostedService, IDisposable
     {
         if (!IsMasterMode) return;
         if (_transcodingService.IsPaused) return;
+        // Winding down for an update: no new job goes to any worker; jobs out on workers finish and come back.
+        if (_transcodingService.UpdateHold.IsActive) return;
         if (!await _dispatchLock.WaitAsync(0)) return;
 
         try
@@ -1455,7 +1781,7 @@ public sealed class ClusterService : IHostedService, IDisposable
             bool hasAvailableNodes = _nodes.Values.Any(n =>
                 n.Role == "node"
                 && IsDispatchableStatus(n.Status)
-                && !n.IsPaused && HasFreeSlot(n) && IsNodeWithinSchedule(n) && IsNodeWarmedUp(n));
+                && AcceptsNewWork(n) && HasFreeSlot(n) && IsNodeWithinSchedule(n) && IsNodeWarmedUp(n));
             if (!hasAvailableNodes) return;
 
             var globalOptions = LoadEncoderOptions();
@@ -1476,7 +1802,7 @@ public sealed class ClusterService : IHostedService, IDisposable
                 var availableNow = _nodes.Values
                     .Where(n => n.Role == "node"
                         && IsDispatchableStatus(n.Status)
-                        && !n.IsPaused && HasFreeSlot(n) && IsNodeWithinSchedule(n) && IsNodeWarmedUp(n)
+                        && AcceptsNewWork(n) && HasFreeSlot(n) && IsNodeWithinSchedule(n) && IsNodeWarmedUp(n)
                         && (!_nodeDispatchCooldowns.TryGetValue(n.NodeId, out var cd) || DateTime.UtcNow >= cd))
                     .ToList();
                 if (availableNow.Count == 0) break;
@@ -2511,6 +2837,9 @@ public sealed class ClusterService : IHostedService, IDisposable
             {
                 try { encodedSize = new FileInfo(outputPath).Length; } catch { }
             }
+            // Placement has usually moved the output by now; HandleRemoteCompletion kept its size.
+            if (!noSavings && encodedSize == 0 && workItem.OutputSize is > 0)
+                encodedSize = workItem.OutputSize.Value;
 
             var encodeStart = workItem.StartedAt ?? workItem.CreatedAt;
             var srcCodec    = workItem.Probe?.Streams?.FirstOrDefault(s => s.CodecType == "video")?.CodecName ?? "";
@@ -2531,7 +2860,8 @@ public sealed class ClusterService : IHostedService, IDisposable
                     : 0,
                 DurationSeconds     = workItem.Length,
                 EncodeSeconds       = (DateTime.UtcNow - encodeStart).TotalSeconds,
-                DeviceId            = string.IsNullOrEmpty(workItem.DispatchedDeviceId) ? "unknown" : workItem.DispatchedDeviceId!,
+                // Stats group by vendor (a card id would split one GPU's history).
+                DeviceId            = string.IsNullOrEmpty(workItem.DispatchedDeviceId) ? "unknown" : Hardware.HardwareCards.VendorOf(workItem.DispatchedDeviceId),
                 NodeId              = workItem.AssignedNodeId ?? "unknown",
                 NodeHostname        = workItem.AssignedNodeName ?? "",
                 WasRemote           = true,
@@ -2830,12 +3160,14 @@ public sealed class ClusterService : IHostedService, IDisposable
             // WAL: Downloading → Completed
             var completeScope = await _stateTransitions.BeginAsync(jobId, "Downloading", "Completed");
 
-            // Record encode-history BEFORE HandleRemoteCompletion runs — that step
-            // moves/renames the output, after which the original outputPath may
-            // be invalid for FileInfo lookups.
-            await RecordRemoteEncodeHistoryAsync(workItem, options, outputPath, noSavings: false);
-
             await _transcodingService.HandleRemoteCompletion(workItem, outputPath, options, videoCopy);
+
+            // Record encode-history only once placement succeeded: an output the output check
+            // refused (or a failed placement) throws above and is no successful encode. Placement
+            // moved the output, so its size comes from workItem.OutputSize; an output the master
+            // dropped as no-savings is recorded as such.
+            await RecordRemoteEncodeHistoryAsync(workItem, options, outputPath,
+                noSavings: workItem.Status == WorkItemStatus.NoSavings);
             await _mediaFileRepo.ClearRemoteAssignmentAsync(Path.GetFullPath(workItem.Path), MediaFileStatus.Completed);
 
             await completeScope.CompleteAsync();
@@ -3350,7 +3682,7 @@ public sealed class ClusterService : IHostedService, IDisposable
         var candidates = _nodes.Values
             .Where(n => n.Role == "node"
                 && IsDispatchableStatus(n.Status)
-                && !n.IsPaused && HasFreeSlot(n) && IsNodeWithinSchedule(n) && IsNodeWarmedUp(n)
+                && AcceptsNewWork(n) && HasFreeSlot(n) && IsNodeWithinSchedule(n) && IsNodeWarmedUp(n)
                 && (!_nodeDispatchCooldowns.TryGetValue(n.NodeId, out var cd) || DateTime.UtcNow >= cd))
             .ToList();
 
@@ -3775,7 +4107,7 @@ public sealed class ClusterService : IHostedService, IDisposable
                 }
                 workItem.ForceMux = mediaFile.ForceMux;
 
-                var baseUrl = $"{(_config.UseHttps ? "https" : "http")}://{mediaFile.AssignedNodeIp}:{mediaFile.AssignedNodePort}";
+                var baseUrl = ClusterPeerUrl.Base(_config.UseHttps, mediaFile.AssignedNodeIp, mediaFile.AssignedNodePort);
                 bool nodeReachable = false;
 
                 for (int attempt = 0; attempt < 12; attempt++)
@@ -4167,7 +4499,7 @@ public sealed class ClusterService : IHostedService, IDisposable
 
     /// <summary> Builds the base URL for inter-node HTTP communication. </summary>
     private string NodeBaseUrl(ClusterNode node) =>
-        $"{(_config.UseHttps ? "https" : "http")}://{node.IpAddress}:{node.Port}";
+        ClusterPeerUrl.Base(_config.UseHttps, node.IpAddress, node.Port);
 
     /// <summary> Returns a human-readable node identifier for log messages and notifications. </summary>
     private static string NodeDisplayName(ClusterNode node) =>
@@ -4323,7 +4655,8 @@ public sealed class ClusterService : IHostedService, IDisposable
         _transcodingService.SetLocalDeviceSettingsProvider(deviceId =>
         {
             var ns = GetNodeSettings(masterId);
-            if (ns?.DeviceSettings == null || !ns.DeviceSettings.TryGetValue(deviceId, out var s))
+            // A card falls back to its vendor's entry (settings saved before cards existed).
+            if (!Hardware.HardwareCards.TryGetDeviceSetting(ns?.DeviceSettings, deviceId, out var s))
                 return (true, (int?)null);
             return (s.Enabled, s.MaxConcurrency);
         });
@@ -4352,12 +4685,32 @@ public sealed class ClusterService : IHostedService, IDisposable
             // naturally excludes the local entry from worker dispatch
             // candidates, while the SlotLedger's resolver indexes by NodeId
             // alone and so still finds this entry for master-local encodes.
+            // The local ledger keys slots by card, so use the per-card list (what a
+            // master reading this node's JSON would also do).
+            self.Capabilities?.PreferCards();
             _nodes[self.NodeId] = self;
         }
         catch (Exception ex)
         {
             Log.Warning($"Cluster: UpdateLocalSelfNode failed: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    ///     Keeps the local self entry in step with a configuration just applied. The entry is keyed by
+    ///     <see cref="ClusterConfig.NodeId"/>, so an identity change would otherwise leave the previous
+    ///     entry behind as a ghost node at this machine's own address: listed on the dashboard, probed
+    ///     by every heartbeat, and — once it carries the master role — counted by the master-conflict
+    ///     check against this very instance. A worker keeps no self entry at all. Then refreshes the
+    ///     entry under the new identity and role (standalone has no heartbeat to do it).
+    /// </summary>
+    /// <param name="previousNodeId"> The NodeId of the configuration that was replaced. </param>
+    private void ReplaceLocalSelfNode(string? previousNodeId)
+    {
+        if (!string.IsNullOrEmpty(previousNodeId)
+            && (previousNodeId != _config.NodeId || _config.Role == "node"))
+            _nodes.TryRemove(previousNodeId, out _);
+        UpdateLocalSelfNode();
     }
 
     /// <summary>

@@ -1,0 +1,10 @@
+@*
+    GET /media-server/fragments (MediaServerPageController.Fragments): the media server's navbar menu
+    and its Settings → Media Server pane, rendered whatever the media server's state, for a control-panel page
+    that was rendered while it was off (wwwroot/js/media-server/loader.js inserts them).
+           *@
+@{
+    ViewData["MediaServerFragments"] = true;
+}
+@await Html.PartialAsync("~/Views/MediaServer/_MediaServerNav.cshtml")
+@await Html.PartialAsync("~/Views/MediaServer/_MediaServerSettings.cshtml")

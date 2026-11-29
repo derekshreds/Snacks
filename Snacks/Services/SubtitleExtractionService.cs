@@ -43,6 +43,9 @@ public sealed class SubtitleExtractionService
     /// <param name="excludeSdh">       When <c>true</c>, drops tracks tagged hearing-impaired. </param>
     /// <param name="log">              Async logger callback (usually wired to <c>LogAsync</c>). </param>
     /// <param name="ct">               Cancellation token. </param>
+    /// <param name="twoLetterTags">    When <c>true</c>, names files <c>.en.srt</c>; otherwise <c>.eng.srt</c>. </param>
+    /// <param name="bestPerLanguage">  When <c>true</c>, writes only the best track of each language. </param>
+    /// <param name="skipLanguages">    2-letter languages that already have a sidecar; not extracted again. </param>
     public async Task<IReadOnlyList<string>> ExtractAsync(
         Models.WorkItem         workItem,
         string                  inputPath,
@@ -52,11 +55,21 @@ public sealed class SubtitleExtractionService
         bool                    convertBitmaps,
         bool                    excludeSdh,
         Func<string, Task>      log,
-        CancellationToken       ct)
+        CancellationToken       ct,
+        bool                    twoLetterTags   = false,
+        bool                    bestPerLanguage = false,
+        IReadOnlySet<string>?   skipLanguages   = null)
     {
         if (workItem.Probe == null) return Array.Empty<string>();
 
-        var specs = _ffprobeService.SelectSidecarStreams(workItem.Probe, languagesToKeep, convertBitmaps, excludeSdh);
+        var specs = _ffprobeService.SelectSidecarStreams(workItem.Probe, languagesToKeep, convertBitmaps, excludeSdh, bestPerLanguage);
+        if (skipLanguages is { Count: > 0 })
+        {
+            var present = specs.Where(s => skipLanguages.Contains(s.Lang)).Select(s => s.Lang).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (present.Count > 0)
+                await log($"Sidecar extraction: {string.Join(", ", present)} already {(present.Count == 1 ? "has a sidecar" : "have sidecars")} — not extracting again.");
+            specs = specs.Where(s => !skipLanguages.Contains(s.Lang)).ToList();
+        }
         if (specs.Count == 0)
         {
             await log("Sidecar extraction: no matching subtitle streams — skipping.");
@@ -84,9 +97,10 @@ public sealed class SubtitleExtractionService
                 // OCR output is always .srt — the native OCR path can't produce styled ASS.
                 string outFmt   = spec.IsBitmap ? "srt" : fmt;
                 // Plex & Jellyfin prefer ISO 639-2/B 3-letter codes in sidecar filenames
-                // (Movie.eng.srt). Fall back to whatever tag the source carried when the
-                // language isn't in LanguageMatcher's table.
-                string langCode = LanguageMatcher.ToThreeLetterB(spec.Lang) ?? spec.Lang;
+                // (Movie.eng.srt), the default; some players want 2-letter ones (Movie.en.srt).
+                // Fall back to whatever tag the source carried when the language isn't in
+                // LanguageMatcher's table.
+                string langCode = twoLetterTags ? spec.Lang : LanguageMatcher.ToThreeLetterB(spec.Lang) ?? spec.Lang;
                 string outPath  = $"{sidecarBase}.{langCode}{suffix}.{outFmt}";
 
                 try
@@ -256,5 +270,79 @@ public sealed class SubtitleExtractionService
             var tail = string.Join("\n", err.Split('\n').TakeLast(10));
             throw new Exception($"ffmpeg exit {proc.ExitCode}: {tail}");
         }
+    }
+}
+
+/// <summary>
+///     Sidecar subtitle files already on disk, by language, for
+///     <see cref="Models.EncoderOptions.SkipExistingSidecars"/>. A sidecar is a text subtitle named
+///     <c>{base}.{lang}[.{anything}].{srt|ass|ssa|vtt}</c> with a 2- or 3-letter language
+///     (<c>Movie.en.srt</c>, <c>Movie.eng.2.srt</c>, <c>Movie.eng.sdh.srt</c>); forced-only files
+///     (<c>Movie.eng.forced.srt</c>) do not count.
+/// </summary>
+public static class ExistingSidecars
+{
+    private static readonly string[] Extensions = [".srt", ".ass", ".ssa", ".vtt"];
+
+    /// <summary>
+    ///     2-letter languages (the raw tag when it is not a known language) that already have a sidecar
+    ///     for <paramref name="sourcePath"/>: under the source's own name (an in-place replace keeps it) or its
+    ///     <c>[snacks]</c> name (a kept output), beside the source or in <paramref name="outputDirectory"/>.
+    /// </summary>
+    /// <param name="sourcePath"> The source video. </param>
+    /// <param name="outputDirectory"> The configured output directory, if any. </param>
+    public static IReadOnlySet<string> ForSource(string sourcePath, string? outputDirectory)
+    {
+        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var baseName  = Path.GetFileNameWithoutExtension(sourcePath);
+            var directories = new[] { Path.GetDirectoryName(sourcePath), outputDirectory }
+                .Where(d => !string.IsNullOrWhiteSpace(d))
+                .Distinct(StringComparer.OrdinalIgnoreCase);
+            foreach (var directory in directories)
+                foreach (var name in new[] { baseName, baseName + " [snacks]" })
+                    found.UnionWith(Languages(directory!, name));
+        }
+        catch
+        {
+            // Unreadable folder: nothing counts as present, so extraction runs as before.
+        }
+        return found;
+    }
+
+    /// <summary> Languages with a sidecar named after <paramref name="baseName"/> in <paramref name="directory"/>. </summary>
+    /// <param name="directory"> The folder to look in. </param>
+    /// <param name="baseName"> The video's file name without its extension. </param>
+    public static IReadOnlySet<string> Languages(string directory, string baseName)
+    {
+        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!Directory.Exists(directory)) return found;
+
+        foreach (var file in Directory.EnumerateFiles(directory))
+            if (LanguageOf(Path.GetFileName(file), baseName) is { } lang)
+                found.Add(lang);
+        return found;
+    }
+
+    /// <summary>
+    ///     The language of sidecar <paramref name="fileName"/> for a video named <paramref name="baseName"/>,
+    ///     or <see langword="null"/> when it is not one (another file, no language, forced-only).
+    /// </summary>
+    /// <param name="fileName"> A file name, e.g. <c>Movie.eng.2.srt</c>. </param>
+    /// <param name="baseName"> The video's file name without its extension, e.g. <c>Movie</c>. </param>
+    public static string? LanguageOf(string fileName, string baseName)
+    {
+        if (!fileName.StartsWith(baseName + ".", StringComparison.OrdinalIgnoreCase)) return null;
+        if (!Extensions.Contains(Path.GetExtension(fileName), StringComparer.OrdinalIgnoreCase)) return null;
+
+        // ".eng.2.srt" → ["eng", "2"]; the first token is the language. "Movie.srt" has none.
+        var stem = Path.GetFileNameWithoutExtension(fileName);
+        if (stem.Length <= baseName.Length + 1) return null;
+        var tokens = stem[(baseName.Length + 1)..].Split('.', StringSplitOptions.RemoveEmptyEntries);
+        if (tokens.Length == 0 || tokens.Any(t => t.Equals("forced", StringComparison.OrdinalIgnoreCase))) return null;
+
+        var tag = tokens[0];
+        return LanguageMatcher.ToTwoLetter(tag) ?? (tag.Length is 2 or 3 && tag.All(char.IsLetter) ? tag.ToLowerInvariant() : null);
     }
 }

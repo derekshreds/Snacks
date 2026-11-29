@@ -1,0 +1,148 @@
+/* ==========================================================================
+   Base: reset, document typography, focus (no rings), scrollbars, reduced motion.
+   ========================================================================== */
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html {
+  background: var(--c-canvas);
+  color: var(--c-text);
+  font-family: var(--font-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  -webkit-text-size-adjust: 100%;
+  /* Native focus scrolling (Tab, find) also clears the sticky top bar and the music dock;
+     arrow keys never use it: the focus engine scrolls with its own tween. */
+  scroll-padding-top: calc(var(--topbar-h) + var(--banner-h) + 24px);
+  scroll-padding-bottom: calc(var(--dock-h) + var(--banner-bottom-h) + 32px);
+  /* clip (not hidden): no scroll container is created, so position: sticky keeps working. */
+  overflow-x: clip;
+  scrollbar-gutter: stable;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--tracking-body);
+  background: var(--c-canvas);
+}
+
+/* While a modal layer is up, the page underneath must not scroll. */
+html[data-scroll-locked] { overflow: hidden; }
+
+img, svg, video, canvas { display: block; max-width: 100%; }
+img { border: 0; }
+video { background: #000; }
+
+h1, h2, h3, h4, h5, h6, p, figure, blockquote, dl, dd, ol, ul { margin: 0; }
+ol, ul { padding: 0; list-style: none; }
+
+h1, h2, h3, h4 {
+  font-family: var(--font-sans);
+  font-weight: var(--fw-bold);
+  line-height: var(--lh-snug);
+  letter-spacing: var(--tracking-title);
+  text-wrap: balance;
+}
+
+p { text-wrap: pretty; }
+
+a { color: inherit; text-decoration: none; }
+
+button, input, select, textarea {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+button { cursor: pointer; background: none; border: 0; padding: 0; }
+button:disabled { cursor: default; }
+
+input::-webkit-search-cancel-button,
+input::-webkit-search-decoration { -webkit-appearance: none; appearance: none; }
+
+::selection { background: var(--c-accent-soft); color: var(--c-text); }
+
+[hidden] { display: none !important; }
+
+/* Tabular numbers for anything time-like. */
+time, .tabular { font-variant-numeric: tabular-nums; }
+
+/* ---- Focus: the engine's [data-current] is the only focus state any look keys on
+   (js/core/focus.js keeps it on exactly one element). There is no outline ring and no neutral fallback: every
+   focusable takes a recipe (data-look="platter|tile|row|field|toggle|slider|key|link …" or its component class,
+   components.css and the view sheets) and draws its own current state (an earlier inset default was removed
+   once no control relied on it). A new control takes a recipe. ---- */
+:focus, :focus-visible { outline: none; }
+
+/* High-visibility focus (Settings › Interface, ui-prefs.js): the "frame" look, kept as an accessibility
+   choice only. The outline follows the border radius; tiles also get a white inset frame on the art. */
+html[data-focus-hv] [data-current]:not(.card-link) { outline: 3px solid #fff; outline-offset: 3px; }
+html[data-focus-hv] .card-link[data-current]::after { box-shadow: inset 0 0 0 3px #fff; }
+
+/* ---- Scrollbars: thin, quiet ---- */
+* { scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / 0.18) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: rgb(255 255 255 / 0.16);
+  border: 3px solid transparent;
+  background-clip: padding-box;
+  border-radius: var(--radius-pill);
+}
+::-webkit-scrollbar-thumb:hover { background-color: rgb(255 255 255 / 0.28); }
+
+/* ---- Accessibility helpers ---- */
+.visually-hidden {
+  position: absolute !important;
+  width: 1px; height: 1px;
+  padding: 0; margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---- Reduced motion: kill transitions/animations globally (the OS preference or the app
+   setting, one flag html[data-motion="reduced"]; lift becomes opacity only, platters and tracks jump) ----
+   Transitions get 0s, not a tiny duration: with the initial `transition-property: all`, any non-zero
+   duration would turn every style change (e.g. the outlet's margin when the top bar switches between
+   overlay and solid) into a transition that lands a frame or more later, shifting layout under scroll
+   restoration. Nothing waits for transitionend. Animations keep 1 ms so animationend still fires. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}
+:root[data-reduce-motion] *, :root[data-reduce-motion] *::before, :root[data-reduce-motion] *::after,
+:root[data-motion="reduced"] *, :root[data-motion="reduced"] *::before, :root[data-motion="reduced"] *::after {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
+}
+
+/* ---- Forced colors (Windows High Contrast): fills and platters are dropped there, so the current item
+   gets a real outline in the system highlight colour. ---- */
+@media (forced-colors: active) {
+  [data-current] { outline: 3px solid Highlight; outline-offset: 2px; }
+  .card-link[data-current] { outline: none; }
+  .card-link[data-current] .card-art { outline: 3px solid Highlight; outline-offset: 2px; }
+  .progress { forced-color-adjust: none; }
+  /* Selected but not current (the open route, the listed season, the chosen setting): their platter or colour is erased
+     here, so they are marked by an underline or a border in system colours. */
+  .topbar-link[aria-current="page"], .topbar-search[aria-current="page"], .music-tab[aria-current="page"],
+  .settings-nav-item[aria-current], [role="tab"][aria-selected="true"], .season-tab[aria-selected="true"] {
+    text-decoration: underline 2px;
+    text-underline-offset: 6px;
+  }
+  .segmented button[aria-checked="true"] { border: 2px solid ButtonText; }
+}

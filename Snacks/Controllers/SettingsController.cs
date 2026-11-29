@@ -755,9 +755,23 @@ public sealed class SettingsController : ControllerBase
     ///     Mirrors the read path in <see cref="Get"/> — kept as a private helper so the
     ///     re-evaluate endpoint and the GET endpoint always see the same shape.
     /// </summary>
-    private EncoderOptions? LoadOptions()
+    private EncoderOptions? LoadOptions() => LoadOptions(GetSettingsPath());
+
+    /// <summary>
+    ///     The saved settings exactly as <see cref="Get"/> reads them (legacy audio migration,
+    ///     <c>.bak</c> fallback, env overrides), or the env-applied defaults when nothing is
+    ///     saved. Request endpoints that take optional <c>options</c> use this when the caller
+    ///     sends none.
+    /// </summary>
+    /// <param name="fileService"> Resolves the working directory that holds <c>config/settings.json</c>. </param>
+    internal static EncoderOptions LoadSavedOptions(FileService fileService)
+        => LoadOptions(SettingsPath(fileService))
+           ?? EnvConfigOverrides.Apply(new EncoderOptions(), EnvConfigOverrides.SettingsPrefix);
+
+    /// <summary> <see cref="LoadOptions()"/> for an explicit settings file path. </summary>
+    /// <param name="path"> The <c>settings.json</c> path; its <c>.bak</c> is the fallback. </param>
+    internal static EncoderOptions? LoadOptions(string path)
     {
-        var path   = GetSettingsPath();
         var backup = path + ".bak";
 
         foreach (var candidate in new[] { path, backup })
@@ -948,9 +962,11 @@ public sealed class SettingsController : ControllerBase
      *  Helpers
      ******************************************************************/
 
-    private string GetSettingsPath()
+    private string GetSettingsPath() => SettingsPath(_fileService);
+
+    private static string SettingsPath(FileService fileService)
     {
-        var configDir = Path.Combine(_fileService.GetWorkingDirectory(), "config");
+        var configDir = Path.Combine(fileService.GetWorkingDirectory(), "config");
         if (!Directory.Exists(configDir)) Directory.CreateDirectory(configDir);
         return Path.Combine(configDir, "settings.json");
     }

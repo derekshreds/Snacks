@@ -1,0 +1,154 @@
+/* ==========================================================================
+   Movies / TV Shows browse (views/browse.js), My List (views/mylist.js).
+   Components styled here: filter-bar.js, alphabet-rail.js.
+   ========================================================================== */
+
+.browse { display: flex; flex-direction: column; flex: 1 0 auto; }
+
+/* ---- Filter bar: one compact sticky toolbar under the top bar ---- */
+.filter-bar {
+  position: sticky;
+  top: var(--topbar-h);
+  z-index: var(--z-sticky);
+  /* Whole px (not rem) so the chips sit on whole device pixels at DPR 1, 1.5 and 2. */
+  padding: 20px var(--gutter) 16px;
+  /* Opaque like the scrolled top bar (no backdrop blur). */
+  background: var(--c-canvas);
+  border-bottom: 1px solid var(--c-hairline);
+}
+.filter-bar-inner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-6);
+  max-width: var(--content-max);
+  margin: 0 auto;
+}
+.filter-bar-heading { display: flex; align-items: baseline; gap: var(--space-3); min-width: 0; }
+/* Page title: title-1 (32 px @1920, 700, −0.02em, 1.1). */
+.filter-bar-title {
+  font-family: var(--font-sans);
+  font-size: var(--fs-title-lg);
+  font-weight: var(--fw-bold);
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.filter-bar-count {
+  color: var(--c-text-3);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  min-width: 5ch;
+}
+.filter-bar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.filter-bar-divider { width: 1px; height: 20px; background: var(--c-hairline-strong); margin: 0 4px; }
+
+/* Filter chips (filter-bar.js): the shared chip recipe (components.css .chip, data-look="platter") at an even
+   control height per root step, so the pill lands on whole device pixels at DPR 1, 1.5 and 2.
+   Rest = translucent platter, active filter = grey selected platter + white label, current = white platter +
+   dark label (fill and labels fade together: never a snap beside a fade). */
+.filter-chip {
+  padding: 0 12px 0 16px;
+  white-space: nowrap;
+}
+.filter-chip--sort { padding-left: 12px; }
+.filter-chip > .icon { width: var(--icon-inline); height: var(--icon-inline); }
+.filter-chip > .icon:last-child { opacity: 0.72; }
+.filter-chip-label { display: inline-flex; align-items: baseline; gap: 8px; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; }
+.filter-chip-sub { color: var(--c-text-3); font-weight: var(--fw-medium); transition: color var(--t-focus-out) var(--ease-out); }
+.filter-chip[data-current] .filter-chip-sub { color: rgb(10 11 16 / 0.6); transition-duration: var(--t-focus-in); }
+.filter-clear { --btn-h: var(--control-h-sm); padding: 0 12px; }
+.filter-clear .icon { width: var(--icon-inline); height: var(--icon-inline); }
+.menu.filter-menu { min-width: 13rem; }
+.menu.filter-menu--scroll { max-height: min(62vh, 30rem); overflow-y: auto; overscroll-behavior: contain; }
+
+@media (max-width: 900px) {
+  .filter-bar-controls { margin-left: 0; }
+  .filter-bar-divider { display: none; }
+}
+/* A narrow TV window: the bar stays one line (two lines took ~43 % of an 800×600 window), the
+   chips scroll sideways in their strip and the focus engine keeps the current chip inside it (data-focus-scroll-x). */
+@media (max-width: 1100px) {
+  html[data-tv] .filter-bar-inner { flex-wrap: nowrap; }
+  html[data-tv] .filter-bar-count { display: none; }
+  html[data-tv] .filter-bar-controls {
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+    min-width: 0;
+    margin-left: 0;
+    padding-block: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+  }
+}
+
+/* ---- Results + alphabet rail ---- */
+.browse-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  width: 100%;
+  max-width: calc(var(--content-max) + 2 * var(--gutter));
+  margin: 0 auto;
+  padding: var(--space-6) var(--gutter) 0;
+}
+.browse-body--rail { grid-template-columns: minmax(0, 1fr) var(--control-h-sm); padding-right: max(var(--space-3), calc(var(--gutter) - 2.25rem)); }
+.browse-results { min-width: 0; }
+.browse-results > .empty-state { margin-top: var(--space-10); }
+snacks-grid { display: block; transition: opacity var(--t-image) var(--ease-out); }
+snacks-grid[data-refreshing] { opacity: 0.55; }
+
+/* Grid captions: callout title (15 px, 500) + caption meta (13 px, 500), static under the lifted art. */
+:is(.browse, .mylist) .card-title { font-size: var(--fs-body); font-weight: var(--fw-medium); letter-spacing: 0; line-height: 1.4; }
+:is(.browse, .mylist) .card-subtitle { font-size: var(--fs-caption); font-weight: var(--fw-medium); letter-spacing: 0.005em; line-height: 1.35; }
+
+/* ---- Alphabet rail (components/alphabet-rail.js): one sliding platter — a grey circle behind the letter
+   on screen that slides to the current letter and turns white (the letter goes dark). Slots are whole even px
+   (--rail-slot, from railLayout), so letters and the circle land on whole device pixels. No hover scale. ---- */
+.alphabet-rail {
+  --rail-top: calc(var(--topbar-h) + 5.5rem);
+  position: sticky;
+  top: var(--rail-top);
+  align-self: start;
+  display: block;
+  height: min(calc(100dvh - var(--rail-top) - var(--dock-h) - var(--space-5)), 27 * 1.6rem);
+}
+.alphabet-rail-list { position: relative; display: flex; flex-direction: column; align-items: center; }
+.alphabet-rail-list[hidden] { display: none; }
+.alphabet-rail-letter {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--rail-slot, 26px);
+  height: var(--rail-slot, 26px);
+  border-radius: 50%;
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-bold);
+  line-height: 1;
+  color: var(--c-text-2);
+}
+.alphabet-rail-letter[aria-current="true"] { color: var(--c-text); }
+.alphabet-rail-letter[data-current] { color: var(--on-current-platter); }
+.alphabet-rail-letter[aria-disabled="true"] { opacity: 0.32; cursor: default; }
+.alphabet-rail-platter { border-radius: 50%; }
+@media (max-width: 760px) {
+  .browse-body--rail { grid-template-columns: minmax(0, 1fr); padding-right: var(--gutter); }
+  .alphabet-rail { display: none; }
+}
+
+/* ---- My List ---- */
+/* The type and sort controls use the shared segmented recipe (components.css .segmented + core/platter.js). */
+.mylist-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); flex-wrap: wrap; }
+.mylist-controls { gap: 12px; }
+.mylist-grid { margin-top: var(--space-2); }
+.mylist-sentinel { height: 1px; }
+.mylist .empty-state { margin-top: var(--space-10); }

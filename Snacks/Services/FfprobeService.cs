@@ -34,7 +34,20 @@ public class FfprobeService
     /// </summary>
     /// <param name="fileInput">Absolute path to the media file to probe.</param>
     /// <returns>A <see cref="ProbeResult"/> containing all stream and format metadata.</returns>
-    public async Task<ProbeResult> ProbeAsync(string fileInput, CancellationToken cancellationToken = default)
+    public Task<ProbeResult> ProbeAsync(string fileInput, CancellationToken cancellationToken = default)
+        => ProbeAsync(fileInput, includeChapters: false, cancellationToken);
+
+    /// <summary>
+    ///     Runs ffprobe on the specified file like <see cref="ProbeAsync(string, CancellationToken)"/>,
+    ///     optionally also requesting the container's chapters (<c>-show_chapters</c>, filling
+    ///     <see cref="ProbeResult.Chapters"/>). The encode pipeline never asks for chapters; the media
+    ///     library does. Same failure semantics: an empty result on unreadable output, a
+    ///     <see cref="TimeoutException"/> when the 5-minute watchdog fires.
+    /// </summary>
+    /// <param name="fileInput">Absolute path to the media file to probe.</param>
+    /// <param name="includeChapters">Whether to request <c>-show_chapters</c>.</param>
+    /// <param name="cancellationToken">Cancels the probe (the process is killed).</param>
+    public async Task<ProbeResult> ProbeAsync(string fileInput, bool includeChapters, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(fileInput);
 
@@ -49,6 +62,8 @@ public class FfprobeService
         };
         foreach (var flag in new[] { "-v", "quiet", "-print_format", "json", "-show_streams", "-show_format" })
             processStartInfo.ArgumentList.Add(flag);
+        if (includeChapters)
+            processStartInfo.ArgumentList.Add("-show_chapters");
         processStartInfo.ArgumentList.Add(fileInput);
 
         using var process = new Process { StartInfo = processStartInfo };
@@ -220,6 +235,8 @@ public class FfprobeService
     ///     top-priority language.
     /// </param>
     /// <returns>FFmpeg map + per-output-stream codec arguments. Empty string when the source has no audio streams.</returns>
+    /// <param name="reencodeAboveBitrate"> <see cref="EncoderOptions.ReencodeMatchingAudioAboveBitrate"/>. </param>
+    /// <param name="copyAacProfiles"> <see cref="EncoderOptions.CopyAacProfiles"/>. </param>
     public string MapAudio(
         ProbeResult                       probe,
         IReadOnlyList<string>?            languagesToKeep,
@@ -227,7 +244,9 @@ public class FfprobeService
         IReadOnlyList<AudioOutputProfile>? audioOutputs,
         string                            container,
         out List<string>                  warnings,
-        bool                              autoSetDefault = false)
+        bool                              autoSetDefault = false,
+        bool                              reencodeAboveBitrate = false,
+        IReadOnlyList<string>?            copyAacProfiles = null)
     {
         ArgumentNullException.ThrowIfNull(probe);
         warnings = new List<string>();
@@ -326,10 +345,12 @@ public class FfprobeService
             {
                 int? targetCh = LayoutToChannels(profile.Layout);
 
-                // Dedup-to-copy: a source track whose codec+channels already match this output?
+                // Dedup-to-copy: a source track whose codec+channels already match this output
+                // (and that the opt-in bitrate / AAC-profile rules let through)?
                 Stream? exactMatch = sources
                     .Where(s => string.Equals(s.CodecName, profile.Codec, StringComparison.OrdinalIgnoreCase)
-                             && (targetCh == null || s.Channels == targetCh.Value))
+                             && (targetCh == null || s.Channels == targetCh.Value)
+                             && CopiesMatchingTrack(s.CodecName, s.Profile, StreamKbps(s), profile, reencodeAboveBitrate, copyAacProfiles))
                     .OrderByDescending(s => s.Channels)
                     .FirstOrDefault();
 
@@ -427,6 +448,50 @@ public class FfprobeService
         }
 
         return (maps.ToString() + codecArgs.ToString() + meta.ToString() + disposition.ToString()).TrimEnd();
+    }
+
+    /// <summary> How far above an output's bitrate a matching track may be and still count as at it (a 128k encode measures about 128.4k). </summary>
+    internal const double MatchingAudioBitrateTolerance = 1.05;
+
+    /// <summary>
+    ///     Whether a source track whose codec and layout already match <paramref name="output"/> is copied
+    ///     instead of re-encoded. By default it always is, at any bitrate. With
+    ///     <paramref name="reencodeAboveBitrate"/>, a track whose KNOWN bitrate is above the output's
+    ///     (× <see cref="MatchingAudioBitrateTolerance"/>) is re-encoded; an unknown bitrate still copies.
+    ///     With <paramref name="aacProfiles"/> set, an AAC track whose profile is known and not listed is
+    ///     re-encoded. Shared by the planner (<see cref="MapAudio"/>) and the work predicate
+    ///     (<c>TranscodingService.HasAudioWork</c>) so they agree.
+    /// </summary>
+    public static bool CopiesMatchingTrack(
+        string? codec, string? profile, long? sourceKbps, AudioOutputProfile output,
+        bool reencodeAboveBitrate, IReadOnlyList<string>? aacProfiles)
+    {
+        if (string.Equals(codec, "aac", StringComparison.OrdinalIgnoreCase)
+            && aacProfiles is { Count: > 0 }
+            && !string.IsNullOrWhiteSpace(profile)
+            && !aacProfiles.Any(p => string.Equals(p?.Trim(), profile.Trim(), StringComparison.OrdinalIgnoreCase)))
+            return false;
+
+        if (reencodeAboveBitrate && sourceKbps is > 0)
+        {
+            int target = output.BitrateKbps > 0
+                ? output.BitrateKbps
+                : _codecSpecs.TryGetValue(output.Codec ?? "", out var spec) ? spec.DefaultBitrateKbps : 0;
+            if (target > 0 && sourceKbps.Value > target * MatchingAudioBitrateTolerance) return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    ///     A stream's bit rate in kb/s: ffprobe's <c>bit_rate</c>, else the Matroska statistics tag
+    ///     (<c>BPS</c> / <c>BPS-eng</c>); <see langword="null"/> when neither says.
+    /// </summary>
+    public static long? StreamKbps(Stream stream)
+    {
+        foreach (var raw in new[] { stream.BitRate, stream.Tags?.Bps, stream.Tags?.BpsEng })
+            if (long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var bps) && bps > 0)
+                return (long)Math.Round(bps / 1000.0);
+        return null;
     }
 
     /// <summary>
@@ -625,6 +690,65 @@ public class FfprobeService
     }
 
     /// <summary>
+    ///     Whether the first frames of the primary video stream carry HDR10+ dynamic metadata
+    ///     (SMPTE ST 2094-40). That side data is per frame, so <c>-show_streams</c> never reports
+    ///     it; this decodes only the first few frames
+    ///     (<c>-select_streams v:0 -read_intervals %+#3 -show_entries frame=side_data_list</c>).
+    ///     Returns <see langword="false"/> on any failure or timeout (30 s); callers only ask for
+    ///     PQ sources.
+    /// </summary>
+    /// <param name="fileInput">Absolute path to the media file.</param>
+    /// <param name="cancellationToken">Cancels the probe (the process is killed).</param>
+    public async Task<bool> HasHdr10PlusMetadataAsync(string fileInput, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(fileInput);
+
+        var psi = new ProcessStartInfo(_ffprobePath)
+        {
+            UseShellExecute        = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError  = true,
+            CreateNoWindow         = true
+        };
+        foreach (var arg in new[] { "-v", "quiet", "-select_streams", "v:0", "-read_intervals", "%+#3",
+                                    "-show_entries", "frame=side_data_list", "-print_format", "json" })
+            psi.ArgumentList.Add(arg);
+        psi.ArgumentList.Add(fileInput);
+
+        using var watchdog = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        watchdog.CancelAfter(TimeSpan.FromSeconds(30));
+        try
+        {
+            using var process = Process.Start(psi);
+            if (process == null) return false;
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(watchdog.Token);
+            var stderrTask = process.StandardError.ReadToEndAsync(watchdog.Token);
+            try
+            {
+                await process.WaitForExitAsync(watchdog.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+                if (cancellationToken.IsCancellationRequested) throw;
+                return false;
+            }
+            string output = await stdoutTask;
+            await stderrTask;
+            return output.Contains("2094-40", StringComparison.OrdinalIgnoreCase)
+                || output.Contains("HDR10+", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     ///     Returns the FFmpeg <c>-map</c> and subtitle codec arguments for the selected subtitle streams.
     ///     By default drops bitmap subtitle codecs (PGS, VOBSUB, DVB) that can cause encoding failures.
     ///     Returns <c>-sn</c> (no subtitles) for MP4 containers, which don't support text subtitle passthrough.
@@ -755,11 +879,13 @@ public class FfprobeService
     /// <param name="languagesToKeep">  2-letter ISO codes to retain; null/empty keeps all. </param>
     /// <param name="includeBitmaps">   When <c>true</c>, bitmap subs (PGS/VobSub/DVB) are returned for OCR. </param>
     /// <param name="excludeSdh">       When <c>true</c>, drops tracks tagged hearing-impaired. </param>
+    /// <param name="bestPerLanguage">  When <c>true</c>, keeps only <see cref="BestSidecarTrack"/> of each language. </param>
     public IReadOnlyList<SidecarSpec> SelectSidecarStreams(
         ProbeResult            probe,
         IReadOnlyList<string>? languagesToKeep,
         bool                   includeBitmaps,
-        bool                   excludeSdh = false)
+        bool                   excludeSdh = false,
+        bool                   bestPerLanguage = false)
     {
         ArgumentNullException.ThrowIfNull(probe);
 
@@ -769,22 +895,56 @@ public class FfprobeService
             ? subs
             : subs.Where(s => LanguageMatcher.Matches(s.Tags?.Language, s.Tags?.Title, languagesToKeep)).ToList();
 
-        var result = new List<SidecarSpec>();
+        var candidates = new List<(Stream Stream, SidecarSpec Spec)>();
         foreach (var s in keepByLang)
         {
             bool isBitmap = _bitmapSubCodecs.Contains(s.CodecName ?? "");
             if (isBitmap && !includeBitmaps) continue;
-            result.Add(new SidecarSpec(
+            candidates.Add((s, new SidecarSpec(
                 StreamIndex: s.Index,
                 Lang:        LanguageMatcher.ToTwoLetter(s.Tags?.Language)
                           ?? LanguageMatcher.InferFromTitle(s.Tags?.Title)
                           ?? "und",
                 CodecName:   s.CodecName ?? "",
                 IsBitmap:    isBitmap,
-                Title:       string.IsNullOrWhiteSpace(s.Tags?.Title) ? null : s.Tags.Title));
+                Title:       string.IsNullOrWhiteSpace(s.Tags?.Title) ? null : s.Tags.Title)));
         }
-        return result;
+
+        if (!bestPerLanguage) return candidates.Select(c => c.Spec).ToList();
+
+        // One track per language, in the order each language first appears.
+        return candidates
+            .GroupBy(c => c.Spec.Lang, StringComparer.OrdinalIgnoreCase)
+            .Select(g => BestSidecarTrack(g.ToList()))
+            .ToList();
     }
+
+    /// <summary>
+    ///     The best of one language's subtitle tracks for a single sidecar: a full track over a forced
+    ///     one, non-SDH over SDH, the default-flagged track, text over image (no OCR), then the larger
+    ///     track (Matroska <c>NUMBER_OF_BYTES</c>), then source order.
+    /// </summary>
+    private static SidecarSpec BestSidecarTrack(IReadOnlyList<(Stream Stream, SidecarSpec Spec)> tracks) =>
+        tracks
+            .Select((t, order) => (t.Spec, t.Stream, Order: order))
+            .OrderBy(t => IsForcedSubtitle(t.Stream) ? 1 : 0)
+            .ThenBy(t => IsHearingImpaired(t.Stream) ? 1 : 0)
+            .ThenBy(t => (t.Stream.Disposition?.Default ?? 0) == 1 ? 0 : 1)
+            .ThenBy(t => t.Spec.IsBitmap ? 1 : 0)
+            .ThenByDescending(t => TrackBytes(t.Stream))
+            .ThenBy(t => t.Order)
+            .First().Spec;
+
+    /// <summary> A forced-only subtitle track: ffprobe's <c>disposition.forced</c>, or "forced" in its title. </summary>
+    internal static bool IsForcedSubtitle(Stream s) =>
+        (s.Disposition?.Forced ?? 0) == 1
+        || (s.Tags?.Title?.Contains("forced", StringComparison.OrdinalIgnoreCase) ?? false);
+
+    /// <summary> The track's size from the Matroska statistics tags, or 0 when unknown. </summary>
+    private static long TrackBytes(Stream s) =>
+        long.TryParse(s.Tags?.NumberOfBytes ?? s.Tags?.NumberOfBytesEng, NumberStyles.Integer, CultureInfo.InvariantCulture, out var bytes)
+            ? bytes
+            : 0;
 
     /// <summary>
     ///     Validates a transcoded file by comparing pre-computed input and output durations.
@@ -992,8 +1152,11 @@ public class FfprobeService
     {
         ArgumentNullException.ThrowIfNull(filePath);
 
-        // 99999%+#100 seeks ffprobe to EOF and reads only the last 100 packets, so this
-        // stays fast on multi-GB files while still surfacing the real last-frame PTS.
+        // 99999%+#1000 seeks ffprobe to the last keyframe and reads at most 1000 packets from
+        // there, so this stays fast on multi-GB files while still reaching the real last frame.
+        // The read starts at that keyframe, not at the end: 100 packets fell short of the end of
+        // any file whose keyframes are more than 100 frames apart (x264/x265 defaults are 240-250),
+        // reading a 600 s file as 594.8 s.
         var psi = new ProcessStartInfo(_ffprobePath)
         {
             UseShellExecute        = false,
@@ -1003,7 +1166,7 @@ public class FfprobeService
         };
         foreach (var flag in new[]
         {
-            "-v", "error", "-select_streams", "v:0", "-read_intervals", "99999%+#100",
+            "-v", "error", "-select_streams", "v:0", "-read_intervals", "99999%+#1000",
             "-show_entries", "packet=pts_time,duration_time", "-of", "json",
         })
             psi.ArgumentList.Add(flag);

@@ -55,6 +55,7 @@ public enum VideoRuleField
     BitDepth,
     IsHdr,
     Is4K,
+    CodecTag,
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -260,6 +261,9 @@ public sealed class VideoSourceFacts
     public bool? IsHdr { get; init; }
     public bool? Is4K { get; init; }
 
+    /// <summary> The video codec tag (<c>hev1</c>, <c>hvc1</c>, …), lower-cased; see <see cref="NormalizeCodecTag"/>. </summary>
+    public string? CodecTag { get; init; }
+
     public static VideoSourceFacts From(MediaFile file) => Create(
         file.Codec,
         file.Width,
@@ -285,7 +289,8 @@ public sealed class VideoSourceFacts
             video?.PixFmt ?? item.SourcePixelFormat,
             ParsePositiveInt(video?.BitsPerRawSample),
             item.Probe == null ? item.SourceIsHdr : ProbeIsHdr(item.Probe),
-            item.Is4K);
+            item.Is4K,
+            video?.CodecTagString);
     }
 
     public static VideoSourceFacts From(ProbeResult probe, long fileSizeBytes, long bitrateKbps, double durationSeconds)
@@ -301,12 +306,25 @@ public sealed class VideoSourceFacts
             video?.PixFmt,
             ParsePositiveInt(video?.BitsPerRawSample),
             ProbeIsHdr(probe),
-            video == null ? null : video.Width > 1920);
+            video == null ? null : video.Width > 1920,
+            video?.CodecTagString);
+    }
+
+    /// <summary>
+    ///     The video stream's codec tag as ffprobe's <c>codec_tag_string</c> reports it, lower-cased
+    ///     (<c>hev1</c>, <c>hvc1</c>, <c>avc1</c>, <c>dvh1</c>); <see langword="null"/> when unknown — a
+    ///     container without tags (Matroska reports <c>[0][0][0][0]</c>), or a library row that was not
+    ///     probed (the database does not store the tag).
+    /// </summary>
+    internal static string? NormalizeCodecTag(string? tag)
+    {
+        var value = (tag ?? "").Trim().ToLowerInvariant();
+        return value.Length == 0 || value.StartsWith('[') ? null : value;
     }
 
     private static VideoSourceFacts Create(
         string? codec, int? width, int? height, long? bitrate, long? size, double? duration,
-        string? pixelFormat, int? explicitDepth, bool? hdr, bool? is4K)
+        string? pixelFormat, int? explicitDepth, bool? hdr, bool? is4K, string? codecTag = null)
     {
         width    = width > 0 ? width : null;
         height   = height > 0 ? height : null;
@@ -336,6 +354,7 @@ public sealed class VideoSourceFacts
             BitDepth       = explicitDepth ?? InferBitDepth(pixelFormat),
             IsHdr          = hdr,
             Is4K           = is4K ?? (width.HasValue && width.Value > 1920),
+            CodecTag       = NormalizeCodecTag(codecTag),
         };
     }
 

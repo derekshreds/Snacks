@@ -1,0 +1,386 @@
+/* ==========================================================================
+   Onboarding: Connect / Sign in (views/connect.js), Who's watching? (views/profiles.js),
+   Welcome states (views/onboarding.js).
+   Also the shell's own layers, whose base rules live in components.css: sheets and dialogs
+   (components/sheet.js), toasts (components/toast.js) and the PIN pad (components/pin-pad.js) — the
+   refinements of those are at the end of this file (same specificity, loaded after components.css).
+   Focus language: fields invert, buttons and keys take the white platter, rows brighten, profile tiles
+   lift with a light in the profile's own colour. Motion only on transform / opacity / one label colour.
+   ========================================================================== */
+
+.onboard {
+  position: relative;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  justify-items: center;
+  padding: var(--space-7) var(--gutter);
+  isolation: isolate;
+}
+
+/* A still colour field behind first-run screens (no timer-driven drift, no filter): two soft pools of
+   the brand's violet and a cool blue on the canvas, with the app's 3 % noise tile so the gradients never band. */
+.onboard-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(42% 46% at 18% 22%, rgb(106 43 217 / 0.30), transparent 70%),
+    radial-gradient(38% 42% at 84% 78%, rgb(40 96 210 / 0.18), transparent 70%),
+    radial-gradient(30% 30% at 70% 18%, rgb(214 72 160 / 0.08), transparent 70%),
+    var(--c-canvas);
+}
+.onboard-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url("../../assets/noise-128.png") repeat;
+  opacity: 0.03;
+}
+
+.onboard-brand {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-family: var(--font-sans);
+  font-weight: var(--fw-heavy);
+  font-size: 1.5rem;
+  letter-spacing: -0.04em;
+}
+/* The owner's hand-made mark (assets/snacks-mark.png, 256 px): only its display size is set here — whole CSS px per
+   root step (the top bar's --brand-mark + 8), always downscaled from the PNG. */
+.onboard-brand img {
+  width: calc(var(--brand-mark) + 8px);
+  height: calc(var(--brand-mark) + 8px);
+  border-radius: 24%;
+  box-shadow: 0 8px 26px rgb(106 43 217 / 0.45);
+}
+
+/* Entrance (the route-in motion): fade in and rise 8 px, 220 ms; reduced motion = instant (base.css). */
+@keyframes onboard-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+.onboard-panel {
+  align-self: center;
+  width: min(32rem, 100%);
+  margin: var(--space-8) 0;
+  padding: var(--space-9) var(--space-8) var(--space-8);
+  border-radius: var(--r-3);
+  background: var(--surface-e3);
+  border: 1px solid var(--c-hairline);
+  box-shadow: var(--shadow-3), var(--surface-edge);
+  animation: onboard-in var(--t-route-in) var(--ease-out) both;
+}
+
+.onboard-head { display: flex; flex-direction: column; gap: var(--space-3); margin-bottom: var(--space-7); }
+.onboard-title {
+  font-size: var(--fs-title-lg);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--tracking-display);
+  line-height: var(--lh-tight);
+}
+.onboard-lead { color: var(--c-text-2); font-size: var(--fs-body-lg); line-height: var(--lh-relaxed); }
+.onboard-server { display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-body); }
+/* The notice another flow hands to sign-in (e.g. why this device's sign-in ended): neutral, never the field error's red. */
+.onboard-notice { display: flex; align-items: flex-start; gap: var(--space-2); }
+.onboard-notice .icon { flex: none; width: var(--icon-inline); height: var(--icon-inline); margin-top: 0.2em; color: var(--c-text-3); }
+.onboard-server .icon { width: var(--icon-inline); height: var(--icon-inline); color: var(--c-text-3); }
+.onboard-server a { margin-left: var(--space-1); font-weight: var(--fw-semibold); }
+
+.onboard-form { display: flex; flex-direction: column; gap: var(--space-5); }
+.onboard-form .btn-block { margin-top: var(--space-2); }
+/* Fields (the text field recipe): the shared .input inverts when current. Here they take the large control height so
+   the field, the toggle row and the button line up as one column of equal-weight controls. */
+.onboard-form .input { height: var(--control-h-lg); }
+.onboard-form .input-with-icon > .icon { width: var(--icon-ui); height: var(--icon-ui); }
+.onboard-form .input-with-icon > .input { padding-left: calc(var(--space-4) * 2 + var(--icon-ui)); }
+/* "Remember me" (the toggle recipe): a row holding one switch, like a Settings row — the row brightens while its
+   switch is current (data-current-host), the label is the row, so a click anywhere on it flips the switch. */
+.onboard-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-height: var(--control-h);
+  margin: 0 calc(-1 * var(--space-3));
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--r-2);
+  color: var(--c-text-2);
+  font-size: var(--fs-body-sm);
+  cursor: pointer;
+  transition: background-color var(--t-focus-out) var(--ease-out), color var(--t-focus-out) var(--ease-out);
+}
+.onboard-toggle[data-has-current] { background: var(--row-current); color: var(--c-text); transition-duration: var(--t-focus-in); }
+.onboard-toggle[data-disabled] { opacity: 0.45; cursor: default; }
+
+.onboard-error {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--r-2);
+  background: var(--c-danger-soft);
+  border: 1px solid rgb(255 107 107 / 0.25);
+  color: var(--c-text);
+  animation: fade-in var(--t-panel-in) var(--ease-out) both;
+}
+.onboard-error > .icon { color: var(--c-danger); margin-top: 0.15rem; }
+.onboard-error strong { display: block; font-weight: var(--fw-semibold); margin-bottom: var(--space-1); }
+.onboard-error p { color: var(--c-text-2); font-size: var(--fs-body-sm); line-height: var(--lh-body); }
+
+.onboard-recent { margin-top: var(--space-7); }
+.onboard-recent-title {
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+  color: var(--c-text-3);
+  margin-bottom: var(--space-2);
+}
+.onboard-recent-list { display: flex; flex-direction: column; gap: var(--space-1); margin: 0 calc(-1 * var(--space-3)); }
+/* Recent servers are content rows (the shared .row-button recipe: transparent, one soft fill when current). */
+.onboard-recent-item { padding-inline: var(--space-3); }
+.onboard-recent-item > .icon { color: var(--c-text-3); }
+.onboard-recent-item > .icon:last-child { margin-left: auto; width: var(--icon-inline); height: var(--icon-inline); }
+.onboard-recent-item .row-button-title { display: flex; flex-direction: column; min-width: 0; }
+.onboard-recent-item strong { font-weight: var(--fw-semibold); font-size: var(--fs-body); }
+.onboard-recent-item small { color: var(--c-text-3); font-size: var(--fs-caption); }
+
+.onboard-cancel { margin-top: var(--space-5); align-self: center; width: 100%; }
+.onboard-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-2); }
+.onboard-panel[data-step="accounts"] .onboard-actions .btn { flex: 1; }
+
+/* Designed states (no libraries, preparing, server off, accounts missing): the empty-state language — a
+   48 px line icon in text-2 (no badge, no brand violet, no pulse), a headline, one sentence, one primary action. */
+.onboard-icon { display: grid; place-items: center; margin-bottom: var(--space-2); color: var(--c-text-2); }
+.onboard-icon .icon { width: 48px; height: 48px; stroke-width: var(--icon-stroke-lg); }
+
+.onboard-foot {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--c-text-3);
+  font-size: var(--fs-caption);
+}
+.onboard-foot .icon { width: var(--icon-inline); height: var(--icon-inline); }
+.onboard-foot a { margin-left: var(--space-2); font-weight: var(--fw-semibold); }
+
+/* ---- Who's watching? ---- */
+/* Avatar size: whole even CSS px per root step, so the circle's edge lands on whole device pixels at
+   DPR 1, 1.5 and 2. Larger than a usual 128 / 160 px: on a full-screen picker the avatars are the page (Netflix and
+   Apple TV size them to the screen), and at 128 the 1920 screen read as mostly empty. */
+.profiles {
+  --profile-avatar: 136px;
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-9);
+  padding: var(--space-8) 0;
+  width: 100%;
+}
+@media (min-width: 1800px) { .profiles { --profile-avatar: 160px; } }
+@media (min-width: 2400px) { .profiles { --profile-avatar: 176px; } }
+@media (min-width: 3200px) { .profiles { --profile-avatar: 224px; } }
+html[data-tv] .profiles { --profile-avatar: 176px; }
+@media (min-width: 1800px) { html[data-tv] .profiles { --profile-avatar: 192px; } }
+@media (min-width: 2400px) { html[data-tv] .profiles { --profile-avatar: 208px; } }
+@media (min-width: 3200px) { html[data-tv] .profiles { --profile-avatar: 264px; } }
+@media (max-width: 1366px) { html[data-tv] .profiles { --profile-avatar: 160px; } }
+/* Manage mode: each avatar shows the remove glyph on a dimmed disc; the initials step aside so the two never overlap. */
+.profiles[data-managing] .profile-avatar .avatar { color: transparent; }
+
+.profiles-title {
+  font-size: var(--fs-display-xl);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--tracking-display);
+  line-height: var(--lh-tight);
+  text-align: center;
+  animation: onboard-in var(--t-route-in) var(--ease-out) both;
+}
+.profiles-grid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-8) var(--space-9);
+  max-width: 70rem;
+}
+.profile-tile { animation: onboard-in var(--t-route-in) var(--ease-out) both; }
+.profile-tile:nth-child(2) { animation-delay: 40ms; }
+.profile-tile:nth-child(3) { animation-delay: 80ms; }
+.profile-tile:nth-child(4) { animation-delay: 120ms; }
+.profile-tile:nth-child(n + 5) { animation-delay: 160ms; }
+.profile-button {
+  /* The tile's light: the profile's own colour (set by profiles.js), clamped like the Home footlight (to
+     OKLCH L 0.62–0.78, C 0.06–0.17), so a dark or neon avatar colour still gives a soft, legible pool. */
+  --profile-light: oklch(from var(--profile-color, #8a8fa3) clamp(0.62, l, 0.78) clamp(0.06, c, 0.17) h);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: calc(var(--profile-avatar) + var(--space-6));
+  padding: var(--space-2);
+  border-radius: var(--r-3);
+  color: var(--c-text-2);
+  transition: color var(--t-focus-out) var(--ease-out);
+}
+.profile-button--add { --profile-color: #8a8fa3; }
+/* Profile tiles: the avatar rests smaller and dimmer; current = full size, lifted with its shadow, and
+   lit from behind by a soft pool in the profile's colour (the Home footlight's idea: lit, not outlined). The pool is
+   a static gradient faded by opacity; nothing but transform and opacity moves. */
+/* Only the disc rests smaller: the initials and the add glyph never sit in a scaled layer at
+   rest, so they stay crisp. The tile lifts by a whole-px translate, which never resamples text. */
+.profile-avatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--profile-avatar);
+  height: var(--profile-avatar);
+  border-radius: 50%;
+  opacity: 0.7;
+  transition: transform var(--t-focus-out) var(--ease-out), opacity var(--t-focus-out) var(--ease-out);
+}
+.profile-avatar::before {
+  content: "";
+  position: absolute;
+  inset: -38%;
+  z-index: -1;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(from var(--profile-light) r g b / 0.42), rgb(from var(--profile-light) r g b / 0.14) 55%, transparent);
+  transform: translateY(10%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--t-focus-out) var(--ease-out);
+}
+.profile-avatar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow: var(--lift-shadow);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--t-focus-out) var(--ease-out);
+}
+.profile-avatar .avatar {
+  --avatar-size: var(--profile-avatar);
+  font-size: calc(var(--profile-avatar) * 0.36);
+  background: none;
+  box-shadow: none;
+  isolation: isolate;
+}
+/* The disc: the avatar's own fill (components.css .avatar), on a pseudo-element that alone takes the rest scale. */
+.profile-avatar .avatar::before,
+.profile-add::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 50%;
+  transform: scale(var(--lift-rest-scale-avatar));
+  transition: transform var(--t-focus-out) var(--ease-out), border-color var(--t-focus-out) var(--ease-out);
+}
+.profile-avatar .avatar::before {
+  background:
+    radial-gradient(120% 120% at 30% 20%, rgb(255 255 255 / 0.22), transparent 55%),
+    linear-gradient(145deg, var(--avatar-color), color-mix(in oklab, var(--avatar-color) 62%, #05060a));
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+}
+.profile-button[data-current] :is(.profile-avatar .avatar, .profile-add)::before { transform: none; transition-duration: var(--t-focus-in); }
+/* The shadow under the disc follows its rest size too. */
+.profile-avatar::after { transform: scale(var(--lift-rest-scale-avatar)); }
+.profile-button[data-current] .profile-avatar::after { transform: none; }
+.profile-button[data-current] .profile-avatar { transform: translateY(var(--lift-y)); opacity: 1; transition-duration: var(--t-focus-in); }
+.profile-button[data-current] .profile-avatar::before,
+.profile-button[data-current] .profile-avatar::after { opacity: 1; transition-duration: var(--t-focus-in); }
+/* The name brightens with the lift (colour only: a weight change would re-flow the label and snap beside the fade). */
+.profile-button[data-current] { color: var(--c-text); transition-duration: var(--t-focus-in); }
+.profile-button[data-current] .profile-name { color: var(--c-text); transition-duration: var(--t-focus-in); }
+.profile-name { font-size: var(--fs-title-sm); font-weight: var(--fw-semibold); letter-spacing: var(--tracking-title); transition: color var(--t-focus-out) var(--ease-out); }
+.profile-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 1.25rem;
+  color: var(--c-text-3);
+  font-size: var(--fs-caption);
+}
+.profile-meta .icon { width: var(--icon-inline); height: var(--icon-inline); }
+.profile-pin { display: inline-flex; align-items: center; gap: var(--space-1); }
+.profile-current { color: var(--c-text-2); font-weight: var(--fw-semibold); }
+.profile-add {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  isolation: isolate;
+  color: var(--c-text-2);
+  transition: color var(--t-focus-out) var(--ease-out);
+}
+.profile-add::before { border: 2px dashed rgb(255 255 255 / 0.28); }
+/* Glyph sizes in whole even CSS px per avatar step (so they land on whole device px at 1×, 1.5× and 2×). */
+.profile-add .icon { width: round(calc(var(--profile-avatar) * 0.28), 2px); height: round(calc(var(--profile-avatar) * 0.28), 2px); }
+.profile-button--add[data-current] .profile-add { color: var(--c-text); transition-duration: var(--t-focus-in); }
+.profile-button--add[data-current] .profile-add::before { border-color: rgb(255 255 255 / 0.6); }
+.profile-busy, .profile-remove {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.6);
+  color: #fff;
+}
+.profile-remove .icon { width: round(calc(var(--profile-avatar) * 0.24), 2px); height: round(calc(var(--profile-avatar) * 0.24), 2px); }
+.profiles-actions { display: flex; gap: var(--space-3); }
+
+/* ---- Welcome states (#/welcome) ---- */
+.welcome {
+  position: relative;
+  flex: 1;
+  display: grid;
+  place-items: center;
+  min-height: calc(100vh - var(--topbar-h));
+  padding: var(--space-9) var(--gutter);
+  isolation: isolate;
+}
+.welcome .onboard-backdrop { position: absolute; inset: 0; }
+.welcome-panel {
+  width: min(40rem, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--space-4);
+  animation: onboard-in var(--t-route-in) var(--ease-out) both;
+}
+.welcome-panel .onboard-title { font-size: var(--fs-display); }
+.welcome-panel .onboard-actions { justify-content: center; margin-top: var(--space-4); }
+.scan-list {
+  width: 100%;
+  margin-top: var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  text-align: left;
+}
+.scan-row {
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--r-2);
+  background: var(--c-surface-1);
+  border: 1px solid var(--c-hairline);
+}
+.scan-row-head { display: flex; justify-content: space-between; gap: var(--space-4); margin-bottom: var(--space-3); }
+.scan-row-name { display: inline-flex; align-items: center; gap: var(--space-2); font-weight: var(--fw-semibold); }
+.scan-row-name .icon { width: var(--icon-inline); height: var(--icon-inline); color: var(--c-text-3); }
+.scan-row-state { color: var(--c-text-2); font-size: var(--fs-body-sm); font-weight: var(--fw-medium); }
+.scan-row-meta { margin-top: var(--space-2); color: var(--c-text-3); font-size: var(--fs-caption); font-variant-numeric: tabular-nums; }
+
+@media (max-width: 640px) {
+  .onboard-panel { padding: var(--space-7) var(--space-5); }
+}
+
+/* Sheets, toasts, the account menu's header, the status banner and the PIN pad: components.css (their
+   refinements are folded into those base rules). */

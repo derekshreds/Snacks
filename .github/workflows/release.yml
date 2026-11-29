@@ -1,0 +1,168 @@
+name: Release (Linux packages and Docker image)
+
+# Runs only when started by hand (Actions → "Release (Linux packages and Docker image)" → Run workflow). Never on a push
+# or a tag. It builds the Linux desktop packages of both apps on native x64 and arm64 runners, attaches them and their
+# update metadata to a DRAFT release for the project version, and builds the multi-arch Docker image. A draft release is
+# visible only to maintainers until someone publishes it by hand; the image is pushed only when "push_image" is ticked.
+
+on:
+  workflow_dispatch:
+    inputs:
+      push_image:
+        description: "Also push the multi-arch Docker image (needs the DOCKERHUB_USERNAME and DOCKERHUB_TOKEN secrets)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    name: Linux packages (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # build-linux.sh fetches the server app's FFmpeg itself (electron-app/scripts/fetch-ffmpeg-linux.sh: jellyfin-ffmpeg
+      # 7.1.4-3, pinned SHA-256), checks it on this native runner (version, filters, encoders, VAAPI on x64), packs it and
+      # deletes it again.
+      - name: Build the Linux packages
+        run: ./build-linux.sh all "${{ matrix.arch }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            electron-app/dist/*-linux-*
+            electron-app/dist/latest-linux*.yml
+            players/desktop/dist/*-linux-*
+            players/desktop/dist/player-linux*.yml
+
+  server-tarballs:
+    name: Server release for the in-container updater
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      # Signed with the owner's release key (repository secret SNACKS_RELEASE_SIGNING_KEY: the PEM of an ECDSA P-256 private
+      # key; docs/BUILDING.md says how to make one). Containers check the signature against Snacks/release-signing.pub, the
+      # public half baked into the image. Without the secret the tarballs are unsigned and containers refuse them.
+      - name: Build the server tarballs
+        env:
+          SNACKS_RELEASE_SIGNING_KEY: ${{ secrets.SNACKS_RELEASE_SIGNING_KEY }}
+        run: |
+          if [ -z "$SNACKS_RELEASE_SIGNING_KEY" ]; then
+            echo "::warning::SNACKS_RELEASE_SIGNING_KEY is not set: the server tarballs are unsigned and containers will not install them."
+          fi
+          ./build-server-tarballs.sh all
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-tarballs
+          if-no-files-found: error
+          path: dist-server/*
+
+  image:
+    name: Docker image (linux/amd64 + linux/arm64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: docker/setup-qemu-action@v3
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Read the version
+        id: version
+        run: echo "version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Snacks/Snacks.csproj | head -n1)" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to Docker Hub
+        if: inputs.push_image
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build (and, when asked, push)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Snacks/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          provenance: false
+          sbom: false
+          push: ${{ inputs.push_image }}
+          tags: |
+            derekshreds/snacks-docker:latest
+            derekshreds/snacks-docker:${{ steps.version.outputs.version }}
+            derekshreds/snacksweb:latest
+            derekshreds/snacksweb:${{ steps.version.outputs.version }}
+
+  draft-release:
+    name: Draft release
+    needs: [linux, server-tarballs]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      # A draft only: creating one makes no tag and notifies no one. An existing draft of this version gets its notes
+      # refreshed and the files replaced; a version that is already published is left alone.
+      - name: Create or update the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # upload-artifact keeps each file's path below the paths' common folder (electron-app/dist/…,
+          # players/desktop/dist/…): upload the files themselves, flat, as the release expects them.
+          mapfile -t files < <(find release-files -type f \( -name '*.AppImage' -o -name '*.deb' -o -name '*.tar.gz' -o -name '*.yml' -o -name '*.blockmap' -o -name '*.manifest.json' -o -name '*.manifest.json.sig' \))
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::No packages were built."
+            exit 1
+          fi
+          # The same draft rule as build-release.sh --publish and build-release.bat --publish (scripts/release-draft.sh):
+          # a published release stops it; no release creates the draft with release-notes/v<version>.md; a draft gets its
+          # notes refreshed; the files are uploaded with --clobber.
+          RELEASE_TARGET="$GITHUB_SHA" scripts/release-draft.sh "${files[@]}"
+          printf '  %s\n' "${files[@]##*/}"

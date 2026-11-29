@@ -22,6 +22,7 @@ const net      = require("net");
 const http     = require("http");
 const fs       = require("fs");
 const treeKill = require("tree-kill");
+const { startUpdater } = require("./updater");
 
 
 // ---------------------------------------------------------------------------
@@ -168,10 +169,13 @@ function startBackend(port) {
     const env = Object.assign({}, process.env, {
         ASPNETCORE_URLS:        `http://0.0.0.0:${port}`,
         ASPNETCORE_ENVIRONMENT: "Production",
-        FFMPEG_PATH:            resolveFfmpegPath(),
-        FFPROBE_PATH:           resolveFfprobePath(),
+        // The bundled FFmpeg (resources/ffmpeg on Windows, macOS and Linux), unless the environment names another one.
+        FFMPEG_PATH:            process.env.FFMPEG_PATH || resolveFfmpegPath(),
+        FFPROBE_PATH:           process.env.FFPROBE_PATH || resolveFfprobePath(),
         SNACKS_WORK_DIR:        workDir,
         SNACKS_ALLOW_ALL_PATHS: "true",
+        // Tells the backend it runs inside the desktop app, which updates itself (Docker and Unraid installs do not).
+        SNACKS_INSTALL_KIND:    "desktop",
     });
 
     backendProcess = spawn(exe, ["--urls", `http://0.0.0.0:${port}`], {
@@ -306,7 +310,8 @@ function buildMenu() {
  * @param {number} port
  */
 function createWindow(port) {
-    const iconFile = process.platform === "darwin" ? "snacks.icns" : "snacks.ico";
+    // Linux window managers take a PNG (an .ico shows no icon there).
+    const iconFile = process.platform === "darwin" ? "snacks.icns" : process.platform === "win32" ? "snacks.ico" : "snacks.png";
     mainWindow = new BrowserWindow({
         width:           1280,
         height:          900,
@@ -403,6 +408,14 @@ app.on("ready", async () => {
         await pollHealth(backendPort);
         buildMenu();
         createWindow(backendPort);
+
+        // Self-update (opt-in, decided by the backend; see updater.js). Never restarts mid-transcode.
+        startUpdater({
+            workDir: getWorkDir(),
+            beforeInstall: () => { isQuitting = true; },
+            // The AppImage started without Chromium's sandbox (linux-sandbox.js): the web UI says so once.
+            unsandboxed: require("./linux-sandbox").detectUnsandboxed({ app }),
+        });
     } catch (err) {
         console.error("Failed to start:", err);
         dialog.showErrorBox("Snacks - Failed to start", err.message || String(err));

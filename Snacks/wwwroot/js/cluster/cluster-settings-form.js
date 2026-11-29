@@ -96,6 +96,7 @@ export class ClusterSettingsForm {
             if (el('clusterLocalEncoding')) el('clusterLocalEncoding').checked = config.localEncodingEnabled !== false;
             if (el('clusterMasterUrl'))     el('clusterMasterUrl').value       = config.masterUrl            || '';
             if (el('clusterNodeTempDir'))   el('clusterNodeTempDir').value     = config.nodeTempDirectory    || '';
+            if (el('clusterAcceptPlaybackChunks')) el('clusterAcceptPlaybackChunks').checked = !!config.acceptPlaybackChunks;
 
             if (el('clusterSharedStorageEnabled')) el('clusterSharedStorageEnabled').checked = !!config.sharedStorageEnabled;
             if (el('clusterSharedInputPaths'))     el('clusterSharedInputPaths').value       = (config.sharedStorageInputPaths  || []).join('\n');
@@ -153,6 +154,9 @@ export class ClusterSettingsForm {
         config.masterUrl            = el('clusterMasterUrl')?.value       || '';
         config.nodeTempDirectory    = el('clusterNodeTempDir')?.value     || '';
         config.manualNodes          = this._manualNodes;
+        // Playback chunks (media server on the master): the switch only; playbackDevices / playbackEncoder ride along
+        // unchanged from the loaded config.
+        if (el('clusterAcceptPlaybackChunks')) config.acceptPlaybackChunks = !!el('clusterAcceptPlaybackChunks').checked;
 
         config.sharedStorageEnabled         = !!el('clusterSharedStorageEnabled')?.checked;
         config.sharedStorageInputPaths      = (el('clusterSharedInputPaths')?.value  || '').split('\n').map(s => s.trim()).filter(Boolean);

@@ -74,7 +74,7 @@ public sealed class MusicOutputPlacementTests : IDisposable
         var options = new EncoderOptions { DeleteOriginalFile = false };
         options.Music.DeleteOriginalFile = true;
 
-        await NewService().HandleRemoteCompletion(item, output, options);
+        await NewService().HandleRemoteCompletion(item, output, options.WithStandInOutput());
 
         var final = Path.Combine(_albumDir, "01 - Song.m4a");
         File.ReadAllText(final).Should().Be("encoded");
@@ -92,7 +92,7 @@ public sealed class MusicOutputPlacementTests : IDisposable
         var options = new EncoderOptions();
         options.Music.DeleteOriginalFile = true;
 
-        await NewService().HandleRemoteCompletion(item, output, options);
+        await NewService().HandleRemoteCompletion(item, output, options.WithStandInOutput());
 
         File.ReadAllText(item.Path).Should().Be("encoded");
         Directory.GetFiles(_albumDir).Should().Equal(item.Path);
@@ -108,7 +108,7 @@ public sealed class MusicOutputPlacementTests : IDisposable
         var options = new EncoderOptions { DeleteOriginalFile = true };
         options.Music.DeleteOriginalFile = false;
 
-        await NewService().HandleRemoteCompletion(item, output, options);
+        await NewService().HandleRemoteCompletion(item, output, options.WithStandInOutput());
 
         File.Exists(item.Path).Should().BeTrue();
         var kept = Path.Combine(_albumDir, "03 - Song [snacks].m4a");
@@ -129,7 +129,7 @@ public sealed class MusicOutputPlacementTests : IDisposable
         options.Music.DeleteOriginalFile = true;
         options.Music.OutputDirectory    = musicOut;
 
-        await NewService().HandleRemoteCompletion(item, output, options);
+        await NewService().HandleRemoteCompletion(item, output, options.WithStandInOutput());
 
         File.ReadAllText(Path.Combine(_albumDir, "04 - Song.m4a")).Should().Be("encoded");
         File.Exists(item.Path).Should().BeFalse();
@@ -147,9 +147,75 @@ public sealed class MusicOutputPlacementTests : IDisposable
         options.Music.DeleteOriginalFile = false;
         options.Music.OutputDirectory    = musicOut;
 
-        await NewService().HandleRemoteCompletion(item, output, options);
+        await NewService().HandleRemoteCompletion(item, output, options.WithStandInOutput());
 
         File.ReadAllText(Path.Combine(musicOut, "05 - Song [snacks].m4a")).Should().Be("encoded");
         File.Exists(item.Path).Should().BeTrue();
+    }
+
+
+    // ---------------------------------------------------------------------
+    //  The output check on real music files (ffmpeg): every music format
+    //  Snacks writes reads a duration and passes; a cut-short one is refused.
+    // ---------------------------------------------------------------------
+
+    /// <summary> A real 20 s 24-bit FLAC track (noise, so every encode is smaller) and its encode to <paramref name="outputExt"/> (cut to 12 s when asked). </summary>
+    private async Task<(WorkItem Item, string Output)> StageRealAsync(string outputExt, string[] codecArgs, bool cut = false)
+    {
+        var source = Path.Combine(_albumDir, "07 - Real.flac");
+        FfmpegTestSupport.Run("-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anoisesrc=d=20:c=pink:a=0.3", "-ac", "2", "-c:a", "flac", "-sample_fmt", "s32", source);
+        var output = Path.Combine(_stagingDir, "07 - Real [snacks]" + outputExt);
+        FfmpegTestSupport.Run(["-y", "-hide_banner", "-loglevel", "error", "-i", source, .. (cut ? new[] { "-t", "12" } : []), .. codecArgs, output]);
+
+        var probe = await new FfprobeService().ProbeAsync(source);
+        var item = new WorkItem
+        {
+            FileName = Path.GetFileName(source),
+            Path     = source,
+            Size     = new FileInfo(source).Length,
+            Length   = new FfprobeService().DurationStringToSeconds(probe.Format?.Duration),
+            Kind     = MediaKind.Music,
+            Status   = WorkItemStatus.Processing,
+            Probe    = probe,
+        };
+        return (item, output);
+    }
+
+    [FfmpegFact]
+    public async Task Every_music_output_format_passes_the_output_check()
+    {
+        foreach (var (ext, args) in new (string, string[])[]
+        {
+            (".m4a",  ["-c:a", "aac", "-b:a", "128k"]),
+            (".mp3",  ["-c:a", "libmp3lame", "-b:a", "192k"]),
+            (".opus", ["-c:a", "libopus", "-b:a", "96k"]),
+            (".ogg",  ["-c:a", "libvorbis", "-q:a", "5"]),
+            (".flac", ["-c:a", "flac", "-sample_fmt", "s16"]),
+        })
+        {
+            var (item, output) = await StageRealAsync(ext, args);
+            var options = new EncoderOptions();
+            options.Music.DeleteOriginalFile = false;
+
+            await NewService().HandleRemoteCompletion(item, output, options);
+
+            item.Status.Should().Be(WorkItemStatus.Completed, $"{ext} must pass the output check");
+            File.Delete(Path.Combine(_albumDir, "07 - Real [snacks]" + ext));
+        }
+    }
+
+    [FfmpegFact]
+    public async Task A_cut_short_music_output_is_refused_and_the_original_kept()
+    {
+        var (item, output) = await StageRealAsync(".m4a", ["-c:a", "aac", "-b:a", "128k"], cut: true);
+        var options = new EncoderOptions();
+        options.Music.DeleteOriginalFile = true;
+
+        var act = () => NewService().HandleRemoteCompletion(item, output, options);
+
+        (await act.Should().ThrowAsync<Exception>()).WithMessage("Output rejected:*duration*");
+        File.Exists(item.Path).Should().BeTrue("the original is kept");
+        File.Exists(output).Should().BeFalse("the refused output is deleted");
+        File.Exists(Path.Combine(_albumDir, "07 - Real.m4a")).Should().BeFalse();
     }
 }

@@ -9,6 +9,10 @@ public sealed class ProcessDirectoryRequest
     /// <summary> Whether to recurse into subdirectories. Defaults to <see langword="true"/>. </summary>
     public bool Recursive { get; set; } = true;
 
-    /// <summary> Encoder options to apply to all files in the directory. </summary>
-    public EncoderOptions Options { get; set; } = new();
+    /// <summary>
+    ///     Encoder options to apply to all files in the directory. Optional: when omitted,
+    ///     <see langword="null"/>, or an empty object, the server's saved settings are used
+    ///     (see <see cref="RequestEncoderOptions"/>).
+    /// </summary>
+    public EncoderOptions? Options { get; set; }
 }

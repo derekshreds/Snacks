@@ -1,5 +1,5 @@
 /**
- * Integrations settings panel (Plex / Jellyfin / Sonarr / Radarr / Lidarr / Luna).
+ * Integrations settings panel (external media servers Plex / Jellyfin, Sonarr / Radarr / Lidarr, Luna).
  *
  * Reads/writes the integration config via {@link integrationsApi}, exposes a
  * per-provider "Test" button that pings the backend to confirm the supplied

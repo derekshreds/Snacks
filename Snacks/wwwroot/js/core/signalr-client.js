@@ -46,8 +46,13 @@ const KNOWN_EVENTS = Object.freeze([
     'ClusterConfigChanged',
     'ClusterNodePaused',
     'NodeSettingsChanged',
+    'ClusterVersionsChanged',
     'EncodeHistoryAdded',
     'EncodeHistoryCleared',
+    'MediaServerStateChanged',
+    'MediaServerLibraryStatus',
+    'MediaServerCatalogStatus',
+    'MediaServerPlaybackStatus',
 ]);
 
 

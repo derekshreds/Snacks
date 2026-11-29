@@ -11,6 +11,7 @@
 
 import { clusterApi } from '../api.js';
 import { escapeHtml } from '../utils/dom.js';
+import { deviceDetail, deviceLabels, deviceList, vendorOf } from './hardware-cards.js';
 
 
 // ---------------------------------------------------------------------------
@@ -78,6 +79,7 @@ export class ClusterDashboard {
         this._localDone     = 0;
         this._localFailed   = 0;
         this._selfOffSchedule = false;   // master is outside its configured schedule windows
+        this._versionReport   = null;    // master only: see _renderVersionReport
 
         /**
          * Per-node settings keyed by NodeId, mirroring the server-side
@@ -87,6 +89,16 @@ export class ClusterDashboard {
          * @type {Object<string, {deviceSettings?: Object<string, {enabled?: boolean, maxConcurrency?: number|null}>}>}
          */
         this._nodeSettings = {};
+
+        /**
+         * Playback-chunk slots the master's media server books, keyed by NodeId
+         * (`playbackSlots` of the status payload). Null whenever the payload has
+         * none — always on a transcoder-only install — and then nothing about
+         * playback is rendered or polled.
+         * @type {Map<string, {nodeId: string, used: number, capacity: number, state: string, devices: Array<{deviceId: string, used: number, capacity: number}>}>|null}
+         */
+        this._playbackSlots = null;
+        this._playbackTimer = null;
 
         this._nodeOverride         = nodeOverrideDialog;
         this._onClusterModeChange  = onClusterModeChanged ?? (() => {});
@@ -108,6 +120,7 @@ export class ClusterDashboard {
         }
         this._workers.set(node.nodeId, node);
         this.render();
+        this._refreshVersionReport();
     }
 
     /** `WorkerDisconnected` — a node left the cluster. */
@@ -116,14 +129,44 @@ export class ClusterDashboard {
 
         this._workers.delete(nodeId);
         this.render();
+        this._refreshVersionReport();
 
         if (node) showToast(`Node "${node.hostname}" disconnected`, 'warning');
     }
 
-    /** `WorkerUpdated` — a node's status or stats changed. */
+    /**
+     * `WorkerUpdated` — a node's status or stats changed. The update overview
+     * is re-read when the node's version or its reported update state (from
+     * its heartbeat) changed, so its line follows it live.
+     */
     onWorkerUpdated(node) {
+        const before = this._workers.get(node.nodeId);
         this._workers.set(node.nodeId, node);
         this.render();
+        const keys = ['version', 'updateState', 'updateVersion', 'updateEncodes', 'selfUpdates'];
+        if (before && keys.some(k => before[k] !== node[k])) this._refreshVersionReport();
+    }
+
+    /**
+     * `ClusterVersionsChanged` — the master turned a node away for its major
+     * version (or one it had turned away joined): re-read the update overview.
+     */
+    onVersionsChanged() {
+        this._refreshVersionReport();
+    }
+
+    /**
+     * Re-reads the status (which carries the master's update overview) and
+     * repaints, debounced so a burst of node events costs one fetch. Master
+     * only, and only while the cluster panel is on screen.
+     */
+    _refreshVersionReport() {
+        if (this._role !== 'master') return;
+        clearTimeout(this._versionRefresh);
+        this._versionRefresh = setTimeout(() => {
+            if (!document.getElementById('clusterPanel')) return;
+            this.loadStatus().then(() => this.render());
+        }, 400);
     }
 
     /**
@@ -239,6 +282,8 @@ export class ClusterDashboard {
             this._localDone     = status.localCompletedJobs || 0;
             this._localFailed   = status.localFailedJobs    || 0;
             this._selfOffSchedule = !!status.selfOffSchedule;
+            // A master's update overview (nodes that differ, are behind, or were turned away); null elsewhere.
+            this._versionReport = status.versionReport || null;
 
             if (status.nodeId)   this._nodeId   = status.nodeId;
             if (status.nodeName) this._nodeName = status.nodeName;
@@ -247,9 +292,67 @@ export class ClusterDashboard {
             for (const node of (status.nodes || [])) {
                 this._workers.set(node.nodeId, node);
             }
+
+            this._playbackSlots = Array.isArray(status.playbackSlots)
+                ? new Map(status.playbackSlots.map(u => [u.nodeId, u]))
+                : null;
+            this._schedulePlaybackRefresh();
         } catch (err) {
             console.error('Failed to load cluster status:', err);
         }
+    }
+
+    /**
+     * Playback chunks start and finish without a queue event, so while the
+     * media server books playback slots the status is re-read: every 5 s while
+     * a playback chunk runs or a node is testing or cooling down, every 30 s
+     * otherwise. Each poll updates only the PLAYBACK lines in place (a full
+     * re-render would reset focus, open menus and selections in the cards);
+     * the cards are redrawn only when the set of nodes with a line changed.
+     * No timer exists while the payload carries no playback slots, and the
+     * timer stops when the cluster panel is unmounted ({@link redraw}
+     * re-arms it).
+     */
+    _schedulePlaybackRefresh() {
+        if (this._playbackTimer) clearTimeout(this._playbackTimer);
+        this._playbackTimer = null;
+        if (!this._playbackSlots || !document.getElementById('clusterPanel')) return;
+        const busy = [...this._playbackSlots.values()].some(u =>
+            (u.used || 0) > 0 || u.state === 'testing' || u.state === 'cooling');
+        this._playbackTimer = setTimeout(() => this._pollPlaybackSlots(), busy ? 5000 : 30000);
+    }
+
+    /** One playback-slot poll: patches the PLAYBACK lines, then schedules the next one. */
+    async _pollPlaybackSlots() {
+        this._playbackTimer = null;
+        if (!document.getElementById('clusterPanel')) return;
+        try {
+            const status = await clusterApi.getStatus();
+            const before = this._playbackSlots ? [...this._playbackSlots.keys()].sort().join(',') : null;
+            this._playbackSlots = Array.isArray(status.playbackSlots)
+                ? new Map(status.playbackSlots.map(u => [u.nodeId, u]))
+                : null;
+            const after = this._playbackSlots ? [...this._playbackSlots.keys()].sort().join(',') : null;
+            if (before !== after || !this._patchPlaybackSlots()) {
+                await this.loadStatus();
+                this.render();
+                return;                                   // loadStatus scheduled the next poll
+            }
+        } catch { /* the next poll retries */ }
+        this._schedulePlaybackRefresh();
+    }
+
+    /**
+     * Replaces each card's PLAYBACK line with the current numbers.
+     * @returns {boolean} false when a card's line has no entry any more (redraw instead)
+     */
+    _patchPlaybackSlots() {
+        for (const line of document.querySelectorAll('#clusterPanel .cluster-playback-slots[data-node-id]')) {
+            const html = this._renderPlaybackSlots(line.dataset.nodeId);
+            if (!html) return false;
+            line.outerHTML = html;
+        }
+        return true;
     }
 
     /**
@@ -304,7 +407,8 @@ export class ClusterDashboard {
         const localPaused = this._role === 'master' && !this._localEncoding;
         container.innerHTML =
             this._selfCard(localPaused)
-            + nodes.map(node => this._remoteCard(node)).join('');
+            + nodes.map(node => this._remoteCard(node)).join('')
+            + this._renderVersionReport();
 
         this._wireCardEvents(localPaused);
     }
@@ -320,9 +424,7 @@ export class ClusterDashboard {
     _selfCard(localPaused) {
         if (!this._nodeId) return '';
 
-        const selfGpu = this._selfCaps?.gpuVendor && this._selfCaps.gpuVendor !== 'none'
-            ? this._selfCaps.gpuVendor.charAt(0).toUpperCase() + this._selfCaps.gpuVendor.slice(1)
-            : 'CPU only';
+        // Role and OS only: the device chips show the GPUs.
         const selfOs     = this._selfCaps?.osPlatform || '';
         const selfStatus = localPaused ? 'Paused' : (this._selfActive.length > 0 ? 'Busy' : 'Online');
         const selfColor  = STATUS_COLORS[selfStatus] || 'gray';
@@ -340,9 +442,10 @@ export class ClusterDashboard {
                         <strong style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(this._nodeName || 'This Machine')}</strong>
                     </div>
                     <div class="text-muted small">
-                        <div>${escapeHtml(this._role)} &bull; ${escapeHtml(selfOs)}${selfGpu ? ' / ' + escapeHtml(selfGpu) : ''}</div>
-                        <div style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(selfStatus)}${this._selfVersion ? ` &bull; v${escapeHtml(this._selfVersion)}` : ''}${offScheduleBadge}</div>
+                        <div>${escapeHtml(this._role)}${selfOs ? ` &bull; ${escapeHtml(selfOs)}` : ''}</div>
+                        <div style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(selfStatus)}${this._selfVersion ? ` &bull; v${escapeHtml(this._selfVersion)}` : ''}${this._versionBadge(this._selfVersion)}${offScheduleBadge}</div>
                         <div class="mt-1">Jobs: ${this._localDone} done, ${this._localFailed} failed</div>
+                        ${this._renderPlaybackSlots(this._nodeId)}
                         ${this._role === 'master' ? `
                         <div class="d-flex gap-1 mt-1">
                             <button class="btn btn-sm ${localPaused ? 'btn-outline-success' : 'btn-outline-warning'} flex-grow-1" id="masterLocalPause">
@@ -354,7 +457,7 @@ export class ClusterDashboard {
                         </div>` : ''}
                         ${this._role === 'standalone' ? `
                         <div class="d-flex gap-1 mt-1">
-                            <button class="btn btn-sm btn-outline-secondary cluster-node-settings flex-grow-1" data-node-id="${this._nodeId}" data-hostname="${escapeHtml(this._nodeName || 'This Machine')}" title="Hardware concurrency">
+                            <button class="btn btn-sm btn-outline-secondary cluster-node-settings flex-grow-1" data-node-id="${this._nodeId}" data-hostname="${escapeHtml(this._nodeName || 'This Machine')}" title="Hardware devices">
                                 <i class="fas fa-microchip me-1"></i>Hardware
                             </button>
                         </div>` : ''}
@@ -376,7 +479,7 @@ export class ClusterDashboard {
      * @returns {string}
      */
     _renderDeviceSummary(nodeId, caps, active) {
-        const devices = caps?.devices || [];
+        const devices = deviceList(caps);
         if (devices.length === 0) return '';
 
         const used = {};
@@ -395,8 +498,11 @@ export class ClusterDashboard {
         const hwDevices = devices.filter(d => d.deviceId !== 'cpu');
         if (hwDevices.length === 0) return '';
 
+        // "INTEL", or "NVIDIA #1" / "NVIDIA #2" when the node has several cards of a vendor.
+        const labels = deviceLabels(hwDevices);
         const chips = hwDevices.map(d => {
-            const cur = overrides[d.deviceId] || {};
+            // A setting saved per vendor (before cards) still covers each of its cards.
+            const cur = overrides[d.deviceId] || overrides[vendorOf(d.deviceId)] || {};
             const enabled = cur.enabled !== false;
             const cap = enabled
                 ? (Number.isInteger(cur.maxConcurrency) ? cur.maxConcurrency : (d.defaultConcurrency || 1))
@@ -405,12 +511,53 @@ export class ClusterDashboard {
 
             const state = !enabled ? 'off'
                         : (u === 0 ? 'idle' : (u >= cap ? 'full' : 'busy'));
-            const label = (d.deviceId || '').toUpperCase();
+            const label = labels[d.deviceId] || (d.deviceId || '').toUpperCase();
+            const detail = deviceDetail(d);
+            const title = (d.displayName || d.deviceId) + (detail ? ` · ${detail}` : '');
 
-            return `<span class="device-chip-mini state-${state}" title="${escapeHtml(d.displayName || d.deviceId)}${enabled ? '' : ' (disabled)'}">${escapeHtml(label)} ${u}/${cap}</span>`;
+            return `<span class="device-chip-mini state-${state}" title="${escapeHtml(title)}${enabled ? '' : ' (disabled)'}">${escapeHtml(label)} ${u}/${cap}</span>`;
         }).join('');
 
         return `<div class="cluster-card-chips">${chips}</div>`;
+    }
+
+    /**
+     * Renders a node's playback-chunk slots (the media server's playback
+     * encodes) as their own line under the batch job counters — never mixed
+     * into the batch device chips, whose numbers stay batch-only. Empty when
+     * the status carries no playback slots for this node.
+     *
+     * @param {string} nodeId
+     * @returns {string}
+     */
+    _renderPlaybackSlots(nodeId) {
+        const usage = this._playbackSlots?.get(nodeId);
+        if (!usage) return '';
+
+        const used = usage.used || 0;
+        const cap  = usage.capacity || 0;
+        const ready = usage.state === 'ready';
+        const state = !ready ? 'idle' : (used === 0 ? 'idle' : (used >= cap ? 'full' : 'busy'));
+        const devices = (usage.devices || [])
+            .map(d => `${d.deviceId} ${d.used || 0}/${d.capacity || 0}`)
+            .join(', ');
+        // The master says why a node is kept off reading sources over HTTP (e.g. its reads came from another address).
+        const detail = usage.detail ? String(usage.detail) : '';
+        // Each device's playback encoder ("NVENC (self-test passed)", "libx264 — NVENC failed its self-test: …").
+        const encoders = (usage.devices || [])
+            .filter(d => d.encoder)
+            .map(d => `${d.deviceId}: ${d.encoder}`)
+            .join('; ');
+        const title = `Playback encodes for the media server: ${used} of ${cap} running`
+            + (devices ? ` (${devices})` : '')
+            + (ready ? '' : ` — ${usage.state}`)
+            + (encoders ? ` — ${encoders}` : '')
+            + (detail ? ` — ${detail}` : '');
+        const suffix = (ready ? '' : ` &middot; ${escapeHtml(usage.state || '')}`)
+            + (encoders ? `<span class="small text-muted"> &middot; ${escapeHtml(encoders)}</span>` : '')
+            + (detail ? `<span class="small text-muted"> &middot; ${escapeHtml(detail)}</span>` : '');
+
+        return `<div class="mt-1 cluster-playback-slots" data-node-id="${escapeHtml(nodeId)}"><span class="device-chip-mini state-${state}" title="${escapeHtml(title)}"><i class="fas fa-play me-1"></i>PLAYBACK ${used}/${cap}</span>${suffix}</div>`;
     }
 
     /**
@@ -423,15 +570,17 @@ export class ClusterDashboard {
     _remoteCard(node) {
         const statusName  = STATUS_NAMES[node.status]   || 'Unknown';
         const statusColor = STATUS_COLORS[statusName]   || 'gray';
-        const gpuInfo     = node.capabilities?.gpuVendor && node.capabilities.gpuVendor !== 'none'
-            ? node.capabilities.gpuVendor.charAt(0).toUpperCase() + node.capabilities.gpuVendor.slice(1)
-            : 'CPU only';
+        // Role and OS only: the device chips show the GPUs.
         const osInfo     = node.capabilities?.osPlatform || '';
         const canControl = this._role === 'master' && node.role === 'node';
         const active     = node.activeJobs || [];
         const devicesHtml = this._renderDeviceSummary(node.nodeId, node.capabilities, active);
         const offScheduleBadge = node.offSchedule
             ? ' <span class="badge bg-warning text-dark ms-1" title="Outside this node\'s configured schedule windows. New jobs will not be dispatched until the next allowed window."><i class="fas fa-clock me-1"></i>Off-schedule</span>'
+            : '';
+        // Winding down for an update (its heartbeat says so): it finishes what runs and takes no new jobs until it restarts.
+        const updatingBadge = node.isUpdating
+            ? ` <span class="badge bg-info text-dark ms-1" title="Updating${node.updateVersion ? ` to v${escapeHtml(node.updateVersion)}` : ''}: it finishes its running encodes and takes no new jobs until it restarts."><i class="fas fa-circle-arrow-up me-1"></i>Updating</span>`
             : '';
 
         return `
@@ -443,9 +592,10 @@ export class ClusterDashboard {
                         <strong style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(node.hostname)}</strong>
                     </div>
                     <div class="text-muted small">
-                        <div>${escapeHtml(node.role)} &bull; ${escapeHtml(osInfo)}${gpuInfo ? ' / ' + escapeHtml(gpuInfo) : ''}</div>
-                        <div style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(statusName)}${node.version ? ` &bull; v${escapeHtml(node.version)}` : ''}${offScheduleBadge}</div>
+                        <div>${escapeHtml(node.role)}${osInfo ? ` &bull; ${escapeHtml(osInfo)}` : ''}</div>
+                        <div style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(statusName)}${node.version ? ` &bull; v${escapeHtml(node.version)}` : ''}${node.role === 'master' ? '' : this._versionBadge(node.version)}${offScheduleBadge}${updatingBadge}</div>
                         <div class="mt-1">Jobs: ${node.completedJobs || 0} done, ${node.failedJobs || 0} failed</div>
+                        ${this._renderPlaybackSlots(node.nodeId)}
                         ${canControl ? `
                             <div class="d-flex gap-1 mt-1">
                                 <button class="btn btn-sm ${node.isPaused ? 'btn-outline-success' : 'btn-outline-warning'} flex-grow-1 cluster-node-pause" data-node-id="${escapeHtml(node.nodeId)}" data-paused="${node.isPaused}">
@@ -457,6 +607,82 @@ export class ClusterDashboard {
                             </div>` : ''}
                     </div>
                 </div>
+            </div>`;
+    }
+
+    /**
+     * The version the master runs: this machine's on a master, otherwise the
+     * master card's (a worker's view is proxied from its master). Null when
+     * not in a cluster or the master is not known yet.
+     *
+     * @returns {string|null}
+     */
+    _masterVersion() {
+        if (!this._enabled) return null;
+        if (this._role === 'master') return this._selfVersion || null;
+        const master = Array.from(this._workers.values()).find(n => n.role === 'master');
+        return master?.version || null;
+    }
+
+    /**
+     * The subtle "version differs" chip for a node whose version is not the
+     * master's. Empty on the master itself, outside a cluster, and for nodes
+     * that have not reported a version yet.
+     *
+     * @param {string|null|undefined} version
+     * @returns {string}
+     */
+    _versionBadge(version) {
+        const master = this._masterVersion();
+        if (!master || !version || version === master) return '';
+        if (this._role === 'master' && version === this._selfVersion) return '';
+        const title = `Runs v${version}; the master runs v${master}`;
+        return ` <span class="device-chip-mini chip-version-differs" title="${escapeHtml(title)}">VERSION DIFFERS</span>`;
+    }
+
+    /**
+     * The master's update overview under the cards: nodes behind the master
+     * or the latest release (with how to update each kind of install) and
+     * nodes turned away at their handshake for another major version. Empty
+     * when there is nothing to report, and everywhere but on a master.
+     *
+     * @returns {string}
+     */
+    _renderVersionReport() {
+        const report = this._versionReport;
+        if (this._role !== 'master' || !report || !Array.isArray(report.nodes) || report.nodes.length === 0) return '';
+
+        const items = report.nodes.map(n => {
+            const host = `<span class="report-host">${escapeHtml(n.hostname || n.nodeId)}</span>`;
+            const ver  = n.version ? ` v${escapeHtml(n.version)}` : '';
+            let state;
+            if (n.rejected) {
+                state = `<span class="report-rejected"><i class="fas fa-ban me-1"></i>couldn't join: ${escapeHtml(n.reason || 'another major version')}.</span>`;
+            } else if (n.behindMaster) {
+                state = `is behind the master (v${escapeHtml(report.masterVersion)}).`;
+            } else if (n.behindLatest) {
+                state = `is behind the latest release (v${escapeHtml(report.latestVersion)}).`;
+            } else {
+                state = `runs another version than the master (v${escapeHtml(report.masterVersion)}).`;
+            }
+            // A node that needs a new image says so: its text names the version and how to update it.
+            const how = n.updateCommand && n.updateState !== 'needs-image'
+                ? ` Run <code>${escapeHtml(n.updateCommand)}</code> on it.`
+                : (n.howToUpdate ? ` ${escapeHtml(n.howToUpdate)}` : '');
+            return `<li>${host}${ver} ${state}${how}</li>`;
+        }).join('');
+
+        const behind = report.nodes.filter(n => !n.rejected).length;
+        const turned = report.nodes.length - behind;
+        const summary = [
+            behind ? `${behind} node${behind === 1 ? '' : 's'} to update` : '',
+            turned ? `${turned} turned away` : '',
+        ].filter(Boolean).join(' · ');
+
+        return `
+            <div class="cluster-version-report">
+                <div><i class="fas fa-circle-arrow-up me-1"></i>Updates — ${escapeHtml(summary)}</div>
+                <ul>${items}</ul>
             </div>`;
     }
 

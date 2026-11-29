@@ -253,6 +253,93 @@ public sealed class AdvancedVideoArgumentsTests
         parsed.Single(item => item.Encoder == "future_av1_encoder").RateControlModes.Should().Equal("Custom");
     }
 
+    /// <summary>
+    ///     Hardware encoders an arm64 (or x64) FFmpeg build carries must never land on the CPU device: the CPU device
+    ///     advertises every <c>cpu</c> encoder without testing it and runs it with no hardware init. Rockchip MPP gets its
+    ///     own device; families Snacks doesn't drive get their own ids so nothing ever schedules them.
+    /// </summary>
+    [Fact]
+    public void Runtime_inventory_never_files_hardware_encoders_under_the_cpu()
+    {
+        const string inventory = """
+         V....D libx264              libx264 H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 (codec h264)
+         V....D libx265              libx265 H.265 / HEVC (codec hevc)
+         V..... h264_rkmpp           Rockchip MPP (Media Process Platform) H264 encoder (codec h264)
+         V..... hevc_rkmpp           Rockchip MPP (Media Process Platform) HEVC encoder (codec hevc)
+         V....D h264_v4l2m2m         V4L2 mem2mem H.264 encoder wrapper (codec h264)
+         V....D hevc_v4l2m2m         V4L2 mem2mem HEVC encoder wrapper (codec hevc)
+         V....D h264_vulkan          H.264/AVC (Vulkan) (codec h264)
+         V....D hevc_vulkan          H.265/HEVC (Vulkan) (codec hevc)
+         V..... h264_mf              H264 via MediaFoundation (codec h264)
+         V....D hevc_d3d12va         D3D12VA hevc encoder (codec hevc)
+        """;
+
+        var devices = FfmpegCapabilityService.ParseEncoderList(inventory).ToDictionary(e => e.Encoder, e => e.DeviceId);
+
+        devices["libx264"].Should().Be("cpu");
+        devices["libx265"].Should().Be("cpu");
+        devices["h264_rkmpp"].Should().Be("rockchip");
+        devices["hevc_rkmpp"].Should().Be("rockchip");
+        devices["h264_v4l2m2m"].Should().Be("v4l2m2m");
+        devices["hevc_v4l2m2m"].Should().Be("v4l2m2m");
+        devices["h264_vulkan"].Should().Be("vulkan");
+        devices["hevc_vulkan"].Should().Be("vulkan");
+        devices["h264_mf"].Should().Be("mediafoundation");
+        devices["hevc_d3d12va"].Should().Be("d3d12va");
+        VideoEncoderRegistry.IsSoftware("hevc_v4l2m2m").Should().BeFalse();
+        VideoEncoderRegistry.IsSoftware("libx265").Should().BeTrue();
+    }
+
+    /// <summary>
+    ///     Rockchip MPP is a typed family: 8-bit only, no preset option (neither rkmpp encoder has one), VBR/CBR through
+    ///     <c>-rc_mode</c>, and constant QP for quality mode with an integer <c>-qp_init</c>.
+    /// </summary>
+    [Fact]
+    public void Rkmpp_profiles_use_rc_mode_and_never_a_preset()
+    {
+        var descriptor = VideoEncoderRegistry.Describe("hevc_rkmpp");
+        descriptor.Family.Should().Be("rkmpp");
+        descriptor.DeviceId.Should().Be("rockchip");
+        descriptor.SupportsTypedQuality.Should().BeTrue();
+        descriptor.SupportsQualityConstraints.Should().BeFalse();
+        descriptor.PixelFormats.Should().NotContain(format => format.Contains("10"));
+        VideoEncoderRegistry.KnownEncoders.Should().Contain(["h264_rkmpp", "hevc_rkmpp"]);
+
+        var bitrate = new VideoEncodingProfile
+        {
+            Codec = "h265",
+            EncoderSelection = VideoEncoderSelectionMode.Explicit,
+            Encoder = "hevc_rkmpp",
+            RateControl = new VideoRateControlOptions { Mode = VideoRateControlMode.Bitrate, TargetKbps = 4000, MaxKbps = 6000 },
+            Preset = "slow",
+        };
+        var bitrateArgs = VideoEncoderRegistry.BuildProfileArguments(bitrate, "hevc_rkmpp");
+        bitrateArgs.Should().ContainInOrder("-b:v", "4000k", "-maxrate", "6000k", "-rc_mode", "VBR");
+        bitrateArgs.Should().NotContain("-preset");
+
+        var quality = new VideoEncodingProfile
+        {
+            Codec = "h264",
+            EncoderSelection = VideoEncoderSelectionMode.Explicit,
+            Encoder = "h264_rkmpp",
+            RateControl = new VideoRateControlOptions { Mode = VideoRateControlMode.Quality, Quality = 23.4 },
+        };
+        VideoEncoderRegistry.BuildProfileArguments(quality, "h264_rkmpp")
+            .Should().ContainInOrder("-rc_mode", "CQP", "-qp_init", "23");
+    }
+
+    [Fact]
+    public void Rkmpp_exact_encoder_accepts_generated_rate_control()
+    {
+        var advanced = ValidAdvanced();
+        advanced.Profiles[0].Codec = "h265";
+        advanced.Profiles[0].Encoder = "hevc_rkmpp";
+        advanced.Profiles[0].RateControl = new VideoRateControlOptions { Mode = VideoRateControlMode.Bitrate, TargetKbps = 4000 };
+
+        AdvancedVideoValidator.Validate(advanced).Errors
+            .Should().NotContain(d => d.Code == "rate_control_adapter");
+    }
+
     [Fact]
     public void Encoder_help_enriches_runtime_pixel_formats_and_private_options()
     {

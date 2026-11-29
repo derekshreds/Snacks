@@ -21,6 +21,10 @@ services:
       - /share/CACHEDEV1_DATA/snacks/logs:/app/work/logs
       ## Persist settings and database across container updates
       - /share/CACHEDEV1_DATA/snacks/config:/app/work/config
+      ## Server updates the container installs itself (Settings → System → Updates); kept across container recreation
+      - /share/CACHEDEV1_DATA/snacks/app:/app/work/app
+      ## Optional media server: a dedicated transcode cache on fast storage (see the in-app guide, /docs/index.html on a running Snacks)
+      #- /share/CACHEDEV1_DATA/snacks/transcode-cache:/app/work/transcode-cache
     environment:
       - ASPNETCORE_ENVIRONMENT=Production
       - SNACKS_WORK_DIR=/app/work
@@ -34,6 +38,15 @@ services:
       ## "Environment-variable overrides" section at /docs/index.html#data-backups.
       #- SNACKS_SET_Codec=av1
       #- SNACKS_SCAN_Enabled=true
+      ## Optional media server for the Snacks Player app (off by default; players use port 6767).
+      ## Pinning it locks the GUI switch; any mediaserver.json property works as SNACKS_MEDIA_<Property>.
+      #- SNACKS_MEDIA_Enabled=true
+      #- SNACKS_MEDIA_TranscodeCacheMaxGb=20
+      #- SNACKS_MEDIA_AllowRemotePlayers=false
+      ## As a cluster node instead, this container can encode another Snacks master's playback chunks: Settings → Cluster →
+      ## "Accept playback chunks" (off by default; no environment variable, no extra port).
+      ## With the media server on, batch encodes yield the CPU to playback only as root with CAP_SYS_NICE: privileged
+      ## mode below already grants it (elsewhere: cap_add: [SYS_NICE]); no effect when PUID/PGID are set.
     devices:
       ## Intel QSV hardware acceleration (TS-453E J6412)
       - /dev/dri:/dev/dri

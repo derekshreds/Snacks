@@ -1189,4 +1189,97 @@ public sealed class AudioPlannerTests
         streams.Should().BeEmpty();
         warnings.Should().BeEmpty();
     }
+
+
+    // ---------------------------------------------------------------------
+    //  A track that already matches an output (codec + layout) is copied.
+    //  Opt-in: re-encode one whose known bitrate is above the output's, and
+    //  limit which AAC profiles copy.
+    // ---------------------------------------------------------------------
+
+    private static readonly AudioOutputProfile AacStereo128 = new() { Codec = "aac", Layout = "Stereo", BitrateKbps = 128 };
+
+    private IReadOnlyList<AudioFlagsParser.OutputStream> PlanAac(
+        ProbeResult probe, bool reencodeAbove = false, IReadOnlyList<string>? aacProfiles = null, string container = "mp4")
+        => AudioFlagsParser.Parse(_svc.MapAudio(probe, DefaultLanguages, preserveOriginalAudio: false, new[] { AacStereo128 },
+               container, out _, reencodeAboveBitrate: reencodeAbove, copyAacProfiles: aacProfiles));
+
+    [Theory]
+    [InlineData("LC",       256_000L)]
+    [InlineData("HE-AAC",   48_000L)]
+    [InlineData("HE-AACv2", null)]
+    [InlineData(null,       null)]
+    public void A_matching_aac_stereo_track_is_copied_at_any_bitrate_by_default(string? profile, long? bitRate)
+    {
+        var probe = new ProbeBuilder().Video().Audio(codec: "aac", channels: 2, profile: profile, bitRate: bitRate).Build();
+
+        var streams = PlanAac(probe);
+
+        streams.Should().ContainSingle().Which.Codec.Should().Be("copy");
+    }
+
+    [Fact]
+    public void The_advanced_profile_path_copies_a_matching_track_like_the_simple_path()
+    {
+        // TranscodeWithProfile rule + audioOutputs [{aac, Stereo, 128}] + an AAC stereo source.
+        var profile = new VideoEncodingProfile { Name = "HEVC", Codec = "h265" };
+        var global = new EncoderOptions
+        {
+            Format                = "mp4",
+            PreserveOriginalAudio = false,
+            AudioOutputs          = new() { AacStereo128 },
+            AudioLanguagesToKeep  = new() { "en" },
+            AdvancedVideo         = new AdvancedVideoOptions
+            {
+                Enabled  = true,
+                Profiles = [profile],
+                Rules =
+                [
+                    new VideoRule
+                    {
+                        Name = "Everything", Action = AdvancedVideoAction.TranscodeWithProfile, ProfileId = profile.Id,
+                        Conditions = [new VideoRuleCondition { Field = VideoRuleField.Codec, Operator = VideoRuleOperator.IsKnown }],
+                    },
+                ],
+            },
+        };
+        var probe = new ProbeBuilder().Video(codec: "h264").Audio(codec: "aac", channels: 2, profile: "LC", bitRate: 128_400).Build();
+
+        var resolved = VideoPolicyResolver.Resolve(global, null, null, VideoSourceFacts.From(probe, 1_000_000, 4000, 60));
+        resolved.Plan.Action.Should().Be(AdvancedVideoAction.TranscodeWithProfile);
+
+        foreach (var options in new[] { resolved.Options, global })
+        {
+            var flags = _svc.MapAudio(probe, options.AudioLanguagesToKeep, options.PreserveOriginalAudio, options.AudioOutputs,
+                options.Format, out _, reencodeAboveBitrate: options.ReencodeMatchingAudioAboveBitrate, copyAacProfiles: options.CopyAacProfiles);
+            AudioFlagsParser.Parse(flags).Should().ContainSingle().Which.Codec.Should().Be("copy");
+        }
+    }
+
+    [Theory]
+    [InlineData(256_000L, null,      "aac")]    // known, above 128 × 1.05 → re-encoded
+    [InlineData(134_000L, null,      "copy")]   // within 5%
+    [InlineData(128_400L, null,      "copy")]   // a 128k encode as measured
+    [InlineData(null,     null,      "copy")]   // unknown bitrate still copies
+    [InlineData(null,     256_000L,  "aac")]    // Matroska BPS tag counts as known
+    public void Re_encoding_above_the_output_bitrate_applies_only_to_known_bitrates(long? bitRate, long? bps, string expectedCodec)
+    {
+        var probe = new ProbeBuilder().Video().Audio(codec: "aac", channels: 2, profile: "LC", bitRate: bitRate, bpsTag: bps).Build();
+
+        var stream = PlanAac(probe, reencodeAbove: true).Should().ContainSingle().Subject;
+
+        stream.Codec.Should().Be(expectedCodec);
+        if (expectedCodec == "aac") stream.BitrateKbps.Should().Be(128);
+    }
+
+    [Theory]
+    [InlineData("LC",     "copy")]
+    [InlineData("HE-AAC", "aac")]
+    [InlineData(null,     "copy")]    // profile unknown → copied
+    public void An_aac_profile_list_re_encodes_unlisted_profiles(string? profile, string expectedCodec)
+    {
+        var probe = new ProbeBuilder().Video().Audio(codec: "aac", channels: 2, profile: profile).Build();
+
+        PlanAac(probe, aacProfiles: new[] { "LC" }).Should().ContainSingle().Which.Codec.Should().Be(expectedCodec);
+    }
 }

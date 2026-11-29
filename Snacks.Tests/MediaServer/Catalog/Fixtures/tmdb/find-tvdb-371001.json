@@ -1,0 +1,23 @@
+{
+ "movie_results": [],
+ "person_results": [],
+ "tv_results": [
+  {
+   "adult": false,
+   "backdrop_path": null,
+   "id": 7001,
+   "name": "Quiet Meridian",
+   "original_language": "en",
+   "original_name": "Quiet Meridian",
+   "overview": "x",
+   "poster_path": "/show-poster.jpg",
+   "media_type": "tv",
+   "first_air_date": "2019-03-04",
+   "popularity": 20,
+   "vote_average": 8.1,
+   "vote_count": 900
+  }
+ ],
+ "tv_episode_results": [],
+ "tv_season_results": []
+}

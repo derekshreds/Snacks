@@ -1,0 +1,63 @@
+{
+ "_id": "abc",
+ "air_date": "2019-03-04",
+ "episodes": [
+  {
+   "air_date": "2019-03-04",
+   "episode_number": 1,
+   "episode_type": "standard",
+   "id": 81001,
+   "name": "Dead Air",
+   "overview": "The crew hears the first signal.",
+   "production_code": "",
+   "runtime": 52,
+   "season_number": 1,
+   "show_id": 7001,
+   "still_path": "/s1e1.jpg",
+   "vote_average": 7.5,
+   "vote_count": 10,
+   "crew": [],
+   "guest_stars": []
+  },
+  {
+   "air_date": "2019-03-11",
+   "episode_number": 2,
+   "episode_type": "standard",
+   "id": 81002,
+   "name": "Carrier Wave",
+   "overview": "A second voice answers.",
+   "production_code": "",
+   "runtime": 49,
+   "season_number": 1,
+   "show_id": 7001,
+   "still_path": "/s1e2.jpg",
+   "vote_average": 7.5,
+   "vote_count": 10,
+   "crew": [],
+   "guest_stars": []
+  },
+  {
+   "air_date": "2019-03-18",
+   "episode_number": 3,
+   "episode_type": "standard",
+   "id": 81003,
+   "name": "Static",
+   "overview": "",
+   "production_code": "",
+   "runtime": null,
+   "season_number": 1,
+   "show_id": 7001,
+   "still_path": null,
+   "vote_average": 7.5,
+   "vote_count": 10,
+   "crew": [],
+   "guest_stars": []
+  }
+ ],
+ "name": "Season 1",
+ "overview": "The first broadcast.",
+ "id": 80001,
+ "poster_path": "/s1.jpg",
+ "season_number": 1,
+ "vote_average": 7.8
+}

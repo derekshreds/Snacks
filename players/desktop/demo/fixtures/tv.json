@@ -1,0 +1,1744 @@
+[
+  {
+    "tmdbId": 95396,
+    "type": "tv",
+    "title": "Severance",
+    "seriesTitle": "Severance",
+    "year": 2022,
+    "overview": "Employees whose work and personal memories are surgically separated begin questioning the corporation that controls both halves of their lives.",
+    "genres": [
+      "Drama",
+      "Mystery",
+      "Sci-Fi & Fantasy"
+    ],
+    "posterPath": "/pPHpeI2X1qEd1CS1SeyrdhZ4qnT.jpg",
+    "backdropPath": "/ixgFmf1X59PUZam2qbAfskx2gQr.jpg",
+    "posterFile": "artwork/tv-severance-poster-original.jpg",
+    "backdropFile": "artwork/tv-severance-backdrop-original.jpg",
+    "cast": [
+      {
+        "id": 36801,
+        "name": "Adam Scott",
+        "character": "Mark Scout",
+        "profilePath": "/b82C29R6fGiPoqIglQ4lzS6q2YX.jpg",
+        "profileFile": "artwork/person-36801-h632.jpg"
+      },
+      {
+        "id": 973497,
+        "name": "Britt Lower",
+        "character": "Helly Riggs",
+        "profilePath": "/5XIcTMDSyj7hRICQAcnY9U83ujF.jpg",
+        "profileFile": "artwork/person-973497-h632.jpg"
+      },
+      {
+        "id": 2028037,
+        "name": "Tramell Tillman",
+        "character": "Seth Milchick",
+        "profilePath": "/bEA15zMnkcXlRroYjKrFUWiiK7y.jpg",
+        "profileFile": "artwork/person-2028037-h632.jpg"
+      },
+      {
+        "id": 1838225,
+        "name": "Zach Cherry",
+        "character": "Dylan George",
+        "profilePath": "/fT3Wv8ef0Vn0daHWAObCp2Bd4Y.jpg",
+        "profileFile": "artwork/person-1838225-h632.jpg"
+      }
+    ],
+    "trailers": [
+      {
+        "name": "Trailer",
+        "site": "YouTube",
+        "videoId": "xEQP4VVuyrY"
+      }
+    ],
+    "sourceUrls": [
+      "https://www.themoviedb.org/tv/95396-severance?language=en-US",
+      "https://www.themoviedb.org/tv/95396-severance/images/backdrops",
+      "https://www.themoviedb.org/tv/95396-severance/images/logos?language=en-US&image_language=en",
+      "https://image.tmdb.org/t/p/original/pPHpeI2X1qEd1CS1SeyrdhZ4qnT.jpg",
+      "https://image.tmdb.org/t/p/original/ixgFmf1X59PUZam2qbAfskx2gQr.jpg",
+      "https://image.tmdb.org/t/p/original/9xDCTGhEWpz206PCiimRGmK67rV.jpg",
+      "https://image.tmdb.org/t/p/original/r9KaBE7i4ovg8uSppQrCp6ZdPD9.jpg",
+      "https://image.tmdb.org/t/p/original/yyS1tALk7t3YdTNMOvR5gsnXINA.png",
+      "https://image.tmdb.org/t/p/h632/b82C29R6fGiPoqIglQ4lzS6q2YX.jpg",
+      "https://image.tmdb.org/t/p/h632/5XIcTMDSyj7hRICQAcnY9U83ujF.jpg",
+      "https://image.tmdb.org/t/p/h632/bEA15zMnkcXlRroYjKrFUWiiK7y.jpg",
+      "https://image.tmdb.org/t/p/h632/fT3Wv8ef0Vn0daHWAObCp2Bd4Y.jpg",
+      "https://www.themoviedb.org/tv/95396-severance/season/1?language=en-US",
+      "https://image.tmdb.org/t/p/original/sP3GZe9j7BY3CAyZGFuZxxnGpN1.jpg",
+      "https://image.tmdb.org/t/p/original/wIQP0P2tyE7VRIN3xR8Efq7UgKt.jpg",
+      "https://image.tmdb.org/t/p/original/yezUFOqLt0U3haSYc5gIBzfsPvo.jpg",
+      "https://www.themoviedb.org/tv/95396-severance/season/2?language=en-US",
+      "https://image.tmdb.org/t/p/original/a97vNY8Knu45FLQib0uQZ2VReLy.jpg"
+    ],
+    "runtimeMinutes": 59,
+    "contentRating": "TV-MA",
+    "ratingCountry": "US",
+    "logoPath": "/yyS1tALk7t3YdTNMOvR5gsnXINA.png",
+    "logoFile": "artwork/tv-severance-logo-original.png",
+    "tagline": "There's more to work than life.",
+    "firstAirDate": "2022-02-17",
+    "status": "Returning Series",
+    "voteAverage": 8.4,
+    "voteCount": 3084,
+    "crew": [
+      {
+        "id": 3442409,
+        "name": "Dan Erickson",
+        "job": "Creator"
+      }
+    ],
+    "textlessBackdropFiles": [
+      "artwork/tv-severance-backdrop-original.jpg",
+      "artwork/tv-severance-textless-9xDCTGhEWpz206PCiimRGmK67rV.jpg",
+      "artwork/tv-severance-textless-r9KaBE7i4ovg8uSppQrCp6ZdPD9.jpg"
+    ],
+    "seasons": [
+      {
+        "seasonNumber": 1,
+        "name": "Season 1",
+        "airDate": "2022-02-17",
+        "episodes": [
+          {
+            "episodeNumber": 1,
+            "title": "Good News About Hell",
+            "airDate": "2022-02-17",
+            "runtimeMinutes": 59,
+            "stillFile": "artwork/tv-severance-s01e01-still.jpg",
+            "overview": "A sudden promotion puts Mark in charge of a Lumon team whose office memories are cut off from their lives outside."
+          },
+          {
+            "episodeNumber": 2,
+            "title": "Half Loop",
+            "airDate": "2022-02-17",
+            "runtimeMinutes": 57,
+            "stillFile": "artwork/tv-severance-s01e02-still.jpg",
+            "overview": "Helly's training in macrodata refinement gets off to a rocky start, while Mark spends his day off with an old colleague who will not stay away."
+          },
+          {
+            "episodeNumber": 3,
+            "title": "In Perpetuity",
+            "airDate": "2022-02-24",
+            "runtimeMinutes": 60,
+            "stillFile": "artwork/tv-severance-s01e03-still.jpg",
+            "overview": "A team outing fails to calm Helly, and an ailing Petey tries to warn Mark about what Lumon is hiding."
+          },
+          {
+            "episodeNumber": 4,
+            "title": "The You You Are",
+            "airDate": "2022-03-03",
+            "runtimeMinutes": 50
+          },
+          {
+            "episodeNumber": 5,
+            "title": "The Grim Barbarity of Optics and Design",
+            "airDate": "2022-03-10",
+            "runtimeMinutes": 47
+          },
+          {
+            "episodeNumber": 6,
+            "title": "Hide and Seek",
+            "airDate": "2022-03-17",
+            "runtimeMinutes": 44
+          },
+          {
+            "episodeNumber": 7,
+            "title": "Defiant Jazz",
+            "airDate": "2022-03-24",
+            "runtimeMinutes": 53
+          },
+          {
+            "episodeNumber": 8,
+            "title": "What's for Dinner?",
+            "airDate": "2022-03-31",
+            "runtimeMinutes": 50
+          },
+          {
+            "episodeNumber": 9,
+            "title": "The We We Are",
+            "airDate": "2022-04-07",
+            "runtimeMinutes": 44
+          }
+        ]
+      },
+      {
+        "seasonNumber": 2,
+        "name": "Season 2",
+        "airDate": "2025-01-16",
+        "episodes": [
+          {
+            "episodeNumber": 1,
+            "title": "Hello, Ms. Cobel",
+            "airDate": "2025-01-16",
+            "runtimeMinutes": 54,
+            "stillFile": "artwork/tv-severance-s02e01-still.jpg",
+            "overview": "Mark is back on the severed floor, but much has changed, and news from the outside world starts to slip in."
+          },
+          {
+            "episodeNumber": 2,
+            "title": "Goodbye, Mrs. Selvig",
+            "airDate": "2025-01-23",
+            "runtimeMinutes": 49
+          },
+          {
+            "episodeNumber": 3,
+            "title": "Who Is Alive?",
+            "airDate": "2025-01-30",
+            "runtimeMinutes": 57
+          },
+          {
+            "episodeNumber": 4,
+            "title": "Woe's Hollow",
+            "airDate": "2025-02-06",
+            "runtimeMinutes": 54
+          },
+          {
+            "episodeNumber": 5,
+            "title": "Trojan's Horse",
+            "airDate": "2025-02-13",
+            "runtimeMinutes": 50
+          },
+          {
+            "episodeNumber": 6,
+            "title": "Attila",
+            "airDate": "2025-02-20",
+            "runtimeMinutes": 52
+          },
+          {
+            "episodeNumber": 7,
+            "title": "Chikhai Bardo",
+            "airDate": "2025-02-27",
+            "runtimeMinutes": 53
+          },
+          {
+            "episodeNumber": 8,
+            "title": "Sweet Vitriol",
+            "airDate": "2025-03-06",
+            "runtimeMinutes": 41
+          },
+          {
+            "episodeNumber": 9,
+            "title": "The After Hours",
+            "airDate": "2025-03-13",
+            "runtimeMinutes": 48
+          },
+          {
+            "episodeNumber": 10,
+            "title": "Cold Harbor",
+            "airDate": "2025-03-20",
+            "runtimeMinutes": 80
+          }
+        ]
+      }
+    ],
+    "lastAirDate": null
+  },
+  {
+    "tmdbId": 83867,
+    "type": "tv",
+    "title": "Andor",
+    "seriesTitle": "Andor",
+    "year": 2022,
+    "overview": "A wary survivor is drawn into a growing rebellion as spies, prisoners, politicians, and ordinary citizens confront the Galactic Empire.",
+    "genres": [
+      "Sci-Fi & Fantasy",
+      "Action & Adventure",
+      "Drama"
+    ],
+    "posterPath": "/khZqmwHQicTYoS7Flreb9EddFZC.jpg",
+    "backdropPath": "/quCeAmVQHfsdcYkicbxZWVauCVb.jpg",
+    "posterFile": "artwork/tv-andor-poster-original.jpg",
+    "backdropFile": "artwork/tv-andor-backdrop-original.jpg",
+    "cast": [
+      {
+        "id": 8688,
+        "name": "Diego Luna",
+        "character": "Cassian Andor",
+        "profilePath": "/qwbjcyDN37OHiln4a6P4LP31o7F.jpg",
+        "profileFile": "artwork/person-8688-h632.jpg"
+      },
+      {
+        "id": 27397,
+        "name": "Anton Lesser",
+        "character": "Major Partagaz",
+        "profilePath": "/x0lmqgkmphvOCSTHk2oxsaxA9Ra.jpg",
+        "profileFile": "artwork/person-27397-h632.jpg"
+      },
+      {
+        "id": 3709350,
+        "name": "Muhannad Bhaier",
+        "character": "Wilmon",
+        "profilePath": "/5hn7WeXi6wguwxTPTSmcmzHAs9.jpg",
+        "profileFile": "artwork/person-3709350-h632.jpg"
+      },
+      {
+        "id": 1640,
+        "name": "Stellan Skarsgård",
+        "character": "Luthen Rael",
+        "profilePath": "/mW7xmtGV4y79kQGn0zkKVGDMAmw.jpg",
+        "profileFile": "artwork/person-1640-h632.jpg"
+      }
+    ],
+    "trailers": [
+      {
+        "name": "Trailer",
+        "site": "YouTube",
+        "videoId": "duN-KQgOjYs"
+      }
+    ],
+    "sourceUrls": [
+      "https://www.themoviedb.org/tv/83867-andor?language=en-US",
+      "https://www.themoviedb.org/tv/83867-andor/images/backdrops",
+      "https://www.themoviedb.org/tv/83867-andor/images/logos?language=en-US&image_language=en",
+      "https://image.tmdb.org/t/p/original/khZqmwHQicTYoS7Flreb9EddFZC.jpg",
+      "https://image.tmdb.org/t/p/original/quCeAmVQHfsdcYkicbxZWVauCVb.jpg",
+      "https://image.tmdb.org/t/p/original/AmUhBqsxcenA75T9hV49G6ouO9c.jpg",
+      "https://image.tmdb.org/t/p/original/ajztm40qDPqMONaSJhQ2PaNe2Xd.jpg",
+      "https://image.tmdb.org/t/p/original/2vyPbpZVYkYAzU8QqyGi6EmawB5.png",
+      "https://image.tmdb.org/t/p/h632/qwbjcyDN37OHiln4a6P4LP31o7F.jpg",
+      "https://image.tmdb.org/t/p/h632/x0lmqgkmphvOCSTHk2oxsaxA9Ra.jpg",
+      "https://image.tmdb.org/t/p/h632/5hn7WeXi6wguwxTPTSmcmzHAs9.jpg",
+      "https://image.tmdb.org/t/p/h632/mW7xmtGV4y79kQGn0zkKVGDMAmw.jpg",
+      "https://www.themoviedb.org/tv/83867-andor/season/1?language=en-US",
+      "https://image.tmdb.org/t/p/original/mOL38zvzT4Xu1gcFNwzhtQfQVsc.jpg"
+    ],
+    "runtimeMinutes": 42,
+    "contentRating": "TV-14",
+    "ratingCountry": "US",
+    "logoPath": "/2vyPbpZVYkYAzU8QqyGi6EmawB5.png",
+    "logoFile": "artwork/tv-andor-logo-original.png",
+    "tagline": "The Rebellion begins.",
+    "firstAirDate": "2022-09-21",
+    "status": "Ended",
+    "voteAverage": 8.3,
+    "voteCount": 2304,
+    "crew": [
+      {
+        "id": 19242,
+        "name": "Tony Gilroy",
+        "job": "Creator"
+      }
+    ],
+    "textlessBackdropFiles": [
+      "artwork/tv-andor-backdrop-original.jpg",
+      "artwork/tv-andor-textless-AmUhBqsxcenA75T9hV49G6ouO9c.jpg",
+      "artwork/tv-andor-textless-ajztm40qDPqMONaSJhQ2PaNe2Xd.jpg"
+    ],
+    "seasons": [
+      {
+        "seasonNumber": 1,
+        "name": "Season 1",
+        "airDate": "2022-09-21",
+        "episodes": [
+          {
+            "episodeNumber": 1,
+            "title": "Kassa",
+            "airDate": "2022-09-21",
+            "runtimeMinutes": 42,
+            "stillFile": "artwork/tv-andor-s01e01-still.jpg",
+            "overview": "Cassian's hunt for clues about where he came from ends in a deadly confrontation that puts a price on his head."
+          },
+          {
+            "episodeNumber": 2,
+            "title": "That Would Be Me",
+            "airDate": "2022-09-21",
+            "runtimeMinutes": 38
+          },
+          {
+            "episodeNumber": 3,
+            "title": "Reckoning",
+            "airDate": "2022-09-21",
+            "runtimeMinutes": 43
+          },
+          {
+            "episodeNumber": 4,
+            "title": "Aldhani",
+            "airDate": "2022-09-28",
+            "runtimeMinutes": 50
+          },
+          {
+            "episodeNumber": 5,
+            "title": "The Axe Forgets",
+            "airDate": "2022-10-05",
+            "runtimeMinutes": 46
+          },
+          {
+            "episodeNumber": 6,
+            "title": "The Eye",
+            "airDate": "2022-10-12",
+            "runtimeMinutes": 54
+          },
+          {
+            "episodeNumber": 7,
+            "title": "Announcement",
+            "airDate": "2022-10-19",
+            "runtimeMinutes": 53
+          },
+          {
+            "episodeNumber": 8,
+            "title": "Narkina 5",
+            "airDate": "2022-10-26",
+            "runtimeMinutes": 57
+          },
+          {
+            "episodeNumber": 9,
+            "title": "Nobody's Listening!",
+            "airDate": "2022-11-02",
+            "runtimeMinutes": 50
+          },
+          {
+            "episodeNumber": 10,
+            "title": "One Way Out",
+            "airDate": "2022-11-09",
+            "runtimeMinutes": 46
+          },
+          {
+            "episodeNumber": 11,
+            "title": "Daughter of Ferrix",
+            "airDate": "2022-11-16",
+            "runtimeMinutes": 46
+          },
+          {
+            "episodeNumber": 12,
+            "title": "Rix Road",
+            "airDate": "2022-11-23",
+            "runtimeMinutes": 57
+          }
+        ]
+      }
+    ],
+    "lastAirDate": "2025-05-13"
+  },
+  {
+    "tmdbId": 100088,
+    "type": "tv",
+    "title": "The Last of Us",
+    "seriesTitle": "The Last of Us",
+    "year": 2023,
+    "overview": "A hardened survivor escorts a teenager across a devastated America, where their fragile partnership may change humanity's future.",
+    "genres": [
+      "Drama"
+    ],
+    "posterPath": "/dmo6TYuuJgaYinXBPjrgG9mB5od.jpg",
+    "backdropPath": "/lY2DhbA7Hy44fAKddr06UrXWWaQ.jpg",
+    "posterFile": "artwork/tv-the-last-of-us-poster-original.jpg",
+    "backdropFile": "artwork/tv-the-last-of-us-backdrop-original.jpg",
+    "cast": [
+      {
+        "id": 1668004,
+        "name": "Bella Ramsey",
+        "character": "Ellie Williams",
+        "profilePath": "/vDbgxc7RYawpB1wK7JDEj62j06H.jpg",
+        "profileFile": "artwork/person-1668004-h632.jpg"
+      },
+      {
+        "id": 1253360,
+        "name": "Pedro Pascal",
+        "character": "Joel Miller, Joel Miller (uncredited)",
+        "profilePath": "/oKcMbVn0NJTNzQt0ClKKvVXkm60.jpg",
+        "profileFile": "artwork/person-1253360-h632.jpg"
+      },
+      {
+        "id": 111016,
+        "name": "Gabriel Luna",
+        "character": "Tommy Miller",
+        "profilePath": "/bIPORtYxTJPEUJIThbZrpqf4A11.jpg",
+        "profileFile": "artwork/person-111016-h632.jpg"
+      },
+      {
+        "id": 1428070,
+        "name": "Isabela Merced",
+        "character": "Dina",
+        "profilePath": "/7O5GWIH8IHwU4kGZIhC3JkGDiZr.jpg",
+        "profileFile": "artwork/person-1428070-h632.jpg"
+      }
+    ],
+    "trailers": [
+      {
+        "name": "Trailer",
+        "site": "YouTube",
+        "videoId": "uLtkt8BonwM"
+      }
+    ],
+    "sourceUrls": [
+      "https://www.themoviedb.org/tv/100088-the-last-of-us?language=en-US",
+      "https://www.themoviedb.org/tv/100088-the-last-of-us/images/backdrops",
+      "https://www.themoviedb.org/tv/100088-the-last-of-us/images/logos?language=en-US&image_language=en",
+      "https://image.tmdb.org/t/p/original/dmo6TYuuJgaYinXBPjrgG9mB5od.jpg",
+      "https://image.tmdb.org/t/p/original/lY2DhbA7Hy44fAKddr06UrXWWaQ.jpg",
+      "https://image.tmdb.org/t/p/original/uDgy6hyPd82kOHh6I95FLtLnj6p.jpg",
+      "https://image.tmdb.org/t/p/original/2RSbYPDkNd3hkGp4VWpTFalU9z7.jpg",
+      "https://image.tmdb.org/t/p/original/msYtgZbEo8tAOJ37T50kgqulpKf.png",
+      "https://image.tmdb.org/t/p/h632/vDbgxc7RYawpB1wK7JDEj62j06H.jpg",
+      "https://image.tmdb.org/t/p/h632/oKcMbVn0NJTNzQt0ClKKvVXkm60.jpg",
+      "https://image.tmdb.org/t/p/h632/bIPORtYxTJPEUJIThbZrpqf4A11.jpg",
+      "https://image.tmdb.org/t/p/h632/7O5GWIH8IHwU4kGZIhC3JkGDiZr.jpg",
+      "https://www.themoviedb.org/tv/100088-the-last-of-us/season/1?language=en-US",
+      "https://image.tmdb.org/t/p/original/3VeY1k8wFyhcrMyQ8jpGegh9beU.jpg",
+      "https://image.tmdb.org/t/p/original/vGf7chl6XL7o3yYc8A5m3kjz8px.jpg"
+    ],
+    "runtimeMinutes": 81,
+    "contentRating": "TV-MA",
+    "ratingCountry": "US",
+    "logoPath": "/msYtgZbEo8tAOJ37T50kgqulpKf.png",
+    "logoFile": "artwork/tv-the-last-of-us-logo-original.png",
+    "tagline": "Every path has a price.",
+    "firstAirDate": "2023-01-15",
+    "status": "Returning Series",
+    "voteAverage": 8.4,
+    "voteCount": 7469,
+    "crew": [
+      {
+        "id": 1295692,
+        "name": "Neil Druckmann",
+        "job": "Creator"
+      },
+      {
+        "id": 35796,
+        "name": "Craig Mazin",
+        "job": "Creator"
+      }
+    ],
+    "textlessBackdropFiles": [
+      "artwork/tv-the-last-of-us-backdrop-original.jpg",
+      "artwork/tv-the-last-of-us-textless-uDgy6hyPd82kOHh6I95FLtLnj6p.jpg",
+      "artwork/tv-the-last-of-us-textless-2RSbYPDkNd3hkGp4VWpTFalU9z7.jpg"
+    ],
+    "seasons": [
+      {
+        "seasonNumber": 1,
+        "name": "Season 1",
+        "airDate": "2023-01-15",
+        "episodes": [
+          {
+            "episodeNumber": 1,
+            "title": "When You're Lost in the Darkness",
+            "airDate": "2023-01-15",
+            "runtimeMinutes": 81,
+            "stillFile": "artwork/tv-the-last-of-us-s01e01-still.jpg",
+            "overview": "As a fungal outbreak tears through the world in 2003, Joel fights to get his family out. Twenty years on, he and Tess survive inside a harsh quarantine zone when rebels ask them to move a girl unlike any other."
+          },
+          {
+            "episodeNumber": 2,
+            "title": "Infected",
+            "airDate": "2023-01-22",
+            "runtimeMinutes": 53,
+            "stillFile": "artwork/tv-the-last-of-us-s01e02-still.jpg",
+            "overview": "Joel, Tess and Ellie cross the ruins of Boston, where the infected still rule the streets, decades after a scientist first grasped how bad the outbreak would be."
+          },
+          {
+            "episodeNumber": 3,
+            "title": "Long, Long Time",
+            "airDate": "2023-01-29",
+            "runtimeMinutes": 77
+          },
+          {
+            "episodeNumber": 4,
+            "title": "Please Hold to My Hand",
+            "airDate": "2023-02-05",
+            "runtimeMinutes": 47
+          },
+          {
+            "episodeNumber": 5,
+            "title": "Endure and Survive",
+            "airDate": "2023-02-12",
+            "runtimeMinutes": 60
+          },
+          {
+            "episodeNumber": 6,
+            "title": "Kin",
+            "airDate": "2023-02-19",
+            "runtimeMinutes": 61
+          },
+          {
+            "episodeNumber": 7,
+            "title": "Left Behind",
+            "airDate": "2023-02-26",
+            "runtimeMinutes": 57
+          },
+          {
+            "episodeNumber": 8,
+            "title": "When We Are in Need",
+            "airDate": "2023-03-05",
+            "runtimeMinutes": 52
+          },
+          {
+            "episodeNumber": 9,
+            "title": "Look for the Light",
+            "airDate": "2023-03-12",
+            "runtimeMinutes": 46
+          }
+        ]
+      }
+    ],
+    "lastAirDate": null
+  },
+  {
+    "tmdbId": 94605,
+    "type": "tv",
+    "title": "Arcane",
+    "seriesTitle": "Arcane",
+    "year": 2021,
+    "overview": "Two sisters land on opposite sides of a conflict between a prosperous city and its neglected underworld, as a new technology transforms both.",
+    "genres": [
+      "Animation",
+      "Action & Adventure",
+      "Sci-Fi & Fantasy"
+    ],
+    "posterPath": "/87C0wecB8bHb1PsrKBI4kJiEkgV.jpg",
+    "backdropPath": "/5cvnxEHT3e39DvT6ARw4GNCFrB0.jpg",
+    "posterFile": "artwork/tv-arcane-poster-original.jpg",
+    "backdropFile": "artwork/tv-arcane-backdrop-original.jpg",
+    "cast": [
+      {
+        "id": 130640,
+        "name": "Hailee Steinfeld",
+        "character": "Vi (voice)",
+        "profilePath": "/qDInsG0cxWNxS1X4t59TBZ5S6x5.jpg",
+        "profileFile": "artwork/person-130640-h632.jpg"
+      },
+      {
+        "id": 989325,
+        "name": "Ella Purnell",
+        "character": "Jinx (voice)",
+        "profilePath": "/jqrYg35GHuMGwGqEVUthqTLQnay.jpg",
+        "profileFile": "artwork/person-989325-h632.jpg"
+      },
+      {
+        "id": 116474,
+        "name": "Kevin Alejandro",
+        "character": "Jayce (voice)",
+        "profilePath": "/bh4aQqP7kJzL2Ls9tj5OmhsBlqi.jpg",
+        "profileFile": "artwork/person-116474-h632.jpg"
+      },
+      {
+        "id": 1256258,
+        "name": "Toks Olagundoye",
+        "character": "Mel Medarda (voice)",
+        "profilePath": "/2tKnfTA0gh6QnTcHb18hj8o70uG.jpg",
+        "profileFile": "artwork/person-1256258-h632.jpg"
+      }
+    ],
+    "trailers": [
+      {
+        "name": "Trailer",
+        "site": "YouTube",
+        "videoId": "W4gLFBNGgiY"
+      }
+    ],
+    "sourceUrls": [
+      "https://www.themoviedb.org/tv/94605-arcane?language=en-US",
+      "https://www.themoviedb.org/tv/94605-arcane/images/backdrops",
+      "https://www.themoviedb.org/tv/94605-arcane/images/logos?language=en-US&image_language=en",
+      "https://image.tmdb.org/t/p/original/87C0wecB8bHb1PsrKBI4kJiEkgV.jpg",
+      "https://image.tmdb.org/t/p/original/5cvnxEHT3e39DvT6ARw4GNCFrB0.jpg",
+      "https://image.tmdb.org/t/p/original/q8eejQcg1bAqImEV8jh8RtBD4uH.jpg",
+      "https://image.tmdb.org/t/p/original/4ACkRHJCMXdNUUBem3Z0n1CclKf.jpg",
+      "https://image.tmdb.org/t/p/original/jXLNOzeEA8AoJy92dJTUUZXTMxK.png",
+      "https://image.tmdb.org/t/p/h632/qDInsG0cxWNxS1X4t59TBZ5S6x5.jpg",
+      "https://image.tmdb.org/t/p/h632/jqrYg35GHuMGwGqEVUthqTLQnay.jpg",
+      "https://image.tmdb.org/t/p/h632/bh4aQqP7kJzL2Ls9tj5OmhsBlqi.jpg",
+      "https://image.tmdb.org/t/p/h632/2tKnfTA0gh6QnTcHb18hj8o70uG.jpg",
+      "https://www.themoviedb.org/tv/94605-arcane/season/1?language=en-US",
+      "https://image.tmdb.org/t/p/original/g7dMkFJvJECDYoL0TRzGQCfF3xD.jpg"
+    ],
+    "runtimeMinutes": 44,
+    "contentRating": "TV-14",
+    "ratingCountry": "US",
+    "logoPath": "/jXLNOzeEA8AoJy92dJTUUZXTMxK.png",
+    "logoFile": "artwork/tv-arcane-logo-original.png",
+    "tagline": "The hunt is on.",
+    "firstAirDate": "2021-11-06",
+    "status": "Ended",
+    "voteAverage": 8.7,
+    "voteCount": 6284,
+    "crew": [
+      {
+        "id": 2000007,
+        "name": "Christian Linke",
+        "job": "Creator"
+      },
+      {
+        "id": 3299121,
+        "name": "Alex Yee",
+        "job": "Creator"
+      }
+    ],
+    "textlessBackdropFiles": [
+      "artwork/tv-arcane-backdrop-original.jpg",
+      "artwork/tv-arcane-textless-q8eejQcg1bAqImEV8jh8RtBD4uH.jpg",
+      "artwork/tv-arcane-textless-4ACkRHJCMXdNUUBem3Z0n1CclKf.jpg"
+    ],
+    "seasons": [
+      {
+        "seasonNumber": 1,
+        "name": "Season 1",
+        "airDate": "2021-11-06",
+        "episodes": [
+          {
+            "episodeNumber": 1,
+            "title": "Welcome to the Playground",
+            "airDate": "2021-11-06",
+            "runtimeMinutes": 44,
+            "stillFile": "artwork/tv-arcane-s01e01-still.jpg",
+            "overview": "After a raid on wealthy Piltover goes wrong, sisters Vi and Powder bring trouble down on the undercity of Zaun."
+          },
+          {
+            "episodeNumber": 2,
+            "title": "Some Mysteries Are Better Left Unsolved",
+            "airDate": "2021-11-06",
+            "runtimeMinutes": 41
+          },
+          {
+            "episodeNumber": 3,
+            "title": "The Base Violence Necessary for Change",
+            "airDate": "2021-11-06",
+            "runtimeMinutes": 45
+          },
+          {
+            "episodeNumber": 4,
+            "title": "Happy Progress Day!",
+            "airDate": "2021-11-13",
+            "runtimeMinutes": 41
+          },
+          {
+            "episodeNumber": 5,
+            "title": "Everybody Wants to Be My Enemy",
+            "airDate": "2021-11-13",
+            "runtimeMinutes": 41
+          },
+          {
+            "episodeNumber": 6,
+            "title": "When These Walls Come Tumbling Down",
+            "airDate": "2021-11-13",
+            "runtimeMinutes": 43
+          },
+          {
+            "episodeNumber": 7,
+            "title": "The Boy Savior",
+            "airDate": "2021-11-20",
+            "runtimeMinutes": 41
+          },
+          {
+            "episodeNumber": 8,
+            "title": "Oil and Water",
+            "airDate": "2021-11-20",
+            "runtimeMinutes": 41
+          },
+          {
+            "episodeNumber": 9,
+            "title": "The Monster You Created",
+            "airDate": "2021-11-20",
+            "runtimeMinutes": 42
+          }
+        ]
+      }
+    ],
+    "lastAirDate": "2024-11-23"
+  },
+  {
+    "tmdbId": 66732,
+    "type": "tv",
+    "title": "Stranger Things",
+    "seriesTitle": "Stranger Things",
+    "year": 2016,
+    "overview": "A missing boy and a mysterious girl pull a small Indiana town into secret experiments, dangerous creatures, and another dimension.",
+    "genres": [
+      "Action & Adventure",
+      "Mystery",
+      "Sci-Fi & Fantasy"
+    ],
+    "posterPath": "/uOOtwVbSr4QDjAGIifLDwpb2Pdl.jpg",
+    "backdropPath": "/9P4IIMYY3HifqeruZq0ZZ9g7YUi.jpg",
+    "posterFile": "artwork/tv-stranger-things-poster-original.jpg",
+    "backdropFile": "artwork/tv-stranger-things-backdrop-original.jpg",
+    "cast": [
+      {
+        "id": 1920,
+        "name": "Winona Ryder",
+        "character": "Joyce Byers",
+        "profilePath": "/8RVrlgtua8b53wmK7oZAAkm0N5O.jpg",
+        "profileFile": "artwork/person-1920-h632.jpg"
+      },
+      {
+        "id": 35029,
+        "name": "David Harbour",
+        "character": "Jim Hopper",
+        "profilePath": "/qMFtMWlYVtFVyBoBhX5IoA5sN5a.jpg",
+        "profileFile": "artwork/person-35029-h632.jpg"
+      },
+      {
+        "id": 1356210,
+        "name": "Millie Bobby Brown",
+        "character": "Eleven / Jane Hopper, Eleven",
+        "profilePath": "/8qasWpPYwiBgPw5Sn54YzN7q5uI.jpg",
+        "profileFile": "artwork/person-1356210-h632.jpg"
+      },
+      {
+        "id": 1442069,
+        "name": "Finn Wolfhard",
+        "character": "Mike Wheeler",
+        "profilePath": "/vgjd34eWfVL6GsLHwiwcAsjWLmo.jpg",
+        "profileFile": "artwork/person-1442069-h632.jpg"
+      }
+    ],
+    "trailers": [
+      {
+        "name": "Trailer",
+        "site": "YouTube",
+        "videoId": "mnd7sFt5c3A"
+      }
+    ],
+    "sourceUrls": [
+      "https://www.themoviedb.org/tv/66732-stranger-things?language=en-US",
+      "https://www.themoviedb.org/tv/66732-stranger-things/images/backdrops",
+      "https://www.themoviedb.org/tv/66732-stranger-things/images/logos?language=en-US&image_language=en",
+      "https://image.tmdb.org/t/p/original/uOOtwVbSr4QDjAGIifLDwpb2Pdl.jpg",
+      "https://image.tmdb.org/t/p/original/9P4IIMYY3HifqeruZq0ZZ9g7YUi.jpg",
+      "https://image.tmdb.org/t/p/original/8zbAoryWbtH0DKdev8abFAjdufy.jpg",
+      "https://image.tmdb.org/t/p/original/56v2KjBlU4XaOv9rVYEQypROD7P.jpg",
+      "https://image.tmdb.org/t/p/original/uyVM5qGksUzCgwo6UU0UrHex8Oj.png",
+      "https://image.tmdb.org/t/p/h632/8RVrlgtua8b53wmK7oZAAkm0N5O.jpg",
+      "https://image.tmdb.org/t/p/h632/qMFtMWlYVtFVyBoBhX5IoA5sN5a.jpg",
+      "https://image.tmdb.org/t/p/h632/8qasWpPYwiBgPw5Sn54YzN7q5uI.jpg",
+      "https://image.tmdb.org/t/p/h632/vgjd34eWfVL6GsLHwiwcAsjWLmo.jpg",
+      "https://www.themoviedb.org/tv/66732-stranger-things/season/1?language=en-US",
+      "https://image.tmdb.org/t/p/original/6jSA6JpxNDV63aDXpmsUFCjCINb.jpg"
+    ],
+    "runtimeMinutes": 48,
+    "contentRating": "TV-14",
+    "ratingCountry": "US",
+    "logoPath": "/uyVM5qGksUzCgwo6UU0UrHex8Oj.png",
+    "logoFile": "artwork/tv-stranger-things-logo-original.png",
+    "tagline": "It only gets stranger...",
+    "firstAirDate": "2016-07-15",
+    "status": "Ended",
+    "voteAverage": 8.5,
+    "voteCount": 22061,
+    "crew": [
+      {
+        "id": 1179422,
+        "name": "Ross Duffer",
+        "job": "Creator"
+      },
+      {
+        "id": 1179419,
+        "name": "Matt Duffer",
+        "job": "Creator"
+      }
+    ],
+    "textlessBackdropFiles": [
+      "artwork/tv-stranger-things-backdrop-original.jpg",
+      "artwork/tv-stranger-things-textless-8zbAoryWbtH0DKdev8abFAjdufy.jpg",
+      "artwork/tv-stranger-things-textless-56v2KjBlU4XaOv9rVYEQypROD7P.jpg"
+    ],
+    "seasons": [
+      {
+        "seasonNumber": 1,
+        "name": "Season 1",
+        "airDate": "2016-07-15",
+        "episodes": [
+          {
+            "episodeNumber": 1,
+            "title": "Chapter One: The Vanishing of Will Byers",
+            "airDate": "2016-07-15",
+            "runtimeMinutes": 48,
+            "stillFile": "artwork/tv-stranger-things-s01e01-still.jpg",
+            "overview": "A boy disappears on his way home in a small Indiana town, while a secret government laboratory nearby hides something sinister."
+          },
+          {
+            "episodeNumber": 2,
+            "title": "Chapter Two: The Weirdo on Maple Street",
+            "airDate": "2016-07-15",
+            "runtimeMinutes": 55
+          },
+          {
+            "episodeNumber": 3,
+            "title": "Chapter Three: Holly, Jolly",
+            "airDate": "2016-07-15",
+            "runtimeMinutes": 51
+          },
+          {
+            "episodeNumber": 4,
+            "title": "Chapter Four: The Body",
+            "airDate": "2016-07-15",
+            "runtimeMinutes": 50
+          },
+          {
+            "episodeNumber": 5,
+            "title": "Chapter Five: The Flea and the Acrobat",
+            "airDate": "2016-07-15",
+            "runtimeMinutes": 52
+          },
+          {
+            "episodeNumber": 6,
+            "title": "Chapter Six: The Monster",
+            "airDate": "2016-07-15",
+            "runtimeMinutes": 46
+          },
+          {
+            "episodeNumber": 7,
+            "title": "Chapter Seven: The Bathtub",
+            "airDate": "2016-07-15",
+            "runtimeMinutes": 42
+          },
+          {
+            "episodeNumber": 8,
+            "title": "Chapter Eight: The Upside Down",
+            "airDate": "2016-07-15",
+            "runtimeMinutes": 54
+          }
+        ]
+      }
+    ],
+    "lastAirDate": "2025-12-31"
+  },
+  {
+    "tmdbId": 136315,
+    "type": "tv",
+    "title": "The Bear",
+    "seriesTitle": "The Bear",
+    "year": 2022,
+    "overview": "A talented chef returns to Chicago to run his family's sandwich shop, struggling to rebuild its kitchen, relationships, and future.",
+    "genres": [
+      "Drama",
+      "Comedy"
+    ],
+    "posterPath": "/eKfVzzEazSIjJMrw9ADa2x8ksLz.jpg",
+    "backdropPath": "/aJtG4txtmiRHwAAqENQHZvBs6kY.jpg",
+    "posterFile": "artwork/tv-the-bear-poster-original.jpg",
+    "backdropFile": "artwork/tv-the-bear-backdrop-original.jpg",
+    "cast": [
+      {
+        "id": 206905,
+        "name": "Jeremy Allen White",
+        "character": "Carmen 'Carmy' Berzatto",
+        "profilePath": "/pXRADDRhprgaQ4Bri44NH3bYeu6.jpg",
+        "profileFile": "artwork/person-206905-h632.jpg"
+      },
+      {
+        "id": 21042,
+        "name": "Ebon Moss-Bachrach",
+        "character": "Richard 'Richie' Jerimovich",
+        "profilePath": "/xD8GVNayMpiTZxLfahy2DseYcQq.jpg",
+        "profileFile": "artwork/person-21042-h632.jpg"
+      },
+      {
+        "id": 2195140,
+        "name": "Ayo Edebiri",
+        "character": "Sydney Adamu",
+        "profilePath": "/wrqYWaAmVPM2yueEEQUtMo6kCp2.jpg",
+        "profileFile": "artwork/person-2195140-h632.jpg"
+      },
+      {
+        "id": 2320708,
+        "name": "Lionel Boyce",
+        "character": "Marcus Brooks",
+        "profilePath": "/hpIxX5nkfA3pWCW8rYkEUCSBVyS.jpg",
+        "profileFile": "artwork/person-2320708-h632.jpg"
+      }
+    ],
+    "trailers": [
+      {
+        "name": "Trailer",
+        "site": "YouTube",
+        "videoId": "WBlIUsFEnsw"
+      }
+    ],
+    "sourceUrls": [
+      "https://www.themoviedb.org/tv/136315-the-bear?language=en-US",
+      "https://www.themoviedb.org/tv/136315-the-bear/images/backdrops",
+      "https://www.themoviedb.org/tv/136315-the-bear/images/logos?language=en-US&image_language=en",
+      "https://image.tmdb.org/t/p/original/eKfVzzEazSIjJMrw9ADa2x8ksLz.jpg",
+      "https://image.tmdb.org/t/p/original/aJtG4txtmiRHwAAqENQHZvBs6kY.jpg",
+      "https://image.tmdb.org/t/p/original/aZz0AOpYcDyYwfET9k6j3QQXPuS.jpg",
+      "https://image.tmdb.org/t/p/original/wHNwlE6ftEpgjVbdhLXOtv1hLs0.jpg",
+      "https://image.tmdb.org/t/p/original/8ZTz2Wj0lE5WoSOqRG8GarhhnY4.png",
+      "https://image.tmdb.org/t/p/h632/pXRADDRhprgaQ4Bri44NH3bYeu6.jpg",
+      "https://image.tmdb.org/t/p/h632/xD8GVNayMpiTZxLfahy2DseYcQq.jpg",
+      "https://image.tmdb.org/t/p/h632/wrqYWaAmVPM2yueEEQUtMo6kCp2.jpg",
+      "https://image.tmdb.org/t/p/h632/hpIxX5nkfA3pWCW8rYkEUCSBVyS.jpg",
+      "https://www.themoviedb.org/tv/136315-the-bear/season/1?language=en-US",
+      "https://image.tmdb.org/t/p/original/dLZ1TQH5fQsWZFw1E6ku7C7nyJR.jpg",
+      "https://image.tmdb.org/t/p/original/3Z0ML8dU4BMuwZIv6aSUsckBGJr.jpg",
+      "https://www.themoviedb.org/tv/136315-the-bear/season/2?language=en-US",
+      "https://image.tmdb.org/t/p/original/bV51sdguQRlPyXGnvYXrQ6vqfeL.jpg"
+    ],
+    "runtimeMinutes": 28,
+    "contentRating": "TV-MA",
+    "ratingCountry": "US",
+    "logoPath": "/8ZTz2Wj0lE5WoSOqRG8GarhhnY4.png",
+    "logoFile": "artwork/tv-the-bear-logo-original.png",
+    "tagline": "Back for seconds.",
+    "firstAirDate": "2022-06-23",
+    "status": "Ended",
+    "voteAverage": 8.2,
+    "voteCount": 2017,
+    "crew": [
+      {
+        "id": 1057655,
+        "name": "Christopher Storer",
+        "job": "Creator"
+      }
+    ],
+    "textlessBackdropFiles": [
+      "artwork/tv-the-bear-backdrop-original.jpg",
+      "artwork/tv-the-bear-textless-aZz0AOpYcDyYwfET9k6j3QQXPuS.jpg",
+      "artwork/tv-the-bear-textless-wHNwlE6ftEpgjVbdhLXOtv1hLs0.jpg"
+    ],
+    "seasons": [
+      {
+        "seasonNumber": 1,
+        "name": "Season 1",
+        "airDate": "2022-06-23",
+        "episodes": [
+          {
+            "episodeNumber": 1,
+            "title": "System",
+            "airDate": "2022-06-23",
+            "runtimeMinutes": 28,
+            "stillFile": "artwork/tv-the-bear-s01e01-still.jpg",
+            "overview": "Carmy tries to bring fine-dining discipline to his late brother's sandwich shop, and hires a gifted young cook when the staff push back."
+          },
+          {
+            "episodeNumber": 2,
+            "title": "Hands",
+            "airDate": "2022-06-23",
+            "runtimeMinutes": 32,
+            "stillFile": "artwork/tv-the-bear-s01e02-still.jpg",
+            "overview": "An unannounced health inspection exposes how fragile the restaurant really is, and Carmy and Richie finally clash."
+          },
+          {
+            "episodeNumber": 3,
+            "title": "Brigade",
+            "airDate": "2022-06-23",
+            "runtimeMinutes": 30
+          },
+          {
+            "episodeNumber": 4,
+            "title": "Dogs",
+            "airDate": "2022-06-23",
+            "runtimeMinutes": 31
+          },
+          {
+            "episodeNumber": 5,
+            "title": "Sheridan",
+            "airDate": "2022-06-23",
+            "runtimeMinutes": 26
+          },
+          {
+            "episodeNumber": 6,
+            "title": "Ceres",
+            "airDate": "2022-06-23",
+            "runtimeMinutes": 31
+          },
+          {
+            "episodeNumber": 7,
+            "title": "Review",
+            "airDate": "2022-06-23",
+            "runtimeMinutes": 21
+          },
+          {
+            "episodeNumber": 8,
+            "title": "Braciole",
+            "airDate": "2022-06-23",
+            "runtimeMinutes": 48
+          }
+        ]
+      },
+      {
+        "seasonNumber": 2,
+        "name": "Season 2",
+        "airDate": "2023-06-22",
+        "episodes": [
+          {
+            "episodeNumber": 1,
+            "title": "Beef",
+            "airDate": "2023-06-22",
+            "runtimeMinutes": 30,
+            "stillFile": "artwork/tv-the-bear-s02e01-still.jpg",
+            "overview": "Turning the shop into a new restaurant proves bigger than anyone thought, and the crew has to work out a plan."
+          },
+          {
+            "episodeNumber": 2,
+            "title": "Pasta",
+            "airDate": "2023-06-22",
+            "runtimeMinutes": 31
+          },
+          {
+            "episodeNumber": 3,
+            "title": "Sundae",
+            "airDate": "2023-06-22",
+            "runtimeMinutes": 27
+          },
+          {
+            "episodeNumber": 4,
+            "title": "Honeydew",
+            "airDate": "2023-06-22",
+            "runtimeMinutes": 30
+          },
+          {
+            "episodeNumber": 5,
+            "title": "Pop",
+            "airDate": "2023-06-22",
+            "runtimeMinutes": 34
+          },
+          {
+            "episodeNumber": 6,
+            "title": "Fishes",
+            "airDate": "2023-06-22",
+            "runtimeMinutes": 67
+          },
+          {
+            "episodeNumber": 7,
+            "title": "Forks",
+            "airDate": "2023-06-22",
+            "runtimeMinutes": 36
+          },
+          {
+            "episodeNumber": 8,
+            "title": "Bolognese",
+            "airDate": "2023-06-22",
+            "runtimeMinutes": 33
+          },
+          {
+            "episodeNumber": 9,
+            "title": "Omelette",
+            "airDate": "2023-06-22",
+            "runtimeMinutes": 40
+          },
+          {
+            "episodeNumber": 10,
+            "title": "The Bear",
+            "airDate": "2023-06-22",
+            "runtimeMinutes": 41
+          }
+        ]
+      }
+    ],
+    "lastAirDate": "2026-06-25"
+  },
+  {
+    "tmdbId": 126308,
+    "type": "tv",
+    "title": "Shōgun",
+    "seriesTitle": "Shōgun",
+    "year": 2024,
+    "overview": "An English sailor arrives in seventeenth-century Japan and becomes entangled in a warlord's political struggle and a translator's divided loyalties.",
+    "genres": [
+      "Drama",
+      "War & Politics"
+    ],
+    "posterPath": "/7O4iVfOMQmdCSxhOg1WnzG1AgYT.jpg",
+    "backdropPath": "/bwSmgmd90hCWwqOKQYTEraeOZhJ.jpg",
+    "posterFile": "artwork/tv-shogun-poster-original.jpg",
+    "backdropFile": "artwork/tv-shogun-backdrop-original.jpg",
+    "cast": [
+      {
+        "id": 9195,
+        "name": "Hiroyuki Sanada",
+        "character": "Yoshii Toranaga",
+        "profilePath": "/SOwDxhGnRccP2lAtssQ7TxCzOe.jpg",
+        "profileFile": "artwork/person-9195-h632.jpg"
+      },
+      {
+        "id": 1363054,
+        "name": "Cosmo Jarvis",
+        "character": "John Blackthorne",
+        "profilePath": "/1kgghZ558CxZCJip5ufO6BAqUGp.jpg",
+        "profileFile": "artwork/person-1363054-h632.jpg"
+      },
+      {
+        "id": 1434487,
+        "name": "Anna Sawai",
+        "character": "Toda Mariko",
+        "profilePath": "/6uFaCOupDTPRnTiedveTUvjOikC.jpg",
+        "profileFile": "artwork/person-1434487-h632.jpg"
+      },
+      {
+        "id": 13275,
+        "name": "Tadanobu Asano",
+        "character": "Kashigi Yabushige",
+        "profilePath": "/3CBpfGRcPq1jEeYr51TiOiNbZzT.jpg",
+        "profileFile": "artwork/person-13275-h632.jpg"
+      }
+    ],
+    "trailers": [
+      {
+        "name": "Trailer",
+        "site": "YouTube",
+        "videoId": "HIs9x49DK7I"
+      }
+    ],
+    "sourceUrls": [
+      "https://www.themoviedb.org/tv/126308-shogun?language=en-US",
+      "https://www.themoviedb.org/tv/126308-shogun/images/backdrops",
+      "https://www.themoviedb.org/tv/126308-shogun/images/logos?language=en-US&image_language=en",
+      "https://image.tmdb.org/t/p/original/7O4iVfOMQmdCSxhOg1WnzG1AgYT.jpg",
+      "https://image.tmdb.org/t/p/original/bwSmgmd90hCWwqOKQYTEraeOZhJ.jpg",
+      "https://image.tmdb.org/t/p/original/5zmiBoMzeeVdQ62no55JOJMY498.jpg",
+      "https://image.tmdb.org/t/p/original/vZc0Ss00VrT9WIkd5FplYGNllbn.jpg",
+      "https://image.tmdb.org/t/p/original/eqWtUYYsmW7cPkXzxAF8idOPEX8.png",
+      "https://image.tmdb.org/t/p/h632/SOwDxhGnRccP2lAtssQ7TxCzOe.jpg",
+      "https://image.tmdb.org/t/p/h632/1kgghZ558CxZCJip5ufO6BAqUGp.jpg",
+      "https://image.tmdb.org/t/p/h632/6uFaCOupDTPRnTiedveTUvjOikC.jpg",
+      "https://image.tmdb.org/t/p/h632/3CBpfGRcPq1jEeYr51TiOiNbZzT.jpg",
+      "https://www.themoviedb.org/tv/126308-shogun/season/1?language=en-US",
+      "https://image.tmdb.org/t/p/original/8uib4EWHrAnhUg08pFLAnoo50rf.jpg"
+    ],
+    "runtimeMinutes": 71,
+    "contentRating": "TV-MA",
+    "ratingCountry": "US",
+    "logoPath": "/eqWtUYYsmW7cPkXzxAF8idOPEX8.png",
+    "logoFile": "artwork/tv-shogun-logo-original.png",
+    "tagline": "An epic saga of war, passion, and power set in Feudal Japan.",
+    "firstAirDate": "2024-02-27",
+    "status": "Returning Series",
+    "voteAverage": 8.4,
+    "voteCount": 1962,
+    "crew": [
+      {
+        "id": 3102407,
+        "name": "Rachel Kondo",
+        "job": "Creator"
+      },
+      {
+        "id": 78428,
+        "name": "Justin Marks",
+        "job": "Creator"
+      }
+    ],
+    "textlessBackdropFiles": [
+      "artwork/tv-shogun-backdrop-original.jpg",
+      "artwork/tv-shogun-textless-5zmiBoMzeeVdQ62no55JOJMY498.jpg",
+      "artwork/tv-shogun-textless-vZc0Ss00VrT9WIkd5FplYGNllbn.jpg"
+    ],
+    "seasons": [
+      {
+        "seasonNumber": 1,
+        "name": "Season 1",
+        "airDate": "2024-02-27",
+        "episodes": [
+          {
+            "episodeNumber": 1,
+            "title": "Anjin",
+            "airDate": "2024-02-27",
+            "runtimeMinutes": 71,
+            "stillFile": "artwork/tv-shogun-s01e01-still.jpg",
+            "overview": "A foreign ship runs aground near a Japanese fishing village just as Lord Toranaga finds his rivals in Osaka closing in."
+          },
+          {
+            "episodeNumber": 2,
+            "title": "Servants of Two Masters",
+            "airDate": "2024-02-27",
+            "runtimeMinutes": 60
+          },
+          {
+            "episodeNumber": 3,
+            "title": "Tomorrow Is Tomorrow",
+            "airDate": "2024-03-05",
+            "runtimeMinutes": 54
+          },
+          {
+            "episodeNumber": 4,
+            "title": "The Eightfold Fence",
+            "airDate": "2024-03-12",
+            "runtimeMinutes": 58
+          },
+          {
+            "episodeNumber": 5,
+            "title": "Broken to the Fist",
+            "airDate": "2024-03-19",
+            "runtimeMinutes": 58
+          },
+          {
+            "episodeNumber": 6,
+            "title": "Ladies of the Willow World",
+            "airDate": "2024-03-26",
+            "runtimeMinutes": 58
+          },
+          {
+            "episodeNumber": 7,
+            "title": "A Stick of Time",
+            "airDate": "2024-04-02",
+            "runtimeMinutes": 56
+          },
+          {
+            "episodeNumber": 8,
+            "title": "The Abyss of Life",
+            "airDate": "2024-04-09",
+            "runtimeMinutes": 59
+          },
+          {
+            "episodeNumber": 9,
+            "title": "Crimson Sky",
+            "airDate": "2024-04-16",
+            "runtimeMinutes": 62
+          },
+          {
+            "episodeNumber": 10,
+            "title": "A Dream of a Dream",
+            "airDate": "2024-04-23",
+            "runtimeMinutes": 63
+          }
+        ]
+      }
+    ],
+    "lastAirDate": null
+  },
+  {
+    "tmdbId": 70523,
+    "type": "tv",
+    "title": "Dark",
+    "seriesTitle": "Dark",
+    "year": 2017,
+    "overview": "A child's disappearance exposes a German town's secrets and an unsettling connection between generations, time, and family.",
+    "genres": [
+      "Crime",
+      "Drama",
+      "Sci-Fi & Fantasy",
+      "Mystery"
+    ],
+    "posterPath": "/wiiyc3m6HKaQhFBYeuM7ySCNQsG.jpg",
+    "backdropPath": "/3jDXL4Xvj3AzDOF6UH1xeyHW8MH.jpg",
+    "posterFile": "artwork/tv-dark-poster-original.jpg",
+    "backdropFile": "artwork/tv-dark-backdrop-original.jpg",
+    "cast": [
+      {
+        "id": 1037348,
+        "name": "Louis Hofmann",
+        "character": "Jonas Kahnwald",
+        "profilePath": "/m3Mo38afbKmy9EOsfmUagvTFM9q.jpg",
+        "profileFile": "artwork/person-1037348-h632.jpg"
+      },
+      {
+        "id": 142660,
+        "name": "Lisa Vicari",
+        "character": "Martha Nielsen",
+        "profilePath": "/y31tGv4Y7yijRBQdGWwIZs8Loml.jpg",
+        "profileFile": "artwork/person-142660-h632.jpg"
+      },
+      {
+        "id": 1073985,
+        "name": "Andreas Pietschmann",
+        "character": "The Stranger",
+        "profilePath": "/72Srjd11dwvovxe1tyUKU0ml04u.jpg",
+        "profileFile": "artwork/person-1073985-h632.jpg"
+      },
+      {
+        "id": 568418,
+        "name": "Maja Schöne",
+        "character": "Hannah Kahnwald",
+        "profilePath": "/867PeMDC2fjF5tpnEDDZ9f9MGky.jpg",
+        "profileFile": "artwork/person-568418-h632.jpg"
+      }
+    ],
+    "trailers": [
+      {
+        "name": "Trailer",
+        "site": "YouTube",
+        "videoId": "ESEUoa-mz2c"
+      }
+    ],
+    "sourceUrls": [
+      "https://www.themoviedb.org/tv/70523-dark?language=en-US",
+      "https://www.themoviedb.org/tv/70523-dark/images/backdrops",
+      "https://www.themoviedb.org/tv/70523-dark/images/logos?language=en-US&image_language=en",
+      "https://image.tmdb.org/t/p/original/wiiyc3m6HKaQhFBYeuM7ySCNQsG.jpg",
+      "https://image.tmdb.org/t/p/original/3jDXL4Xvj3AzDOF6UH1xeyHW8MH.jpg",
+      "https://image.tmdb.org/t/p/original/75HgaphatW0PDI3XIHQWZUpbhn6.jpg",
+      "https://image.tmdb.org/t/p/original/2VpSajCTI26zddsp5cSjqfCBKEa.jpg",
+      "https://image.tmdb.org/t/p/original/bV2DiPOCGj3VYtxTK3qS2N6PePI.png",
+      "https://image.tmdb.org/t/p/h632/m3Mo38afbKmy9EOsfmUagvTFM9q.jpg",
+      "https://image.tmdb.org/t/p/h632/y31tGv4Y7yijRBQdGWwIZs8Loml.jpg",
+      "https://image.tmdb.org/t/p/h632/72Srjd11dwvovxe1tyUKU0ml04u.jpg",
+      "https://image.tmdb.org/t/p/h632/867PeMDC2fjF5tpnEDDZ9f9MGky.jpg",
+      "https://www.themoviedb.org/tv/70523-dark/season/1?language=en-US",
+      "https://image.tmdb.org/t/p/original/ljQC5U5Ag86vRylCR5gmf78fVaS.jpg"
+    ],
+    "runtimeMinutes": 52,
+    "contentRating": "TV-MA",
+    "ratingCountry": "US",
+    "logoPath": "/bV2DiPOCGj3VYtxTK3qS2N6PePI.png",
+    "logoFile": "artwork/tv-dark-logo-original.png",
+    "tagline": "Everything is connected.",
+    "firstAirDate": "2017-12-01",
+    "status": "Ended",
+    "voteAverage": 8.4,
+    "voteCount": 7958,
+    "crew": [
+      {
+        "id": 232959,
+        "name": "Baran bo Odar",
+        "job": "Creator"
+      },
+      {
+        "id": 1075096,
+        "name": "Jantje Friese",
+        "job": "Creator"
+      }
+    ],
+    "textlessBackdropFiles": [
+      "artwork/tv-dark-backdrop-original.jpg",
+      "artwork/tv-dark-textless-75HgaphatW0PDI3XIHQWZUpbhn6.jpg",
+      "artwork/tv-dark-textless-2VpSajCTI26zddsp5cSjqfCBKEa.jpg"
+    ],
+    "seasons": [
+      {
+        "seasonNumber": 1,
+        "name": "Season 1",
+        "airDate": "2017-12-01",
+        "episodes": [
+          {
+            "episodeNumber": 1,
+            "title": "Secrets",
+            "airDate": "2017-12-01",
+            "runtimeMinutes": 52,
+            "stillFile": "artwork/tv-dark-s01e01-still.jpg",
+            "overview": "When a boy vanishes from the small town of Winden in 2019, old fears and a troubled local history resurface."
+          },
+          {
+            "episodeNumber": 2,
+            "title": "Lies",
+            "airDate": "2017-12-01",
+            "runtimeMinutes": 45
+          },
+          {
+            "episodeNumber": 3,
+            "title": "Past and Present",
+            "airDate": "2017-12-01",
+            "runtimeMinutes": 46
+          },
+          {
+            "episodeNumber": 4,
+            "title": "Double Lives",
+            "airDate": "2017-12-01",
+            "runtimeMinutes": 48
+          },
+          {
+            "episodeNumber": 5,
+            "title": "Truths",
+            "airDate": "2017-12-01",
+            "runtimeMinutes": 46
+          },
+          {
+            "episodeNumber": 6,
+            "title": "Sic Mundus Creatus Est",
+            "airDate": "2017-12-01",
+            "runtimeMinutes": 51
+          },
+          {
+            "episodeNumber": 7,
+            "title": "Crossroads",
+            "airDate": "2017-12-01",
+            "runtimeMinutes": 52
+          },
+          {
+            "episodeNumber": 8,
+            "title": "As You Sow, So You Shall Reap",
+            "airDate": "2017-12-01",
+            "runtimeMinutes": 51
+          },
+          {
+            "episodeNumber": 9,
+            "title": "Everything Is Now",
+            "airDate": "2017-12-01",
+            "runtimeMinutes": 56
+          },
+          {
+            "episodeNumber": 10,
+            "title": "Alpha and Omega",
+            "airDate": "2017-12-01",
+            "runtimeMinutes": 57
+          }
+        ]
+      }
+    ],
+    "lastAirDate": "2020-06-27"
+  },
+  {
+    "tmdbId": 63639,
+    "type": "tv",
+    "title": "The Expanse",
+    "seriesTitle": "The Expanse",
+    "year": 2015,
+    "overview": "A missing-person case connects a damaged detective and a spaceship crew to a conspiracy that could ignite war across the solar system.",
+    "genres": [
+      "Drama",
+      "Mystery",
+      "Sci-Fi & Fantasy"
+    ],
+    "posterPath": "/5vQlVWkIMPhZ88OWchJsgwGEK9.jpg",
+    "backdropPath": "/eVwD4s4dBOK5Jn7CzOLBTo0vXNH.jpg",
+    "posterFile": "artwork/tv-the-expanse-poster-original.jpg",
+    "backdropFile": "artwork/tv-the-expanse-backdrop-original.jpg",
+    "cast": [
+      {
+        "id": 54815,
+        "name": "Steven Strait",
+        "character": "Jim Holden",
+        "profilePath": "/m7heTGlIKOZJgWrTtY5TS3LaZxS.jpg",
+        "profileFile": "artwork/person-54815-h632.jpg"
+      },
+      {
+        "id": 1361876,
+        "name": "Dominique Tipper",
+        "character": "Naomi Nagata",
+        "profilePath": "/tYsdlDNJON9hTdqrkFL0twkNTjo.jpg",
+        "profileFile": "artwork/person-1361876-h632.jpg"
+      },
+      {
+        "id": 51682,
+        "name": "Wes Chatham",
+        "character": "Amos Burton",
+        "profilePath": "/lFoUyX8FZs3XvUWWItCm2ezvAEs.jpg",
+        "profileFile": "artwork/person-51682-h632.jpg"
+      },
+      {
+        "id": 21041,
+        "name": "Shohreh Aghdashloo",
+        "character": "Chrisjen Avasarala",
+        "profilePath": "/7josGC8QO9V6V8AuFdaS2tjUF8W.jpg",
+        "profileFile": "artwork/person-21041-h632.jpg"
+      }
+    ],
+    "trailers": [
+      {
+        "name": "Trailer",
+        "site": "YouTube",
+        "videoId": "M0QwBp_da28"
+      }
+    ],
+    "sourceUrls": [
+      "https://www.themoviedb.org/tv/63639-the-expanse?language=en-US",
+      "https://www.themoviedb.org/tv/63639-the-expanse/images/backdrops",
+      "https://www.themoviedb.org/tv/63639-the-expanse/images/logos?language=en-US&image_language=en",
+      "https://image.tmdb.org/t/p/original/5vQlVWkIMPhZ88OWchJsgwGEK9.jpg",
+      "https://image.tmdb.org/t/p/original/eVwD4s4dBOK5Jn7CzOLBTo0vXNH.jpg",
+      "https://image.tmdb.org/t/p/original/7yKtaRij2giAj0s09F6gmB8XIje.jpg",
+      "https://image.tmdb.org/t/p/original/uUwnClwdMA12bpHgeKgkQrbu5Oe.jpg",
+      "https://image.tmdb.org/t/p/original/2O44nO22UQ8pF0RXKhBtU6DLCi2.png",
+      "https://image.tmdb.org/t/p/h632/m7heTGlIKOZJgWrTtY5TS3LaZxS.jpg",
+      "https://image.tmdb.org/t/p/h632/tYsdlDNJON9hTdqrkFL0twkNTjo.jpg",
+      "https://image.tmdb.org/t/p/h632/lFoUyX8FZs3XvUWWItCm2ezvAEs.jpg",
+      "https://image.tmdb.org/t/p/h632/7josGC8QO9V6V8AuFdaS2tjUF8W.jpg",
+      "https://www.themoviedb.org/tv/63639-the-expanse/season/1?language=en-US",
+      "https://image.tmdb.org/t/p/original/j4WEC9Jh4AyXF8ynpX3pz633tse.jpg"
+    ],
+    "runtimeMinutes": 48,
+    "contentRating": "TV-14",
+    "ratingCountry": "US",
+    "logoPath": "/2O44nO22UQ8pF0RXKhBtU6DLCi2.png",
+    "logoFile": "artwork/tv-the-expanse-logo-original.png",
+    "tagline": "The stars are better off without us.",
+    "firstAirDate": "2015-12-14",
+    "status": "Ended",
+    "voteAverage": 8.1,
+    "voteCount": 2988,
+    "crew": [
+      {
+        "id": 79207,
+        "name": "Mark Fergus",
+        "job": "Creator"
+      },
+      {
+        "id": 79209,
+        "name": "Hawk Ostby",
+        "job": "Creator"
+      }
+    ],
+    "textlessBackdropFiles": [
+      "artwork/tv-the-expanse-backdrop-original.jpg",
+      "artwork/tv-the-expanse-textless-7yKtaRij2giAj0s09F6gmB8XIje.jpg",
+      "artwork/tv-the-expanse-textless-uUwnClwdMA12bpHgeKgkQrbu5Oe.jpg"
+    ],
+    "seasons": [
+      {
+        "seasonNumber": 1,
+        "name": "Season 1",
+        "airDate": "2015-12-14",
+        "episodes": [
+          {
+            "episodeNumber": 1,
+            "title": "Dulcinea",
+            "airDate": "2015-12-14",
+            "runtimeMinutes": 48,
+            "stillFile": "artwork/tv-the-expanse-s01e01-still.jpg",
+            "overview": "Near Saturn, an ice hauler's crew answers a distress call from an abandoned ship, while a detective on Ceres quietly takes on the case of a missing heiress."
+          },
+          {
+            "episodeNumber": 2,
+            "title": "The Big Empty",
+            "airDate": "2015-12-15",
+            "runtimeMinutes": 46
+          },
+          {
+            "episodeNumber": 3,
+            "title": "Remember the Cant",
+            "airDate": "2015-12-22",
+            "runtimeMinutes": 46
+          },
+          {
+            "episodeNumber": 4,
+            "title": "CQB",
+            "airDate": "2015-12-29",
+            "runtimeMinutes": 45
+          },
+          {
+            "episodeNumber": 5,
+            "title": "Back to the Butcher",
+            "airDate": "2016-01-05",
+            "runtimeMinutes": 45
+          },
+          {
+            "episodeNumber": 6,
+            "title": "Rock Bottom",
+            "airDate": "2016-01-12",
+            "runtimeMinutes": 45
+          },
+          {
+            "episodeNumber": 7,
+            "title": "Windmills",
+            "airDate": "2016-01-19",
+            "runtimeMinutes": 44
+          },
+          {
+            "episodeNumber": 8,
+            "title": "Salvage",
+            "airDate": "2016-01-26",
+            "runtimeMinutes": 44
+          },
+          {
+            "episodeNumber": 9,
+            "title": "Critical Mass",
+            "airDate": "2016-02-02",
+            "runtimeMinutes": 42
+          },
+          {
+            "episodeNumber": 10,
+            "title": "Leviathan Wakes",
+            "airDate": "2016-02-02",
+            "runtimeMinutes": 44
+          }
+        ]
+      }
+    ],
+    "lastAirDate": "2022-01-13"
+  },
+  {
+    "tmdbId": 74313,
+    "type": "tv",
+    "title": "Blue Planet II",
+    "seriesTitle": "Blue Planet II",
+    "year": 2017,
+    "overview": "David Attenborough explores ocean habitats and the remarkable lives of marine creatures, revealing new discoveries and mounting threats beneath the waves.",
+    "genres": [
+      "Documentary",
+      "Family"
+    ],
+    "posterPath": "/j1NsoYYDYHnPkRr7Enqr8tlexgO.jpg",
+    "backdropPath": "/1nfIEJu02Zhv9omTKkzwHnK8Dji.jpg",
+    "posterFile": "artwork/tv-blue-planet-ii-poster-original.jpg",
+    "backdropFile": "artwork/tv-blue-planet-ii-backdrop-original.jpg",
+    "cast": [
+      {
+        "id": 86543,
+        "name": "David Attenborough",
+        "character": "Self - Presenter",
+        "profilePath": "/xE6aLZ2Ma1VSoZGhOUW8TcbBMN6.jpg",
+        "profileFile": "artwork/person-86543-h632.jpg"
+      }
+    ],
+    "trailers": [
+      {
+        "name": "Trailer",
+        "site": "YouTube",
+        "videoId": "kAphgHhlteM"
+      }
+    ],
+    "sourceUrls": [
+      "https://www.themoviedb.org/tv/74313-blue-planet-ii?language=en-US",
+      "https://www.themoviedb.org/tv/74313-blue-planet-ii/images/backdrops",
+      "https://www.themoviedb.org/tv/74313-blue-planet-ii/images/logos?language=en-US&image_language=en",
+      "https://image.tmdb.org/t/p/original/j1NsoYYDYHnPkRr7Enqr8tlexgO.jpg",
+      "https://image.tmdb.org/t/p/original/1nfIEJu02Zhv9omTKkzwHnK8Dji.jpg",
+      "https://image.tmdb.org/t/p/original/c7t4tidzOw8E88puHlGsqizViOw.jpg",
+      "https://image.tmdb.org/t/p/original/ifqJZ4aI4Yaf92yA9rdcMtl3FEo.jpg",
+      "https://image.tmdb.org/t/p/original/842J3S1LQhIcn4KFgKRUmtDsZ0w.png",
+      "https://image.tmdb.org/t/p/h632/xE6aLZ2Ma1VSoZGhOUW8TcbBMN6.jpg",
+      "https://www.themoviedb.org/tv/74313-blue-planet-ii/season/1?language=en-US",
+      "https://image.tmdb.org/t/p/original/6R1cCRNAOpL8wLV994MQ0Iy60AC.jpg"
+    ],
+    "runtimeMinutes": 51,
+    "contentRating": "TV-G",
+    "ratingCountry": "US",
+    "logoPath": "/842J3S1LQhIcn4KFgKRUmtDsZ0w.png",
+    "logoFile": "artwork/tv-blue-planet-ii-logo-original.png",
+    "tagline": "Take a deep breath.",
+    "firstAirDate": "2017-10-29",
+    "status": "Ended",
+    "voteAverage": 8.6,
+    "voteCount": 379,
+    "crew": [],
+    "textlessBackdropFiles": [
+      "artwork/tv-blue-planet-ii-backdrop-original.jpg",
+      "artwork/tv-blue-planet-ii-textless-c7t4tidzOw8E88puHlGsqizViOw.jpg",
+      "artwork/tv-blue-planet-ii-textless-ifqJZ4aI4Yaf92yA9rdcMtl3FEo.jpg"
+    ],
+    "seasons": [
+      {
+        "seasonNumber": 1,
+        "name": "Season 1",
+        "airDate": "2017-10-29",
+        "episodes": [
+          {
+            "episodeNumber": 1,
+            "title": "One Ocean",
+            "airDate": "2017-10-29",
+            "runtimeMinutes": 51,
+            "stillFile": "artwork/tv-blue-planet-ii-s01e01-still.jpg",
+            "overview": "A journey across the world's seas shows how the life beneath their surface is connected."
+          },
+          {
+            "episodeNumber": 2,
+            "title": "The Deep",
+            "airDate": "2017-11-05",
+            "runtimeMinutes": 53
+          },
+          {
+            "episodeNumber": 3,
+            "title": "Coral Reefs",
+            "airDate": "2017-11-12",
+            "runtimeMinutes": 50
+          },
+          {
+            "episodeNumber": 4,
+            "title": "Big Blue",
+            "airDate": "2017-11-19",
+            "runtimeMinutes": 51
+          },
+          {
+            "episodeNumber": 5,
+            "title": "Green Seas",
+            "airDate": "2017-11-26",
+            "runtimeMinutes": 53
+          },
+          {
+            "episodeNumber": 6,
+            "title": "Coasts",
+            "airDate": "2017-12-03",
+            "runtimeMinutes": 50
+          },
+          {
+            "episodeNumber": 7,
+            "title": "Our Blue Planet",
+            "airDate": "2017-12-10",
+            "runtimeMinutes": 60
+          }
+        ]
+      }
+    ],
+    "lastAirDate": "2017-12-10"
+  }
+]

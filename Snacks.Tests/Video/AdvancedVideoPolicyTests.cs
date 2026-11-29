@@ -280,6 +280,49 @@ public sealed class AdvancedVideoPolicyTests
         }).Plan.ProfileName.Should().Be("Long source");
     }
 
+    [Fact]
+    public void A_mux_only_codec_tag_rule_matches_hev1_files_from_their_probe()
+    {
+        var options = new EncoderOptions
+        {
+            Format = "mp4",
+            AdvancedVideo = new AdvancedVideoOptions
+            {
+                Enabled = true,
+                Rules =
+                [
+                    new VideoRule
+                    {
+                        Name = "Retag hev1", Action = AdvancedVideoAction.MuxOnly,
+                        Conditions = [new VideoRuleCondition { Field = VideoRuleField.CodecTag, Operator = VideoRuleOperator.Is, Values = ["HEV1"] }],
+                    },
+                ],
+            },
+        };
+        VideoSourceFacts FromProbe(string tag) => VideoSourceFacts.From(
+            new Snacks.Tests.Fixtures.ProbeBuilder().Video(codec: "hevc", codecTag: tag).Build(), 1_000_000, 3000, 60);
+
+        VideoPolicyResolver.Resolve(options, null, null, FromProbe("hev1")).Plan.Action.Should().Be(AdvancedVideoAction.MuxOnly);
+        VideoPolicyResolver.Resolve(options, null, null, FromProbe("hvc1")).Plan.Action.Should().Be(AdvancedVideoAction.UseSimpleSettings);
+    }
+
+    [Fact]
+    public void Codec_tag_is_unknown_for_library_rows_and_untagged_containers()
+    {
+        var unknown = new VideoRuleCondition { Field = VideoRuleField.CodecTag, Operator = VideoRuleOperator.IsUnknown };
+        var hev1    = new VideoRuleCondition { Field = VideoRuleField.CodecTag, Operator = VideoRuleOperator.Is, Values = ["hev1"] };
+
+        // The library database stores no codec tag.
+        var row = VideoSourceFacts.From(new MediaFile { Codec = "hevc", Width = 1920, Height = 1080 });
+        VideoPolicyResolver.Matches(unknown, row).Should().BeTrue();
+        VideoPolicyResolver.Matches(hev1, row).Should().BeFalse();
+
+        // Matroska reports no tag ("[0][0][0][0]").
+        var mkv = VideoSourceFacts.From(new Snacks.Tests.Fixtures.ProbeBuilder().Video(codec: "hevc", codecTag: "[0][0][0][0]").Build(), 1, 1, 1);
+        mkv.CodecTag.Should().BeNull();
+        VideoPolicyResolver.Matches(unknown, mkv).Should().BeTrue();
+    }
+
     private static VideoSourceFacts Facts(string codec, int width = 1920, int height = 1080, long? bitrate = 6000) => new()
     {
         Codec = VideoSourceFacts.NormalizeCodec(codec),

@@ -2,6 +2,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Snacks.Controllers;
 using Snacks.Models;
+using Snacks.Models.Requests;
 using Xunit;
 
 namespace Snacks.Tests.Settings;
@@ -241,5 +242,94 @@ public sealed class PresenceAwareMigrationTests
         secondLoad.PreserveOriginalAudio.Should().Be(firstLoad.PreserveOriginalAudio);
         secondLoad.AudioOutputs.Should().BeEquivalentTo(firstLoad.AudioOutputs,
             cfg => cfg.WithoutStrictOrdering());
+    }
+
+
+    // =====================================================================
+    //  Queue and analyze requests — the "options" member follows the same
+    //  presence rule: legacy audio members count only when audioOutputs is
+    //  absent from the raw JSON.
+    // =====================================================================
+
+    /// <summary> The binder's settings (MVC: camelCase, case-insensitive). </summary>
+    private static readonly JsonSerializerOptions RequestOpts = new(JsonSerializerDefaults.Web);
+
+    private static EncoderOptions ResolveRequest(string body)
+    {
+        var request = JsonSerializer.Deserialize<ProcessFileRequest>(body, RequestOpts)!;
+        var raw     = RequestEncoderOptions.Member(JsonDocument.Parse(body).RootElement, "options");
+        return RequestEncoderOptions.Resolve(request.Options, raw,
+            () => throw new InvalidOperationException("the request carries options; saved settings must not be read"));
+    }
+
+    [Fact]
+    public void Request_legacy_audio_fields_become_audio_outputs_when_audio_outputs_is_absent()
+    {
+        var options = ResolveRequest("""
+            {"filePath":"/lib/a.mkv","options":{"codec":"h265","encoder":"hevc_videotoolbox",
+             "twoChannelAudio":true,"audioCodec":"aac","audioBitrateKbps":128}}
+            """);
+
+        options.PreserveOriginalAudio.Should().BeFalse();
+        options.AudioOutputs.Should().ContainSingle();
+        options.AudioOutputs[0].Codec.Should().Be("aac");
+        options.AudioOutputs[0].Layout.Should().Be("Stereo");
+        options.AudioOutputs[0].BitrateKbps.Should().Be(128);
+    }
+
+    [Theory]
+    [InlineData("""{"filePath":"/lib/a.mkv","options":{"audioCodec":"aac","twoChannelAudio":true,"audioOutputs":[]}}""")]
+    [InlineData("""{"filePath":"/lib/a.mkv","options":{"AudioCodec":"aac","TwoChannelAudio":true,"AudioOutputs":[],"PreserveOriginalAudio":true}}""")]
+    public void Request_audio_outputs_wins_over_legacy_fields_even_when_empty(string body)
+    {
+        var options = ResolveRequest(body);
+
+        options.AudioOutputs.Should().BeEmpty();
+        options.PreserveOriginalAudio.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Request_audio_outputs_list_is_used_as_given_next_to_legacy_fields()
+    {
+        var options = ResolveRequest("""
+            {"filePath":"/lib/a.mkv","options":{"audioCodec":"aac","twoChannelAudio":true,"preserveOriginalAudio":false,
+             "audioOutputs":[{"codec":"eac3","layout":"5.1","bitrateKbps":640}]}}
+            """);
+
+        options.AudioOutputs.Should().ContainSingle().Which.Codec.Should().Be("eac3");
+    }
+
+    [Fact]
+    public void Request_two_channel_audio_with_copy_codec_means_stereo_aac()
+    {
+        // 2.x behaviour: copy cannot downmix, so a stereo request re-encoded to AAC.
+        var options = ResolveRequest("""{"filePath":"/lib/a.mkv","options":{"twoChannelAudio":true,"audioBitrateKbps":160}}""");
+
+        options.PreserveOriginalAudio.Should().BeFalse();
+        options.AudioOutputs.Should().ContainSingle();
+        options.AudioOutputs[0].Codec.Should().Be("aac");
+        options.AudioOutputs[0].Layout.Should().Be("Stereo");
+        options.AudioOutputs[0].BitrateKbps.Should().Be(160);
+    }
+
+    [Fact]
+    public void Request_legacy_translation_keeps_an_explicit_preserve_original_audio()
+    {
+        var options = ResolveRequest("""{"filePath":"/lib/a.mkv","options":{"audioCodec":"aac","preserveOriginalAudio":true}}""");
+
+        options.PreserveOriginalAudio.Should().BeTrue();
+        options.AudioOutputs.Should().ContainSingle();
+        options.AudioOutputs[0].Codec.Should().Be("aac");
+        options.AudioOutputs[0].Layout.Should().Be("Source");
+    }
+
+    [Fact]
+    public void Request_without_audio_members_keeps_the_default_audio_shape()
+    {
+        var options = ResolveRequest("""{"filePath":"/lib/a.mkv","options":{"encoder":"libx265","targetBitrate":3000}}""");
+
+        options.PreserveOriginalAudio.Should().BeTrue();
+        options.AudioOutputs.Should().BeEmpty();
+        options.TargetBitrate.Should().Be(3000);
     }
 }

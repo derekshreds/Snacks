@@ -13,6 +13,8 @@ services:
       - ./data/logs:/app/work/logs
       # Persist settings and database across container updates
       - ./data/config:/app/work/config
+      # Server updates the container installs itself (Settings → System → Updates); kept across container recreation
+      - ./data/app:/app/work/app
     environment:
       - ASPNETCORE_ENVIRONMENT=Production
       - SNACKS_WORK_DIR=/app/work
@@ -40,6 +42,8 @@ services:
       # - SNACKS_SET_TargetBitrate=2500
       # - SNACKS_SCAN_Enabled=true
     # GPU passthrough is configured in docker-compose.gpu.yml (Linux NAS only)
+    # Optional media server (streams to the Snacks Player app; off by default):
+    # add docker-compose.media.yml.
     privileged: false
     restart: unless-stopped
     healthcheck:
@@ -49,7 +53,7 @@ services:
       retries: 3
       start_period: 40s
 
-    # For NVIDIA GPU support (uncomment if using NVIDIA GPU)
+    # For NVIDIA GPU support (uncomment if using NVIDIA GPU; amd64 and arm64). With several GPUs, all are used.
     # runtime: nvidia
     # environment:
     #   - NVIDIA_VISIBLE_DEVICES=all

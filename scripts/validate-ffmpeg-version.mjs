@@ -22,14 +22,19 @@ const run = (...args) => {
 
 const version = run('-version').split(/\r?\n/)[0].split(/\s+/)[2] ?? 'unknown';
 const match = version.match(/^n?(\d+)\.(\d+)(?:\.(\d+))?/);
+// Jellyfin's builds report "7.1.4-Jellyfin": every jellyfin-ffmpeg 7.1.4 package (7.1.4-1 and later, the floor
+// Snacks/Dockerfile names) carries Jellyfin's backport of the fix. The Linux desktop app bundles that same build
+// (electron-app/scripts/fetch-ffmpeg-linux.sh), on purpose the Docker image's FFmpeg rather than 8.1.
+const jellyfin = /-Jellyfin$/i.test(version);
 let patched = false;
 if (match) {
     const [major, minor, patch] = [Number(match[1]), Number(match[2]), Number(match[3] ?? 0)];
     patched = major > 8
         || (major === 8 && minor > 1)
         || (major === 8 && minor === 1 && patch >= 2)
-        || (major === 7 && minor === 1 && patch >= 5);
-    if (major !== 8) {
+        || (major === 7 && minor === 1 && patch >= 5)
+        || (jellyfin && major === 7 && minor === 1 && patch >= 4);
+    if (major !== 8 && !jellyfin) {
         console.warn(`WARNING: bundling FFmpeg ${version} — Snacks' desktop build is validated against FFmpeg 8.1.x.`);
     }
 }

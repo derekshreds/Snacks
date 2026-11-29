@@ -13,6 +13,7 @@
 
 import { escapeHtml }   from '../utils/dom.js';
 import { registerPage } from '../core/navigation.js';
+import { vendorOf }     from '../cluster/hardware-cards.js';
 
 // ---------------------------------------------------------------------------
 // Color palette (matches site.css CSS variables)
@@ -24,6 +25,7 @@ const DEVICE_COLORS = Object.freeze({
     intel:   '#0071c5',
     amd:     '#ed1c24',
     apple:   '#cbd5e1',
+    rockchip: '#f97316',
     cpu:     '#8b5cf6',
     unknown: '#6b7280',
 });
@@ -294,7 +296,7 @@ function renderDeviceUtil(container, devices) {
     const totalSeconds = devices.reduce((s, d) => s + (d.encodeSeconds || 0), 0) || 1;
 
     for (const d of devices) {
-        const color = DEVICE_COLORS[d.deviceId] || DEVICE_COLORS.unknown;
+        const color = DEVICE_COLORS[vendorOf(d.deviceId)] || DEVICE_COLORS.unknown;
         const pct = ((d.encodeSeconds || 0) / totalSeconds) * 100;
 
         const row = document.createElement('div');
@@ -432,7 +434,7 @@ function renderRecentTable(rows) {
         return;
     }
     tbody.innerHTML = rows.map(r => {
-        const color = DEVICE_COLORS[r.deviceId] || DEVICE_COLORS.unknown;
+        const color = DEVICE_COLORS[vendorOf(r.deviceId)] || DEVICE_COLORS.unknown;
         const codecBefore = (r.originalCodec || '?').toUpperCase();
         const codecAfter  = (r.encodedCodec  || '?').toUpperCase();
         const savedColor  = r.bytesSaved > 0 ? 'var(--success)' : 'var(--text-muted)';

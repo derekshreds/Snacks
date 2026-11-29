@@ -16,6 +16,7 @@ const FIELD_OPTIONS = [
     ['ResolutionClass', 'Resolution class'], ['BitrateKbps', 'Video bitrate (kb/s)'],
     ['FileSizeBytes', 'File size (bytes)'], ['DurationSeconds', 'Duration (seconds)'],
     ['PixelFormat', 'Pixel format'], ['BitDepth', 'Bit depth'], ['IsHdr', 'HDR'], ['Is4K', '4K'],
+    ['CodecTag', 'Codec tag (hev1, hvc1…)'],
 ];
 const OPERATOR_OPTIONS = [
     ['Is', 'is'], ['IsNot', 'is not'], ['In', 'is one of'], ['NotIn', 'is not one of'],
@@ -25,7 +26,7 @@ const OPERATOR_OPTIONS = [
 const TEXT_OPERATORS = new Set(['Is', 'IsNot', 'In', 'NotIn', 'IsKnown', 'IsUnknown']);
 const BOOLEAN_OPERATORS = new Set(['Is', 'IsNot', 'IsKnown', 'IsUnknown']);
 const BOOLEAN_FIELDS = new Set(['IsHdr', 'Is4K']);
-const TEXT_FIELDS = new Set(['Codec', 'ResolutionClass', 'PixelFormat']);
+const TEXT_FIELDS = new Set(['Codec', 'ResolutionClass', 'PixelFormat', 'CodecTag']);
 
 // ---------------------------------------------------------------------------
 // Plain-language rendering: the decision flow reads as sentences, so the
@@ -37,6 +38,7 @@ const FIELD_PHRASES = {
     ResolutionClass: 'the resolution class', BitrateKbps: 'the video bitrate',
     FileSizeBytes: 'the file size', DurationSeconds: 'the duration',
     PixelFormat: 'the pixel format', BitDepth: 'the bit depth',
+    CodecTag: 'the codec tag',
 };
 const OPERATOR_PHRASES = {
     Is: 'is', IsNot: 'is not', In: 'is one of', NotIn: 'is not one of',
@@ -141,6 +143,7 @@ const FAMILY_NOTES = {
     'vaapi': 'Linux GPU · fast, larger files',
     'amf': 'AMD GPU · fast, larger files',
     'videotoolbox': 'Apple GPU · fast, larger files',
+    'rkmpp': 'Rockchip VPU · fast, larger files (experimental)',
 };
 
 /** Annotated marks for the quality slider, keyed by adapter family. */
@@ -1267,6 +1270,7 @@ function sampleFacts() {
         // as a coded width above 1920); resolution-class matching remains based
         // on the smaller coded dimension.
         is4K: nullableBoolean('advancedVideoSample4K') ?? (width != null ? width > 1920 : null),
+        codecTag: nullableText('advancedVideoSampleCodecTag'),
     };
 }
 

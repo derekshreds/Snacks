@@ -151,7 +151,7 @@
                         <summary class="fw-semibold">Encoder &amp; performance</summary>
                         <div class="row g-2 mt-1">
                             <div class="col-md-4"><label class="form-label">Encoder selection</label><select class="form-select form-select-sm" id="advancedVideoEncoderSelection"><option value="Automatic">Automatic (recommended)</option><option value="Explicit">Exact encoder</option></select></div>
-                            <div class="col-md-4"><label class="form-label">Automatic hardware preference</label><select class="form-select form-select-sm" id="advancedVideoHardwarePreference"><option value="auto">Auto</option><option value="none">CPU / software</option><option value="nvidia">NVIDIA</option><option value="intel">Intel</option><option value="amd">AMD</option><option value="apple">Apple</option></select></div>
+                            <div class="col-md-4"><label class="form-label">Automatic hardware preference</label><select class="form-select form-select-sm" id="advancedVideoHardwarePreference"><option value="auto">Auto</option><option value="none">CPU / software</option><option value="nvidia">NVIDIA</option><option value="intel">Intel</option><option value="amd">AMD</option><option value="apple">Apple</option><option value="rockchip">Rockchip</option></select></div>
                             <div class="col-md-4"><label class="form-label">Exact encoder</label><select class="form-select form-select-sm" id="advancedVideoEncoder"><option value="">Choose an exact detected encoder…</option></select><div class="form-text" id="advancedVideoEncoderAvailability"></div></div>
                             <div class="col-md-3" data-advanced-rate="Bitrate"><label class="form-label">Min (optional)</label><input class="form-control form-control-sm" type="number" min="1" id="advancedVideoMinKbps"></div>
                             <div class="col-md-3" data-advanced-rate="Bitrate,Quality"><label class="form-label">Max (optional)</label><input class="form-control form-control-sm" type="number" min="1" id="advancedVideoMaxKbps"></div>
@@ -225,6 +225,9 @@
                 <div class="col-md-2"><label class="form-label">Bit depth</label><input class="form-control form-control-sm" type="number" min="1" id="advancedVideoSampleBitDepth" placeholder="unknown"></div>
                 <div class="col-md-2"><label class="form-label">HDR</label><select class="form-select form-select-sm" id="advancedVideoSampleHdr"><option value="">Unknown</option><option value="true">True</option><option value="false">False</option></select></div>
                 <div class="col-md-2"><label class="form-label">4K flag</label><select class="form-select form-select-sm" id="advancedVideoSample4K"><option value="">Derive from width</option><option value="true">True</option><option value="false">False</option></select></div>
+            </div>
+            <div class="row g-2 mt-1 align-items-end">
+                <div class="col-md-2"><label class="form-label">Codec tag</label><input class="form-control form-control-sm" id="advancedVideoSampleCodecTag" placeholder="unknown"></div>
             </div>
             <pre class="bg-dark text-light rounded p-2 mt-2 mb-0 small text-wrap" id="advancedVideoPreview">Select a recipe or enter sample facts to preview.</pre>
         </details>
