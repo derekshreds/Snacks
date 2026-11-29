@@ -90,6 +90,10 @@ async function main() {
 
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
+  // A signed Windows build reuses the exe electron-builder signed last time unless its key changes, and that key never
+  // includes app.asar (winPackager signAndEditResources looks for it under dist\, not dist\win-unpacked\). The reused exe
+  // carries the old asar's integrity hash, so with enableEmbeddedAsarIntegrityValidation it refuses to start.
+  env.ELECTRON_BUILDER_DISABLE_BUILD_CACHE = 'true';
   for (const args of [
     [path.join(root, 'scripts', 'prepare-assets.mjs')],
     [path.join(root, 'node_modules', 'electron-builder', 'cli.js'), `--${target}`, `--${arch}`, '--publish', 'never'],
