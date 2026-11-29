@@ -1,0 +1,490 @@
+using System.Collections.Concurrent;
+using Microsoft.EntityFrameworkCore;
+using Snacks.MediaServer.Accounts;
+using Snacks.MediaServer.Data;
+using Snacks.MediaServer.Playback.Encoders;
+using Snacks.MediaServer.Playback.Ffmpeg;
+
+namespace Snacks.MediaServer.Playback.Extras;
+
+/// <summary>
+///     A card <c>/home</c> may show a preview on: a movie with its default version, or a show with the season
+///     whose first regular episode the preview is cut from (the season of the profile's NextUp episode; 1 when unstarted or caught up).
+/// </summary>
+/// <param name="CardId"> The card's item (a movie or a show). </param>
+/// <param name="FileId"> A movie's default version. </param>
+/// <param name="Season"> A show's season. </param>
+public sealed record PreviewCard(int CardId, int? FileId, int? Season);
+
+/// <summary>
+///     The ready motion previews in memory: what <c>/home</c> reads without a statement — loaded once per enabled period
+///     from the database, then kept by the preview handler's ready and drop hooks. Each entry knows its version and, for an
+///     episode's preview, the episode's show, season and number (a show card's preview is its season's first ready one).
+/// </summary>
+public sealed class PreviewIndex
+{
+    /// <summary> One ready preview. </summary>
+    /// <param name="AssetId"> <c>MediaAsset.Id</c>. </param>
+    /// <param name="FileId"> The version it was cut from. </param>
+    /// <param name="UrlKey"> The asset's hex URL key. </param>
+    /// <param name="PosterKey"> Its poster's artwork key. </param>
+    /// <param name="ShowId"> An episode's show. </param>
+    /// <param name="Season"> An episode's season number. </param>
+    /// <param name="Episode"> An episode's number. </param>
+    public sealed record Entry(int AssetId, int FileId, string UrlKey, string? PosterKey, int? ShowId, int? Season, int? Episode);
+
+    private readonly object _gate = new();
+    private readonly Dictionary<int, Entry> _byAsset = new();
+    private readonly Dictionary<int, List<Entry>> _byFile = new();
+    private readonly Dictionary<(int Show, int Season), List<Entry>> _bySeason = new();
+    private readonly HashSet<int> _removed = new();
+    private int _period = -1;
+    private bool _loading;
+
+    /// <summary> Whether the index holds <paramref name="period"/>'s previews. </summary>
+    /// <param name="period"> <see cref="MediaJobService.Period"/>. </param>
+    public bool IsLoaded(int period)
+    {
+        lock (_gate) return _period == period && !_loading;
+    }
+
+    /// <summary> Starts loading <paramref name="period"/> (hooks meanwhile still apply: a removal is remembered, an addition kept). </summary>
+    /// <param name="period"> <see cref="MediaJobService.Period"/>. </param>
+    public void BeginLoad(int period)
+    {
+        lock (_gate)
+        {
+            if (_period != period)
+            {
+                _byAsset.Clear();
+                _byFile.Clear();
+                _bySeason.Clear();
+                _removed.Clear();
+            }
+            _period  = period;
+            _loading = true;
+        }
+    }
+
+    /// <summary> Ends a load with the database's ready previews (merged: never one removed meanwhile). </summary>
+    /// <param name="entries"> Every ready preview of the current generator. </param>
+    public void EndLoad(IEnumerable<Entry> entries)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        lock (_gate)
+        {
+            foreach (var entry in entries)
+                if (!_removed.Contains(entry.AssetId) && !_byAsset.ContainsKey(entry.AssetId)) AddLocked(entry);
+            _loading = false;
+        }
+    }
+
+    /// <summary> Gives up a load (it is tried again on the next request). </summary>
+    public void FailLoad()
+    {
+        lock (_gate)
+        {
+            _loading = false;
+            _period  = -1;
+        }
+    }
+
+    /// <summary> A preview became ready. </summary>
+    /// <param name="entry"> It. </param>
+    public void Add(Entry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        lock (_gate)
+        {
+            _removed.Remove(entry.AssetId);
+            RemoveLocked(entry.AssetId);
+            AddLocked(entry);
+        }
+    }
+
+    /// <summary> A preview was dropped (eviction, a changed version, a purge). </summary>
+    /// <param name="assetId"> <c>MediaAsset.Id</c>. </param>
+    public void Remove(int assetId)
+    {
+        lock (_gate)
+        {
+            RemoveLocked(assetId);
+            if (_removed.Count > 100_000) _removed.Clear();
+            _removed.Add(assetId);
+        }
+    }
+
+    private void AddLocked(Entry entry)
+    {
+        _byAsset[entry.AssetId] = entry;
+        if (!_byFile.TryGetValue(entry.FileId, out var files)) _byFile[entry.FileId] = files = [];
+        files.Add(entry);
+        if (entry is { ShowId: { } show, Season: { } season, Episode: >= 1 and <= 3 })
+        {
+            if (!_bySeason.TryGetValue((show, season), out var episodes)) _bySeason[(show, season)] = episodes = [];
+            episodes.Add(entry);
+        }
+    }
+
+    private void RemoveLocked(int assetId)
+    {
+        if (!_byAsset.Remove(assetId, out var entry)) return;
+        if (_byFile.TryGetValue(entry.FileId, out var files) && files.RemoveAll(e => e.AssetId == assetId) > 0 && files.Count == 0) _byFile.Remove(entry.FileId);
+        if (entry is { ShowId: { } show, Season: { } season } && _bySeason.TryGetValue((show, season), out var episodes)
+            && episodes.RemoveAll(e => e.AssetId == assetId) > 0 && episodes.Count == 0)
+            _bySeason.Remove((show, season));
+    }
+
+    /// <summary> The newest ready preview of a version. </summary>
+    /// <param name="fileId"> <c>LibraryFile.Id</c>. </param>
+    public Entry? ByFile(int fileId)
+    {
+        lock (_gate) return _byFile.TryGetValue(fileId, out var files) ? files.MaxBy(e => e.AssetId) : null;
+    }
+
+    /// <summary> A show's season's preview: its lowest-numbered regular episode (1–3) that has one. </summary>
+    /// <param name="showId"> The show. </param>
+    /// <param name="season"> The season number. </param>
+    public Entry? ByShowSeason(int showId, int season)
+    {
+        lock (_gate)
+            return _bySeason.TryGetValue((showId, season), out var episodes)
+                ? episodes.OrderBy(e => e.Episode).ThenByDescending(e => e.AssetId).First()
+                : null;
+    }
+
+    /// <summary> Ready previews held. </summary>
+    public int Count
+    {
+        get { lock (_gate) return _byAsset.Count; }
+    }
+}
+
+/// <summary> A ready preview handed to a card. </summary>
+/// <param name="Url"> <c>/api/media/v1/previews/{token}.mp4</c>. </param>
+/// <param name="PosterKey"> The artwork-store key of its first frame (the caller makes the artwork token URL), or null. </param>
+public sealed record PreviewRef(string Url, string? PosterKey);
+
+/// <summary>
+///     Motion previews for <c>/home</c> and the idle path:
+///     <list type="bullet">
+///         <item><see cref="ReadyAsync"/> — the ready previews of a page's cards from memory (<see cref="PreviewIndex"/>), only of
+///               versions in a library the profile may use; the cards without one are queued as
+///               <see cref="MediaJobPriority.HomeCandidate"/> — at most <see cref="HomeBudget"/> per page, each title at most once
+///               per <see cref="PreviewOptions.RequestWindow"/>, off the request (a page never waits for or starts an encode), and
+///               only for a file on disk long enough to have a window.</item>
+///         <item><see cref="NextAsync"/> (idle backfill) — movies and shows added in the last 14 days (<see cref="MediaJobPriority.Recent"/>),
+///               then, with <c>PreviewsBackfill</c>, the rest newest first; never once ready previews use 80 % of
+///               <c>PreviewCacheMaxGb</c> (no make–evict churn).</item>
+///     </list>
+///     Nothing happens while <c>PreviewsEnabled</c> is off (or the media server is off).
+/// </summary>
+public sealed class PreviewService : IMediaJobBackfill
+{
+    /// <summary> Cards of one <c>/home</c> response whose missing preview may be queued. </summary>
+    public const int HomeBudget = 12;
+
+    /// <summary> Titles added this recently are backfilled first (and also when <c>PreviewsBackfill</c> is off). </summary>
+    public static readonly TimeSpan RecentWindow = TimeSpan.FromDays(14);
+
+    /// <summary> Share of the cap above which the idle path asks for no more previews. </summary>
+    public const double BackfillCapShare = 0.8;
+
+    private readonly MediaJobService _jobs;
+    private readonly IDbContextFactory<MediaServerDbContext> _contexts;
+    private readonly MediaServerSettingsStore _settings;
+    private readonly PreviewOptions _options;
+    private readonly PlaybackEncoderRegistry? _encoders;
+    private readonly ILogger<PreviewService>? _logger;
+    private readonly PreviewIndex _index;
+    private readonly ConcurrentDictionary<int, DateTime> _asked = new();
+    private readonly ConcurrentDictionary<(int Show, int Season), DateTime> _askedSeasons = new();
+    private readonly SemaphoreSlim _resolver = new(1, 1);
+    private readonly SemaphoreSlim _loader = new(1, 1);
+    private readonly Func<DateTime> _clock;
+
+    /// <summary> Creates the service (DI). </summary>
+    /// <param name="jobs"> The background media-job service. </param>
+    /// <param name="contexts"> mediaserver.db. </param>
+    /// <param name="settings"> Settings (<c>PreviewsEnabled</c>, <c>PreviewsBackfill</c>, <c>PreviewCacheMaxGb</c>). </param>
+    /// <param name="options"> Tunables. </param>
+    /// <param name="index"> The ready previews in memory (kept by the preview handler's hooks). </param>
+    /// <param name="logger"> Logger. </param>
+    /// <param name="encoders"> Tone-mapper validation (whether an HDR source can have a preview); optional. </param>
+    public PreviewService(MediaJobService jobs, IDbContextFactory<MediaServerDbContext> contexts, MediaServerSettingsStore settings, PreviewOptions options,
+                          PreviewIndex index, ILogger<PreviewService>? logger = null, PlaybackEncoderRegistry? encoders = null)
+        : this(jobs, contexts, settings, options, index, logger, encoders, null) { }
+
+    internal PreviewService(MediaJobService jobs, IDbContextFactory<MediaServerDbContext> contexts, MediaServerSettingsStore settings, PreviewOptions options,
+                            PreviewIndex index, ILogger<PreviewService>? logger, PlaybackEncoderRegistry? encoders, Func<DateTime>? clock)
+    {
+        ArgumentNullException.ThrowIfNull(index);
+        _index    = index;
+        ArgumentNullException.ThrowIfNull(jobs);
+        ArgumentNullException.ThrowIfNull(contexts);
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(options);
+        _jobs     = jobs;
+        _contexts = contexts;
+        _settings = settings;
+        _options  = options;
+        _logger   = logger;
+        _encoders = encoders;
+        _clock    = clock ?? (() => DateTime.UtcNow);
+    }
+
+    /// <inheritdoc/>
+    public MediaAssetKind Kind => MediaAssetKind.Preview;
+
+    /// <summary> Whether previews are listed and made now (the setting, and the media-job service running). </summary>
+    public bool Enabled => !_options.Disabled && _settings.Current.PreviewsEnabled && _jobs.IsRunning;
+
+    /******************************************************************
+     *  /home
+     ******************************************************************/
+
+    /// <summary>
+    ///     The ready previews of a page's <paramref name="cards"/> (card id → preview), from memory (<see cref="PreviewIndex"/>: no
+    ///     statement; the index is loaded once per enabled period): a movie's of its default version, a show's of its season's first
+    ///     regular episode — and, for a profile limited to some libraries, only of a version in one it may use (one statement, only
+    ///     then). Cards without one are queued (<see cref="HomeBudget"/>, in page order; never waited for). Each preview handed out is
+    ///     touched (eviction is least recently used).
+    /// </summary>
+    /// <param name="db"> The request's context. </param>
+    /// <param name="principal"> The profile. </param>
+    /// <param name="cards"> The page's cards, in page order (featured first). </param>
+    /// <param name="cancellationToken"> Cancellation. </param>
+    public async Task<IReadOnlyDictionary<int, PreviewRef>> ReadyAsync(MediaServerDbContext db, PlayerPrincipal principal, IReadOnlyList<PreviewCard> cards,
+                                                                       CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        ArgumentNullException.ThrowIfNull(principal);
+        ArgumentNullException.ThrowIfNull(cards);
+        var result = new Dictionary<int, PreviewRef>();
+        if (cards.Count == 0 || !Enabled || principal.Policy is not { } policy) return result;         // no policy: fail closed, as PlayerPolicy does
+        if (!_index.IsLoaded(_jobs.Period)) await LoadAsync(db, cancellationToken).ConfigureAwait(false);
+
+        var found = new List<(PreviewCard Card, PreviewIndex.Entry Entry)>();
+        var missing = new List<PreviewCard>();
+        foreach (var card in cards)
+        {
+            var entry = card.FileId is { } file ? _index.ByFile(file) : card.Season is { } season ? _index.ByShowSeason(card.CardId, season) : null;
+            if (entry != null && TrickplayLayout.IsKey(entry.UrlKey)) found.Add((card, entry));
+            else missing.Add(card);
+        }
+        if (found.Count > 0 && !policy.AllLibraries)
+        {
+            // Library access applies to files: only a version in a library this profile may use.
+            var ids = found.Select(f => f.Entry.FileId).Distinct().ToArray();
+            var allowed = policy.LibraryIds.ToArray();
+            var usable = (await db.LibraryFileMembers.AsNoTracking().Where(m => ids.Contains(m.LibraryFileId) && allowed.Contains(m.LibraryId))
+                                  .Select(m => m.LibraryFileId).Distinct().ToListAsync(cancellationToken).ConfigureAwait(false)).ToHashSet();
+            found = found.Where(f => usable.Contains(f.Entry.FileId)).ToList();
+        }
+        foreach (var (card, entry) in found)
+        {
+            result[card.CardId] = new PreviewRef(PreviewGenerator.Url(entry.UrlKey), entry.PosterKey);
+            _jobs.Touch(entry.AssetId);
+        }
+        if (missing.Count > 0) Queue(missing);
+        return result;
+    }
+
+    /// <summary> Loads the index for this enabled period: every ready preview of the current generator with its episode's place (one statement). </summary>
+    private async Task LoadAsync(MediaServerDbContext db, CancellationToken cancellationToken)
+    {
+        await _loader.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var period = _jobs.Period;
+            if (_index.IsLoaded(period)) return;
+            _index.BeginLoad(period);
+            try
+            {
+                _index.EndLoad(await QueryAsync(db, null, cancellationToken).ConfigureAwait(false));
+            }
+            catch
+            {
+                _index.FailLoad();
+                throw;
+            }
+        }
+        finally
+        {
+            _loader.Release();
+        }
+    }
+
+    /// <summary> Ready previews of the current generator (all, or the one <paramref name="assetId"/>), each with its episode's show, season and number. </summary>
+    internal static async Task<List<PreviewIndex.Entry>> QueryAsync(MediaServerDbContext db, int? assetId, CancellationToken cancellationToken)
+    {
+        var generator = PreviewPlan.GeneratorVersion;
+        var assets = db.MediaAssets.AsNoTracking()
+                       .Where(a => a.Kind == MediaAssetKind.Preview && a.State == MediaAssetState.Ready && a.UrlKey != null && a.GeneratorVersion == generator);
+        if (assetId is { } id) assets = assets.Where(a => a.Id == id);
+        var rows = await (from a in assets
+                          join item in db.CatalogItems.AsNoTracking() on a.CatalogItemId equals (int?)item.Id into joined
+                          from e in joined.DefaultIfEmpty()
+                          select new
+                          {
+                              a.Id, a.LibraryFileId, a.UrlKey, a.ArtworkKey,
+                              Episode = e != null && e.Type == CatalogItemType.Episode, Show = e != null ? e.GrandparentId : null,
+                              Season = e != null ? e.ParentIndex : null, Number = e != null ? e.Index : null,
+                          })
+                         .ToListAsync(cancellationToken).ConfigureAwait(false);
+        return rows.Select(r => new PreviewIndex.Entry(r.Id, r.LibraryFileId, r.UrlKey!, r.ArtworkKey, r.Episode ? r.Show : null, r.Episode ? r.Season : null,
+                                                       r.Episode ? r.Number : null)).ToList();
+    }
+
+    /// <summary>
+    ///     Queues the first <see cref="HomeBudget"/> cards not asked for within the window, on one background resolver (a page while
+    ///     it runs adds nothing): a movie's default version, a show's season's first available regular episode's.
+    /// </summary>
+    private void Queue(List<PreviewCard> missing)
+    {
+        var now = _clock();
+        var batch = new List<PreviewCard>();
+        foreach (var card in missing)
+        {
+            if (batch.Count >= HomeBudget) break;
+            var at = card.FileId is { } file ? _asked.GetValueOrDefault(file) : _askedSeasons.GetValueOrDefault((card.CardId, card.Season ?? 1));
+            if (now - at < _options.RequestWindow) continue;
+            batch.Add(card);
+        }
+        if (batch.Count == 0 || !_resolver.Wait(0)) return;
+        if (_asked.Count > 50_000) _asked.Clear();
+        if (_askedSeasons.Count > 50_000) _askedSeasons.Clear();
+        foreach (var card in batch)
+            if (card.FileId is { } file) _asked[file] = now;
+            else _askedSeasons[(card.CardId, card.Season ?? 1)] = now;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await using var db = await _contexts.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false);
+                foreach (var card in batch)
+                {
+                    int itemId, fileId;
+                    if (card.FileId is { } file) (itemId, fileId) = (card.CardId, file);
+                    else
+                    {
+                        var season = card.Season ?? 1;
+                        var first = await db.CatalogItems.AsNoTracking()
+                                            .Where(e => e.Type == CatalogItemType.Episode && e.GrandparentId == card.CardId && e.ParentIndex == season && e.Index >= 1
+                                                        && e.IsAvailable && e.DefaultFileId != null)
+                                            .OrderBy(e => e.Index).ThenBy(e => e.Id).Select(e => new { e.Id, File = e.DefaultFileId!.Value })
+                                            .FirstOrDefaultAsync().ConfigureAwait(false);
+                        if (first == null) continue;
+                        (itemId, fileId) = (first.Id, first.File);
+                    }
+                    var row = await db.LibraryFiles.AsNoTracking().FirstOrDefaultAsync(f => f.Id == fileId && f.MissingSince == null).ConfigureAwait(false);
+                    if (row != null && RequestFor(row, itemId) is { } request)
+                        await _jobs.RequestAsync(request with { Priority = MediaJobPriority.HomeCandidate }, CancellationToken.None).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex) when (ex is DbUpdateException or InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
+            {
+                _logger?.LogDebug(ex, "Previews: queueing a page's previews failed");
+            }
+            finally
+            {
+                _resolver.Release();
+            }
+        });
+    }
+
+    /// <summary>
+    ///     The job request of <paramref name="file"/>'s preview, or null when it can have none: not on disk, or no window (too short,
+    ///     no picture, Dolby Vision profile 5) — and, when <paramref name="strict"/> (<c>/home</c>), HDR while this host's validation
+    ///     found no CPU tone mapper (the idle path asks anyway, so the job records the version as unavailable once).
+    /// </summary>
+    /// <param name="file"> The version. </param>
+    /// <param name="itemId"> The item it belongs to (the movie or the episode). </param>
+    /// <param name="strict"> Whether a request that would only end unavailable is left out. </param>
+    internal MediaJobRequest? RequestFor(LibraryFile file, int itemId, bool strict = true)
+    {
+        if (PreviewPlan.For(file) is not { } plan || !File.Exists(file.Path) || (strict && plan.ToneMap && !ToneMapPossible(file))) return null;
+        return new MediaJobRequest
+        {
+            Kind = MediaAssetKind.Preview, ContentKey = plan.ContentKey(file), LibraryFileId = file.Id, FileSize = file.Size, FileMtime = file.Mtime,
+            GeneratorVersion = PreviewPlan.GeneratorVersion, ParamsJson = plan.ToJson(), Units = PreviewGenerator.Units, Priority = MediaJobPriority.Backfill,
+            CatalogItemId = itemId,
+        };
+    }
+
+    /// <summary> Whether an HDR file can be tone-mapped on the CPU here (before the host's validation: the job decides). </summary>
+    private bool ToneMapPossible(LibraryFile file)
+    {
+        var results = _encoders?.ToneMapperResults;
+        if (results is not { Count: > 0 }) return true;
+        var hlg = file.HdrFormat == HdrFormat.Hlg || string.Equals(file.ColorTransfer, "arib-std-b67", StringComparison.OrdinalIgnoreCase);
+        var zscale = results.Where(r => r.Mapper == ToneMappers.Name(ToneMapper.Zscale) && r.Passed).ToList();
+        return zscale.Any(r => !r.Consumer.EndsWith("+hlg", StringComparison.Ordinal)) && (!hlg || zscale.Any(r => r.Consumer.EndsWith("+hlg", StringComparison.Ordinal)));
+    }
+
+    /******************************************************************
+     *  Idle backfill
+     ******************************************************************/
+
+    /// <summary> Shortest runtime that can hold a window without chapters (0.58 · D ≥ 20 s), for the idle path's statement. </summary>
+    internal const double MinimumSeconds = PreviewPlan.ClipSeconds / (PreviewPlan.EndFraction - PreviewPlan.SkipStartFraction);
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<MediaJobRequest>> NextAsync(MediaServerDbContext db, int max, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        if (!Enabled) return [];
+        var settings = _settings.Current;
+        var cap = (long)Math.Max(1, settings.PreviewCacheMaxGb) << 30;
+        var used = await db.MediaAssets.Where(a => a.Kind == MediaAssetKind.Preview && a.State == MediaAssetState.Ready).SumAsync(a => a.Bytes, cancellationToken)
+                           .ConfigureAwait(false);
+        if (used >= cap * BackfillCapShare) return [];
+        var recentSince = _clock() - RecentWindow;
+        var generator = PreviewPlan.GeneratorVersion;
+        var minimum = MinimumSeconds;
+        var skip = _ineligible.Keys.ToArray();
+        var take = Math.Max(1, max);
+        // A movie's default version; a show's S1 E1 (its first regular episode) — what a new or caught-up viewer's card shows.
+        var movieQuery = db.CatalogItems.AsNoTracking()
+            .Where(i => i.Type == CatalogItemType.Movie && i.IsAvailable && i.DefaultFileId != null && !skip.Contains(i.DefaultFileId.Value)
+                        && db.LibraryFiles.Any(f => f.Id == i.DefaultFileId && f.MissingSince == null && f.DurationSeconds >= minimum)
+                        && !db.MediaAssets.Any(a => a.Kind == MediaAssetKind.Preview && a.LibraryFileId == i.DefaultFileId && a.GeneratorVersion == generator));
+        if (!settings.PreviewsBackfill) movieQuery = movieQuery.Where(i => i.AddedAt >= recentSince);
+        var movies = await movieQuery.OrderByDescending(i => i.AddedAt).ThenByDescending(i => i.Id)
+                                     .Select(i => new Candidate(i.Id, i.DefaultFileId!.Value, i.AddedAt)).Take(take).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var showQuery = from show in db.CatalogItems.AsNoTracking()
+                        where show.Type == CatalogItemType.Show && show.IsAvailable && (settings.PreviewsBackfill || show.AddedAt >= recentSince)
+                        // (Scalar subqueries: an IQueryable held in a range variable cannot be projected.)
+                        let episodeId = db.CatalogItems.Where(e => e.Type == CatalogItemType.Episode && e.GrandparentId == show.Id && e.ParentIndex > 0
+                                                                   && e.IsAvailable && e.DefaultFileId != null)
+                                          .OrderBy(e => e.ParentIndex).ThenBy(e => e.Index).ThenBy(e => e.Id).Select(e => (int?)e.Id).FirstOrDefault()
+                        where episodeId != null
+                        let fileId = db.CatalogItems.Where(e => e.Id == episodeId).Select(e => e.DefaultFileId).FirstOrDefault()
+                        where fileId != null && !skip.Contains(fileId.Value)
+                              && db.LibraryFiles.Any(f => f.Id == fileId && f.MissingSince == null && f.DurationSeconds >= minimum)
+                              && !db.MediaAssets.Any(a => a.Kind == MediaAssetKind.Preview && a.LibraryFileId == fileId && a.GeneratorVersion == generator)
+                        orderby show.AddedAt descending, show.Id descending
+                        select new Candidate(episodeId!.Value, fileId!.Value, show.AddedAt);
+        var shows = await showQuery.Take(take).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var picked = movies.Concat(shows).OrderByDescending(c => c.AddedAt).Take(take).ToList();
+        if (picked.Count == 0) return [];
+        var ids = picked.Select(p => p.FileId).Distinct().ToArray();
+        var files = await db.LibraryFiles.AsNoTracking().Where(f => ids.Contains(f.Id)).ToDictionaryAsync(f => f.Id, cancellationToken).ConfigureAwait(false);
+        var requests = new List<MediaJobRequest>();
+        foreach (var candidate in picked)
+        {
+            // A version that cannot have a window (its chapters leave none) or is not on disk is skipped from now on (no row is made).
+            if (!files.TryGetValue(candidate.FileId, out var file) || RequestFor(file, candidate.ItemId, strict: false) is not { } request)
+            {
+                if (_ineligible.Count < 10_000) _ineligible[candidate.FileId] = 0;
+                continue;
+            }
+            requests.Add(request with { Priority = candidate.AddedAt >= recentSince ? MediaJobPriority.Recent : MediaJobPriority.Backfill });
+        }
+        return requests;
+    }
+
+    private readonly ConcurrentDictionary<int, byte> _ineligible = new();
+
+    private sealed record Candidate(int ItemId, int FileId, DateTime AddedAt);
+}

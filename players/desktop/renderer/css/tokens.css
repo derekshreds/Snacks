@@ -1,0 +1,353 @@
+/* ==========================================================================
+   Design tokens — the only place raw values live.
+   Everything else references these custom properties. Sizes are rem-based so
+   TV mode (html[data-tv]) scales the whole interface by changing the root size.
+   ========================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  /* ---- Root type size: steps up with the window so 1440p/4K never look tiny ---- */
+  font-size: 16px;
+
+  /* ---- Typography ---- */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI Variable Display",
+    "Segoe UI", system-ui, "Helvetica Neue", Arial, sans-serif;
+  --font-text: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui,
+    "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+
+  /* Scale (never below 12px at the 16px root). */
+  --fs-micro: 0.75rem;      /* 12  badges, kbd hints */
+  --fs-caption: 0.8125rem;  /* 13  meta lines, card subtitles */
+  --fs-body-sm: 0.875rem;   /* 14  secondary body */
+  --fs-body: 0.9375rem;     /* 15  body */
+  --fs-body-lg: 1.0625rem;  /* 17  overview text */
+  --fs-title-xs: 1rem;      /* 16  card titles */
+  --fs-title-sm: 1.1875rem; /* 19  shelf headings */
+  --fs-title: 1.5rem;       /* 24  section titles */
+  --fs-title-lg: 2rem;      /* 32  page titles */
+  --fs-display: 2.75rem;    /* 44  detail titles */
+  --fs-display-xl: clamp(2.75rem, 2rem + 2.6vw, 4.75rem); /* hero/onboarding titles */
+
+  --lh-tight: 1.08;
+  --lh-snug: 1.25;
+  --lh-body: 1.5;
+  --lh-relaxed: 1.6;
+
+  --tracking-display: -0.025em;
+  --tracking-title: -0.012em;
+  --tracking-body: -0.003em;
+  --tracking-caps: 0.08em;
+
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+  --fw-heavy: 800;
+
+  /* ---- Color: canvas and surfaces ---- */
+  --c-canvas: #07080c;              /* near-black with a cool tint */
+  --c-canvas-raised: #0d0f15;
+  --c-canvas-sunken: #040507;
+  --c-surface-1: rgb(255 255 255 / 0.045);
+  --c-surface-2: rgb(255 255 255 / 0.075);
+  --c-surface-3: rgb(255 255 255 / 0.11);
+  --c-surface-4: rgb(255 255 255 / 0.16);
+  --c-surface-solid: #14161e;
+  --c-surface-solid-2: #1b1e28;
+  --c-hairline: rgb(255 255 255 / 0.08);
+  --c-hairline-strong: rgb(255 255 255 / 0.14);
+
+  /* Text: all ≥ 4.5:1 on --c-canvas. */
+  --c-text: #f4f5f8;
+  --c-text-2: rgb(236 238 244 / 0.74);
+  --c-text-3: rgb(236 238 244 / 0.56);
+  --c-text-inverse: #0a0b10;
+
+  /* Brand accent: violet, used sparingly (progress fills, toggles on, menu checks, links, the mark) — never for focus. */
+  --c-accent: #8f7bff;
+  --c-accent-strong: #a593ff;
+  --c-accent-deep: #6a2bd9;
+  --c-accent-soft: rgb(143 123 255 / 0.18);
+  --c-accent-glow: rgb(143 123 255 / 0.45);
+
+  --c-success: #4ad991;
+  --c-warning: #ffc35a;
+  --c-danger: #ff6b6b;
+  --c-danger-soft: rgb(255 107 107 / 0.14);
+  --c-danger-text: #ff9a9a;       /* error copy on the canvas (≥ 4.5:1) */
+  --c-danger-text-soft: #ffb3b3;  /* on danger-soft surfaces */
+  --c-info: #6fb6ff;
+  --c-rating: #ffd166;            /* star rating glyph */
+
+  /* Interaction tints for the solid buttons. */
+  --c-primary-hover: #f1edff;
+  --c-accent-hover: #7b3cf0;
+
+  /* Progress */
+  --c-progress-track: rgb(255 255 255 / 0.22);
+  --c-progress-fill: var(--c-accent);
+
+  /* Ambient color (set per page from artwork.colors via the vars() directive). */
+  --ambient-bg: #1a1d2a;
+  --ambient-accent: var(--c-accent);
+
+  /* ---- Material: full-bleed art + gradient scrims + opaque elevated surfaces. No glass blur:
+     backdrop-filter is gone from the app (without it text keeps its LCD antialiasing on Windows). ---- */
+  --surface-e1: #0d0f15;          /* page bands */
+  --surface-e2: #14161e;          /* placeholders, fields */
+  --surface-e3: #1b1e28;          /* menus, popovers, sheets, player panels, dock, scrolled top bar */
+  --surface-e4: #232633;          /* tracks inside e3 */
+  --surface-popover: var(--surface-e3);
+  --shadow-popover: 0 24px 60px rgb(0 0 0 / 0.55), 0 8px 20px rgb(0 0 0 / 0.35);
+  --surface-edge: inset 0 1px 0 rgb(255 255 255 / 0.06);   /* lit top edge of an elevated surface (static) */
+
+  /* Scrims keep text over artwork ≥ 4.5:1. */
+  --scrim-bottom: linear-gradient(to top, rgb(7 8 12 / 1) 0%, rgb(7 8 12 / 0.85) 22%, rgb(7 8 12 / 0.35) 55%, rgb(7 8 12 / 0) 100%);
+  --scrim-left: linear-gradient(to right, rgb(7 8 12 / 0.92) 0%, rgb(7 8 12 / 0.7) 30%, rgb(7 8 12 / 0.15) 62%, rgb(7 8 12 / 0) 80%);
+  --scrim-top: linear-gradient(to bottom, rgb(7 8 12 / 0.7) 0%, rgb(7 8 12 / 0) 100%);
+  --scrim-card: linear-gradient(to top, rgb(0 0 0 / 0.78) 0%, rgb(0 0 0 / 0.25) 45%, rgb(0 0 0 / 0) 70%);
+
+  /* ---- Spacing (4px grid in rem so TV scales it) ---- */
+  --space-0: 0.125rem;  /* 2 */
+  --space-1: 0.25rem;   /* 4 */
+  --space-2: 0.5rem;    /* 8 */
+  --space-3: 0.75rem;   /* 12 */
+  --space-4: 1rem;      /* 16 */
+  --space-5: 1.25rem;   /* 20 */
+  --space-6: 1.5rem;    /* 24 */
+  --space-7: 2rem;      /* 32 */
+  --space-8: 2.5rem;    /* 40 */
+  --space-9: 3rem;      /* 48 */
+  --space-10: 4rem;     /* 64 */
+  --space-11: 5rem;     /* 80 */
+  --space-12: 6rem;     /* 96 */
+
+  --gutter: clamp(1.25rem, 5vw, 7.5rem);     /* consistent page side margins */
+  --row-gap: clamp(1rem, 0.9vw, 1.5rem);     /* gap between cards */
+  --section-gap: clamp(2rem, 3vw, 3.25rem);  /* gap between shelves */
+  --content-max: 2400px;
+
+  /* ---- Shape: radius never changes on focus ---- */
+  --r-1: 6px;   /* badges, small chips */
+  --r-2: 10px;  /* cards, tiles, buttons, fields, menu and settings rows */
+  --r-3: 16px;  /* menus, popovers, sheets, panels */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+  --radius-2xl: 28px;
+  --radius-pill: 999px;
+  --radius-card: 8px;
+
+  /* ---- Elevation ---- */
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4), 0 2px 8px rgb(0 0 0 / 0.25);
+  --shadow-2: 0 8px 24px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.3);
+  --shadow-3: 0 24px 60px rgb(0 0 0 / 0.55), 0 8px 20px rgb(0 0 0 / 0.35);
+  --shadow-hover: 0 22px 50px -12px rgb(0 0 0 / 0.75), 0 10px 22px -8px rgb(0 0 0 / 0.6);
+
+  /* ---- Focus language: the item itself shows it is current — tiles lift, buttons / tabs /
+     menu rows / keys / fields / player controls invert to a white platter, content rows brighten,
+     siblings recede. No outline rings anywhere (High-visibility focus and forced colours excepted). ---- */
+  --current-platter: #f4f5f8;                    /* inverted platter */
+  --on-current-platter: #0a0b10;                 /* text and icons on it (17.9:1) */
+  --platter-rest: rgb(255 255 255 / 0.12);       /* resting button / chip / key fill (opaque look, no blur) */
+  --platter-rest-primary: rgb(255 255 255 / 0.22);  /* under the primary's light platter (and its yield state) */
+  --primary-rest-opacity: 0.86;                  /* the primary's white platter at rest: light grey, dark label */
+  --primary-lift-scale: 1.04;                    /* the primary's platter when current (the label never scales) */
+  --platter-selected: rgb(255 255 255 / 0.14);   /* selected but not current: the route tab, a season */
+  --row-current: rgb(255 255 255 / 0.10);        /* content rows (episodes, tracks, settings rows) */
+  --lift-rest-scale: 0.94;                       /* cards in grids and shelves rest smaller; current = 1 */
+  --lift-rest-scale-rail: 0.92;                  /* Home rail tiles */
+  --lift-rest-scale-avatar: 0.9;                 /* profile tiles, top-bar avatar */
+  --lift-y: -4px;
+  --recede-opacity: 0.75;                        /* siblings of the current item (art only) */
+  --recede-idle-opacity: 0.6;                    /* Home settle: the active row's other tiles deepen */
+  --lift-shadow: 0 18px 40px -12px rgb(0 0 0 / 0.7), 0 8px 16px -8px rgb(0 0 0 / 0.5);  /* static, faded by opacity */
+  --lift-edge: inset 0 1px 0 rgb(255 255 255 / 0.22);                                   /* static, faded by opacity */
+  --platter-rest-scale-tv: 0.94;                 /* TV buttons: the platter pseudo-element scales, the label never does */
+  --danger-on-platter: #b3261e;                  /* destructive menu row when current (≥ 5.5:1 on white) */
+
+  /* ---- Motion (mirrored in js/core/motion.js). No overshoot anywhere. ---- */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);    /* focus-in, entrances, settles */
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);         /* short exits */
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1); /* crossfades, colour, drift */
+  --ease-slide: cubic-bezier(0.25, 1, 0.5, 1);   /* platters, sliding highlights */
+  --t-focus-in: 140ms;
+  --t-focus-out: 180ms;
+  --t-press-in: 80ms;
+  --t-press-out: 140ms;
+  --t-slide: 200ms;
+  --t-label: 100ms;                              /* the one or two labels a focus change recolours */
+  --t-label-delay: 60ms;                         /* a label turns dark once the platter has arrived */
+  --t-text-in: 140ms;
+  --t-text-out: 90ms;
+  --t-panel-in: 160ms;
+  --t-panel-out: 120ms;
+  --t-sheet: 220ms;
+  --t-route-out: 120ms;
+  --t-route-in: 220ms;
+  --t-image: 180ms;
+  --t-art: 400ms;                                /* artwork crossfade (Now Playing backdrop on a track change) */
+  --t-toggle: 160ms;
+  --t-chrome-in: 200ms;
+  --t-chrome-out: 300ms;
+  --hover-reveal-delay: 400ms;
+
+  /* ---- Icon and control geometry: even CSS px per root step, so boxes land on whole device
+     pixels at DPR 1, 1.5 and 2 (text stays rem-based). Strokes are non-scaling, in CSS px. ---- */
+  --icon-inline: 16px;
+  --icon-ui: 20px;
+  --icon-player: 24px;
+  --icon-player-primary: 32px;
+  --control-h-sm: 32px;
+  --control-h: 40px;
+  --control-h-lg: 48px;
+  --player-btn: 44px;
+  --player-btn-primary: 56px;
+  /* Up Next card (player.css): a 16:9 still whose width is a multiple of 32 px, even paddings and gaps, per step. */
+  --upnext-art-w: 256px; --upnext-body-w: 320px; --upnext-gap: 20px; --upnext-pad: 16px; --upnext-pad-end: 20px;
+  --brand-mark: 28px;     /* the owner's hand-made mark (assets/snacks-mark.png, 256 px) in the top bar, always downscaled */
+  --icon-stroke-sm: 2px;  /* icons ≤ 26 CSS px */
+  --icon-stroke-lg: 3px;  /* icons ≥ 28 CSS px (DPR 1; 1.5 and 2 below) */
+  --gutter-px: round(var(--gutter), 2px);
+
+  /* ---- Chrome metrics (read by js/core/focus.js for focus scrolling) ---- */
+  --topbar-h: 4.25rem;
+  --banner-h: 0px;
+  --banner-bottom-h: 0px; /* an open status banner above the dock (components/banner.js) */
+  --dock-h: 0px;          /* the music dock sets this on <html> while visible */
+  --safe-top: env(safe-area-inset-top, 0px);
+
+  /* ---- Card geometry ---- */
+  --poster-ratio: 2 / 3;
+  --landscape-ratio: 16 / 9;
+  --square-ratio: 1 / 1;
+  --poster-min: 9.5rem;     /* grid min column width */
+  --square-min: 10rem;
+  --landscape-min: 17rem;
+
+  /* Cards per shelf row at the current width (container queries refine these). */
+  --shelf-posters: 7;
+  --shelf-landscape: 4;
+  --shelf-squares: 7;
+
+  /* ---- Stacking ---- */
+  --z-base: 0;
+  --z-raised: 2;
+  --z-sticky: 40;
+  --z-topbar: 50;
+  --z-dock: 60;
+  --z-search: 100;
+  --z-overlay: 200;
+  --z-player: 300;
+  --z-player-overlay: 320;
+  --z-modal: 400; /* credential prompts (PIN pad) above the player */
+  --z-toast: 1000;
+}
+
+/* Window-size steps for the root type size (1280 → 3840), with the matching even-px icon/control steps. */
+@media (min-width: 1800px) {
+  :root {
+    font-size: 17px;
+    --icon-inline: 18px; --icon-ui: 22px; --icon-player: 26px; --icon-player-primary: 34px;
+    --control-h-sm: 34px; --control-h: 42px; --control-h-lg: 52px; --player-btn: 48px; --player-btn-primary: 60px;
+    --brand-mark: 30px;
+    --upnext-art-w: 256px; --upnext-body-w: 340px; --upnext-gap: 20px; --upnext-pad: 16px; --upnext-pad-end: 20px;
+  }
+}
+@media (min-width: 2400px) {
+  :root {
+    font-size: 19px;
+    --icon-inline: 20px; --icon-ui: 24px; --icon-player: 28px; --icon-player-primary: 38px;
+    --control-h-sm: 38px; --control-h: 48px; --control-h-lg: 56px; --player-btn: 52px; --player-btn-primary: 68px;
+    --brand-mark: 34px;
+    --upnext-art-w: 288px; --upnext-body-w: 380px; --upnext-gap: 24px; --upnext-pad: 20px; --upnext-pad-end: 24px;
+  }
+}
+@media (min-width: 3200px) {
+  :root {
+    font-size: 24px;
+    --icon-inline: 24px; --icon-ui: 30px; --icon-player: 36px; --icon-player-primary: 48px;
+    --control-h-sm: 48px; --control-h: 60px; --control-h-lg: 72px; --player-btn: 66px; --player-btn-primary: 84px;
+    --brand-mark: 42px;
+    --upnext-art-w: 352px; --upnext-body-w: 480px; --upnext-gap: 32px; --upnext-pad: 24px; --upnext-pad-end: 32px;
+  }
+}
+/* Stroke widths that land on whole device pixels: ≥ 28 CSS px icons get 4 (DPR 1.5) / 5 (DPR 2) device px. */
+@media (resolution: 1.5dppx) { :root { --icon-stroke-lg: 2.6667px; } }
+@media (resolution: 2dppx) { :root { --icon-stroke-lg: 2.5px; } }
+@media (max-width: 900px) { :root { --shelf-posters: 4; --shelf-landscape: 2; --shelf-squares: 4; } }
+@media (min-width: 901px) and (max-width: 1279px) { :root { --shelf-posters: 5; --shelf-landscape: 3; --shelf-squares: 5; } }
+@media (min-width: 1280px) and (max-width: 1599px) { :root { --shelf-posters: 6; --shelf-landscape: 3.4; --shelf-squares: 6; } }
+@media (min-width: 2400px) { :root { --shelf-posters: 8; --shelf-landscape: 5; --shelf-squares: 8; } }
+
+/* ---- TV mode: ×1.35 type scale (root size), the same focus language a step larger, opaque chrome ---- */
+:root[data-tv] {
+  font-size: 21.6px; /* 16 × 1.35 */
+  --lift-y: -6px;
+  --r-1: 8px;
+  --r-2: 12px;
+  --r-3: 20px;
+  --gutter: clamp(2rem, 5vw, 7.5rem);
+  --shelf-posters: 6;
+  --shelf-landscape: 3.4;
+  --shelf-squares: 6;
+  --icon-inline: 22px; --icon-ui: 28px; --icon-player: 32px; --icon-player-primary: 44px;
+  --control-h-sm: 44px; --control-h: 56px; --control-h-lg: 64px; --player-btn: 60px; --player-btn-primary: 76px;
+  --brand-mark: 38px;
+  --upnext-art-w: 320px; --upnext-body-w: 432px; --upnext-gap: 24px; --upnext-pad: 20px; --upnext-pad-end: 24px;
+}
+@media (min-width: 1800px) {
+  :root[data-tv] {
+    font-size: 23px;
+    --icon-inline: 24px; --icon-ui: 28px; --icon-player: 34px; --icon-player-primary: 46px;
+    --control-h-sm: 46px; --control-h: 58px; --control-h-lg: 68px; --player-btn: 64px; --player-btn-primary: 80px;
+    --brand-mark: 40px;
+    --upnext-art-w: 352px; --upnext-body-w: 460px; --upnext-gap: 28px; --upnext-pad: 20px; --upnext-pad-end: 28px;
+  }
+}
+@media (min-width: 2400px) {
+  :root[data-tv] {
+    font-size: 25.6px;
+    --icon-inline: 26px; --icon-ui: 32px; --icon-player: 38px; --icon-player-primary: 52px;
+    --control-h-sm: 52px; --control-h: 64px; --control-h-lg: 76px; --player-btn: 72px; --player-btn-primary: 88px;
+    --brand-mark: 44px;
+    --upnext-art-w: 384px; --upnext-body-w: 512px; --upnext-gap: 32px; --upnext-pad: 24px; --upnext-pad-end: 32px;
+  }
+}
+@media (min-width: 3200px) {
+  :root[data-tv] {
+    font-size: 32.4px;
+    --icon-inline: 32px; --icon-ui: 40px; --icon-player: 48px; --icon-player-primary: 64px;
+    --control-h-sm: 64px; --control-h: 80px; --control-h-lg: 96px; --player-btn: 88px; --player-btn-primary: 112px;
+    --brand-mark: 56px;
+    --upnext-art-w: 480px; --upnext-body-w: 648px; --upnext-gap: 40px; --upnext-pad: 32px; --upnext-pad-end: 40px;
+  }
+}
+/* 720p-class TVs (1280/1366 wide): ×1.35 of 16px would leave four posters per row and a two-line filter bar. */
+@media (max-width: 1366px) { :root[data-tv] { font-size: 18px; --shelf-posters: 5; --shelf-landscape: 3; } }
+
+/* ---- Reduced motion: OS preference or the Settings toggle (html[data-motion="reduced"] is
+   the one flag; base.css and the components drop transform motion entirely, not just shorten it).
+   --hover-reveal-delay stays: it is hover intent, not motion (a card's actions wait for it, so a quick
+   click on a poster's lower edge opens the title). */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --lift-rest-scale: 1;
+    --lift-rest-scale-rail: 1;
+    --lift-rest-scale-avatar: 1;
+    --lift-y: 0px;
+    --platter-rest-scale-tv: 1;
+  }
+}
+:root[data-reduce-motion],
+:root[data-motion="reduced"] {
+  --lift-rest-scale: 1;
+  --lift-rest-scale-rail: 1;
+  --lift-rest-scale-avatar: 1;
+  --lift-y: 0px;
+  --platter-rest-scale-tv: 1;
+}

@@ -1,4 +1,5 @@
 using Snacks.Models;
+using Snacks.Services.Hardware;
 
 namespace Snacks.Services.Routing;
 
@@ -28,8 +29,11 @@ public sealed class VideoJobRouter : IJobKindRouter
         // jobs map to "none". HardwareDevicePath resolves the local /dev render
         // node so jobs land on the right adapter on hybrid laptops where the
         // discrete GPU may claim renderD128 and the iGPU sits on renderD129.
-        options.HardwareAcceleration = deviceId == "cpu" ? "none" : deviceId;
+        // The id is one of this worker's cards (ClusterNodeJobService resolved it): the job
+        // runs on the card's vendor and carries the card for its node, index and driver.
+        options.HardwareAcceleration = deviceId == "cpu" ? "none" : HardwareCards.VendorOf(deviceId);
         options.HardwareDevicePath   = deviceId == "cpu" ? null : devicePathResolver(deviceId);
+        options.HardwareCardId       = HardwareCards.IsCardId(deviceId) ? deviceId : null;
     }
 
     public int ScoreSlot(ClusterNode node, HardwareDevice device, WorkItem item, EncoderOptions options, ScoreContext ctx)
@@ -73,6 +77,13 @@ public sealed class VideoJobRouter : IJobKindRouter
         if (!device.SupportedCodecs.Any(c => c.Equals(codecKey, StringComparison.OrdinalIgnoreCase)))
             return -50;
 
+        // An HDR source with tone mapping off keeps its HDR only off an 8-bit-only device
+        // (Rockchip MPP): such a device counts as unable to encode it, so CPU can take it.
+        // A pinned exact encoder is the user's choice and is never held back by it.
+        bool sourceIsHdr = item.SourceIsHdr || (item.Probe != null && FfprobeService.IsHdr(item.Probe));
+        bool KeepsHdr(HardwareDevice d) => HardwareCards.KeepsSourceDynamicRange(d, sourceIsHdr, options.TonemapHdrToSdr);
+        if (string.IsNullOrWhiteSpace(exactEncoder) && !KeepsHdr(device)) return -50;
+
         // CPU is reserved for explicit "Software" jobs and for "auto" jobs on
         // nodes with no usable hardware encoder for the requested codec. Under
         // "auto" with hardware that can do the codec, or any specific-vendor
@@ -86,7 +97,8 @@ public sealed class VideoJobRouter : IJobKindRouter
         bool nodeHasUsableHardware = caps.Devices?.Any(d =>
             d.DeviceId != "cpu"
             && ctx.IsDeviceEnabled(node, d.DeviceId)
-            && d.SupportedCodecs.Any(c => c.Equals(codecKey, StringComparison.OrdinalIgnoreCase))) == true;
+            && d.SupportedCodecs.Any(c => c.Equals(codecKey, StringComparison.OrdinalIgnoreCase))
+            && KeepsHdr(d)) == true;
         // For an explicit vendor pick, is that vendor's device present, enabled, and
         // codec-capable on this node? When it isn't (absent, or present-but-incapable
         // like AV1 on a pre-RDNA3 Radeon) CPU is allowed as a software fallback so the
@@ -94,24 +106,25 @@ public sealed class VideoJobRouter : IJobKindRouter
         // selectedVendorCanEncode on the local path.
         bool selectedVendorUsable = caps.Devices?.Any(d =>
             d.DeviceId != "cpu"
-            && string.Equals(d.DeviceId, hw, StringComparison.OrdinalIgnoreCase)
+            && HardwareCards.MatchesPreference(d.DeviceId, hw)
             && ctx.IsDeviceEnabled(node, d.DeviceId)
-            && d.SupportedCodecs.Any(c => c.Equals(codecKey, StringComparison.OrdinalIgnoreCase))) == true;
+            && d.SupportedCodecs.Any(c => c.Equals(codecKey, StringComparison.OrdinalIgnoreCase))
+            && KeepsHdr(d)) == true;
 
         if (string.IsNullOrWhiteSpace(exactEncoder))
         {
             if (hw == "none" && !isCpu) return -50;                                          // software-only ⇒ CPU only
             if (hw != "none" && hw != "auto" && isCpu && selectedVendorUsable) return -50;   // specific vendor (usable) ⇒ never CPU; otherwise CPU is the software fallback
             if (hw == "auto" && isCpu && nodeHasUsableHardware) return -50;                  // auto + usable HW ⇒ never CPU
-            if (hw != "none" && !isCpu && !string.Equals(device.DeviceId, hw, StringComparison.OrdinalIgnoreCase)
-                && hw != "auto") return -50;                                                 // specific vendor ⇒ wrong family
+            if (hw != "none" && !isCpu && !HardwareCards.MatchesPreference(device.DeviceId, hw)
+                && hw != "auto") return -50;                                                 // specific vendor (or card) ⇒ wrong family
         }
 
         int score = 1;
         if (!string.IsNullOrWhiteSpace(exactEncoder))                                       score += 20;
         else if (hw == "none")                                                             score += 6;
         else if (hw == "auto")                                                             score += isCpu ? 5 : 8;
-        else if (string.Equals(device.DeviceId, hw, StringComparison.OrdinalIgnoreCase))   score += 12;
+        else if (HardwareCards.MatchesPreference(device.DeviceId, hw))                     score += 12;
 
         // Spread load: lightly prefer slots on devices with more headroom so a
         // node with two free NVENC slots takes the next two jobs before we start

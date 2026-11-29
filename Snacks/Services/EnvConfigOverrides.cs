@@ -14,6 +14,7 @@ namespace Snacks.Services;
 ///         <item><c>SNACKS_SET_&lt;Prop&gt;</c> → settings.json (<see cref="Models.EncoderOptions"/>), nested via <c>__</c> (e.g. <c>SNACKS_SET_Music__BitrateKbps</c>)</item>
 ///         <item><c>SNACKS_SCAN_&lt;Prop&gt;</c> → autoscan.json (<see cref="Models.AutoScanConfig"/>)</item>
 ///         <item><c>SNACKS_INTEG_&lt;Section&gt;__&lt;Prop&gt;</c> → integrations.json (<see cref="Models.IntegrationConfig"/>)</item>
+///         <item><c>SNACKS_MEDIA_&lt;Prop&gt;</c> → mediaserver.json (the optional media server's settings, e.g. <c>SNACKS_MEDIA_Enabled=true</c>)</item>
 ///     </list>
 ///     Segments match CLR property names case-insensitively. Scalars parse per type
 ///     (bools accept true/false/1/0/yes/no/on/off; enums by name); string lists accept
@@ -25,8 +26,9 @@ public static class EnvConfigOverrides
     public const string SettingsPrefix     = "SNACKS_SET_";
     public const string AutoScanPrefix     = "SNACKS_SCAN_";
     public const string IntegrationsPrefix = "SNACKS_INTEG_";
+    public const string MediaServerPrefix  = "SNACKS_MEDIA_";
 
-    private static readonly string[] AllPrefixes = { SettingsPrefix, AutoScanPrefix, IntegrationsPrefix };
+    private static readonly string[] AllPrefixes = { SettingsPrefix, AutoScanPrefix, IntegrationsPrefix, MediaServerPrefix };
 
     /// <summary>
     ///     Properties that must never be env-driven, as lowercase dotted CLR paths per prefix.
@@ -38,12 +40,14 @@ public static class EnvConfigOverrides
         [SettingsPrefix]     = new() { "hardwaredevicepath" },
         [AutoScanPrefix]     = new() { "lastscantime", "lastscannewfiles", "queuepaused" },
         [IntegrationsPrefix] = new(),
+        [MediaServerPrefix]  = new(),
     };
 
     private static readonly object _sync = new();
     private static IReadOnlyDictionary<string, string>? _envForTesting;
     private static Dictionary<string, string>? _snapshot;
     private static readonly Dictionary<(string Prefix, Type Type), List<Entry>> _planCache = new();
+    private static readonly Dictionary<(string Prefix, Type Type), List<(string CamelPath, string Variable, string RawValue, string Error)>> _rejectedCache = new();
     private static readonly HashSet<string> _warned = new();
 
     /// <summary> One resolved, parse-validated override: the property chain plus the raw env value. </summary>
@@ -82,6 +86,28 @@ public static class EnvConfigOverrides
     /// </summary>
     public static IReadOnlyList<string> LockedPaths(string prefix, Type modelType)
         => GetPlan(prefix, modelType).Select(e => e.CamelPath).ToList();
+
+    /// <summary>
+    ///     The validly-overridden properties of <paramref name="modelType"/> with the variable that sets each (its
+    ///     name as the environment spells it) and its raw value — so a value the model then refuses can be reported by its variable.
+    /// </summary>
+    public static IReadOnlyList<(string CamelPath, string Variable, string RawValue)> LockedVariables(string prefix, Type modelType)
+        => GetPlan(prefix, modelType).Select(e => (e.CamelPath, e.EnvName, e.RawValue)).ToList();
+
+    /// <summary>
+    ///     The variables of <paramref name="prefix"/> that name a property of <paramref name="modelType"/> but whose
+    ///     value cannot be read as that property's type (a number that is not one, a switch that is not true/false, …) — skipped as ever (not
+    ///     applied, not locked: the file's value stays in effect), reported here so a settings page can name them. Not part of
+    ///     <see cref="LockedPaths"/>, <see cref="LockedVariables"/>, <see cref="Apply{T}"/> or the save-time restore.
+    /// </summary>
+    public static IReadOnlyList<(string CamelPath, string Variable, string RawValue, string Error)> RejectedVariables(string prefix, Type modelType)
+    {
+        lock (_sync)
+        {
+            GetPlan(prefix, modelType);
+            return _rejectedCache.TryGetValue((prefix, modelType), out var rejected) ? rejected.ToList() : new List<(string CamelPath, string Variable, string RawValue, string Error)>();
+        }
+    }
 
     /// <summary>
     ///     Removes env-locked keys (case-insensitive, nested) from an incoming save payload
@@ -128,6 +154,7 @@ public static class EnvConfigOverrides
             _envForTesting = env;
             _snapshot      = null;
             _planCache.Clear();
+            _rejectedCache.Clear();
             _warned.Clear();
         }
     }
@@ -144,6 +171,7 @@ public static class EnvConfigOverrides
             if (_planCache.TryGetValue((prefix, modelType), out var cached)) return cached;
 
             var plan = new List<Entry>();
+            var rejected = new List<(string CamelPath, string Variable, string RawValue, string Error)>();
             foreach (var (name, raw) in Snapshot())
             {
                 if (!name.StartsWith(prefix, StringComparison.Ordinal)) continue;
@@ -167,6 +195,7 @@ public static class EnvConfigOverrides
                 if (!TryConvert(chain[^1], raw, out _, out var error))
                 {
                     WarnOnce(name, $"cannot parse '{raw}' as {chain[^1].PropertyType.Name}: {error}");
+                    rejected.Add((string.Join(".", chain.Select(p => JsonNamingPolicy.CamelCase.ConvertName(p.Name))), name, raw, ExpectedOf(chain[^1])));
                     continue;
                 }
 
@@ -180,6 +209,7 @@ public static class EnvConfigOverrides
             }
 
             _planCache[(prefix, modelType)] = plan;
+            _rejectedCache[(prefix, modelType)] = rejected;
             return plan;
         }
     }
@@ -306,6 +336,18 @@ public static class EnvConfigOverrides
             error = ex.Message;
             return false;
         }
+    }
+
+    /// <summary> What a value of <paramref name="leaf"/> must look like, for a message. </summary>
+    private static string ExpectedOf(PropertyInfo leaf)
+    {
+        var type = Nullable.GetUnderlyingType(leaf.PropertyType) ?? leaf.PropertyType;
+        if (type == typeof(bool)) return "must be true or false (1/0, yes/no, on/off)";
+        if (type.IsEnum) return $"must be one of {string.Join(", ", Enum.GetNames(type))}";
+        if (type == typeof(int) || type == typeof(long)) return "must be a whole number";
+        if (type == typeof(double) || type == typeof(float) || type == typeof(decimal)) return "must be a number";
+        if (type == typeof(DateTime)) return "must be a date and time";
+        return "must be a valid JSON value";
     }
 
     /******************************************************************

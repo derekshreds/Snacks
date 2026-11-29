@@ -1,0 +1,32 @@
+@* Release check and automatic updates. On a worker the master owns both switches: updates-panel.js shows
+   "Managed by the master (…)" in their place. *@
+<div class="row g-4">
+    <div class="col-md-6">
+        <div class="encoder-panel rounded">
+            <h6 class="fw-bold mb-3"><i class="fas fa-circle-arrow-up me-2 text-primary"></i>Updates</h6>
+
+            <div class="small text-muted mb-3" id="updatesVersionLine">Snacks</div>
+
+            <div id="updatesManaged" class="alert alert-info small mb-3" style="display:none;">
+                <i class="fas fa-network-wired me-2"></i><strong id="updatesManagedBy">Managed by the master</strong>
+                <div class="mt-1" id="updatesManagedDetail"></div>
+            </div>
+
+            <div id="updatesSwitches">
+                <div class="form-check form-switch mb-3">
+                    <input class="form-check-input" type="checkbox" id="updatesCheckEnabled">
+                    <label class="form-check-label" for="updatesCheckEnabled">Check for new Snacks releases</label>
+                    <div class="form-text ms-4" id="updatesCheckHint">Asks GitHub for the latest release at most every 12 hours. Sends nothing that identifies you or this machine.</div>
+                </div>
+
+                <div class="form-check form-switch mb-2">
+                    <input class="form-check-input" type="checkbox" id="updatesAutoUpdate">
+                    <label class="form-check-label" for="updatesAutoUpdate">Install updates automatically</label>
+                    <div class="form-text ms-4" id="updatesAutoUpdateHint">The desktop app downloads updates in the background and never restarts while a transcode is running.</div>
+                </div>
+            </div>
+
+            <span class="small text-success" id="updatesSaveStatus" style="display:none;"><i class="fas fa-check me-1"></i>Saved</span>
+        </div>
+    </div>
+</div>

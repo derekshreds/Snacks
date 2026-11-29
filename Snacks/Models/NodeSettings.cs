@@ -56,6 +56,13 @@ public sealed class NodeSettings
     ///     that don't have the shared mount. Null = inherit cluster default.
     /// </summary>
     public bool? DisableSharedStorage { get; set; }
+
+    /// <summary>
+    ///     Whether the node runs playback chunks for the master's media server. Set by the master and pushed to the node
+    ///     with the cluster state it polls; null = the node's own <c>acceptPlaybackChunks</c> (as before the master managed it).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? AcceptPlaybackChunks { get; set; }
 }
 
 /// <summary>
@@ -91,10 +98,21 @@ public sealed class DeviceConcurrencySetting
     public bool Enabled { get; set; } = true;
 
     /// <summary>
-    ///     Slot capacity override. When <see langword="null"/>, the master uses
+    ///     Slot capacity override ("Library jobs", <c>B</c>). When <see langword="null"/>, the master uses
     ///     the device's reported <see cref="HardwareDevice.DefaultConcurrency"/>.
     /// </summary>
     public int? MaxConcurrency { get; set; }
+
+    /// <summary>
+    ///     "Max encodes" (<c>T</c>, 1–64): library jobs and stream chunks together never exceed it. Null = the device's
+    ///     hardware session limit when one is known, else one more than its library jobs (at least its streams).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? MaxEncodes { get; set; }
+
+    /// <summary> "Streams" (<c>P</c>, 0–32): playback chunks at once. Null = the node's own setting, else 3 (cpu 1). </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? Streams { get; set; }
 }
 
 /// <summary>

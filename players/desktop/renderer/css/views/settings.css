@@ -1,0 +1,135 @@
+/* ==========================================================================
+   Settings (views/settings.js).
+   Every control takes a shared recipe: the nav's sliding platter, rows that brighten while their
+   control is current, selects and buttons on the platter, toggles, segmented platters.
+   ========================================================================== */
+
+.settings .page-header { margin-bottom: var(--space-7); }
+.settings-layout {
+  display: grid;
+  grid-template-columns: 13rem minmax(0, 52rem);
+  gap: var(--space-10);
+  align-items: start;
+}
+.settings-nav {
+  position: sticky;
+  top: calc(var(--topbar-h) + var(--space-6));
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+/* Settings nav: one sliding platter (core/platter.js) — white with a dark label on the
+   current item, grey on the active section while focus is in the content. No fill or ring of its own. */
+.settings-nav-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--control-h);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--r-2);
+  color: var(--c-text-2);
+  font-weight: var(--fw-semibold);
+  font-size: var(--fs-body);
+  text-align: left;
+}
+.settings-nav-item .icon { width: var(--icon-inline); height: var(--icon-inline); color: inherit; opacity: 0.75; }
+.settings-nav-item[data-focus-entry]:not([data-current]) { color: var(--c-text); }
+.settings-nav-item[data-current] .icon { opacity: 1; }
+
+.settings-content { min-width: 0; }
+.settings-section {
+  margin-bottom: var(--space-10);
+  scroll-margin-top: calc(var(--topbar-h) + var(--banner-h) + var(--space-6));
+}
+.settings-heading {
+  font-size: var(--fs-title);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--tracking-title);
+  margin-bottom: var(--space-4);
+}
+.settings-subheading {
+  margin: var(--space-7) 0 var(--space-3);
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+  color: var(--c-text-3);
+}
+
+/* The profile card carries the profile's own colour (set by settings.js), the light of its tile on "Who's
+   watching?" — clamped like the Home footlight, never the brand violet. */
+.settings-profile {
+  --profile-light: oklch(from var(--profile-color, #8a8fa3) clamp(0.62, l, 0.78) clamp(0.06, c, 0.17) h);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-5);
+  padding: var(--space-5) var(--space-6);
+  border-radius: var(--radius-lg);
+  background:
+    radial-gradient(120% 140% at 0% 0%, rgb(from var(--profile-light) r g b / 0.16), transparent 60%),
+    var(--c-surface-1);
+  border: 1px solid var(--c-hairline);
+}
+/* Whole CSS px per root step, so the circle's edge lands on whole device pixels. */
+.settings-profile .avatar { --avatar-size: calc(var(--control-h-lg) + 16px); font-size: calc(var(--control-h-lg) * 0.5); }
+.settings-profile-text { flex: 1; min-width: 12rem; }
+.settings-profile-name { font-size: var(--fs-title-sm); font-weight: var(--fw-bold); }
+.settings-profile-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+
+.list-row .switch, .list-row .select-button, .list-row .segmented { flex: none; }
+/* One width for every select in the Settings rows (widths that followed their labels gave the control
+   column ragged left edges): ~240 px at 1920, whole even px per root step; a longer label ellipsizes. */
+.list-row .select-button { width: round(14rem, 2px); min-width: 0; }
+.list-row .select-button > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list-row > .icon { color: var(--c-text-3); }
+
+/* Subtitle preview: a soft "scene" with a sample line styled like the player renders it. */
+.subtitle-preview {
+  --sub-size: 1.35rem;
+  position: relative;
+  height: 9rem;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: var(--space-5);
+  background:
+    radial-gradient(60% 90% at 25% 30%, rgb(255 166 82 / 0.55), transparent 70%),
+    radial-gradient(50% 80% at 80% 60%, rgb(64 120 220 / 0.55), transparent 70%),
+    linear-gradient(160deg, #3a2a3f, #12161f);
+  border-bottom: 1px solid var(--c-hairline);
+}
+.subtitle-preview span {
+  font-family: var(--font-text);
+  font-size: var(--sub-size);
+  font-weight: var(--fw-semibold);
+  line-height: 1.3;
+  color: #fff;
+  text-align: center;
+  padding: 0.1em 0.35em;
+  border-radius: var(--radius-xs);
+  transition: background-color var(--t-slide) var(--ease-out);
+}
+.subtitle-preview[data-size="small"] { --sub-size: 1.05rem; }
+.subtitle-preview[data-size="large"] { --sub-size: 1.7rem; }
+.subtitle-preview[data-size="xlarge"] { --sub-size: 2.1rem; }
+.subtitle-preview[data-background="shadow"] span { text-shadow: 0 0 4px rgb(0 0 0 / 0.95), 0 2px 6px rgb(0 0 0 / 0.9); }
+.subtitle-preview[data-background="box"] span { background: rgb(0 0 0 / 0.72); }
+.subtitle-preview[data-background="none"] span { text-shadow: 0 0 1px rgb(0 0 0 / 0.9); }
+
+.shortcut-keys { display: inline-flex; gap: var(--space-1); flex-wrap: wrap; justify-content: flex-end; }
+.shortcuts .list-row { min-height: 3rem; }
+
+.settings-mark { width: 40px; height: 40px; border-radius: 24%; }
+.settings-credit { flex-direction: column; align-items: flex-start; gap: var(--space-3); padding-block: var(--space-5); }
+.tmdb-logo { height: 1.1rem; width: auto; }
+
+@media (max-width: 1099px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-6); }
+  .settings-nav {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}

@@ -81,6 +81,16 @@ public sealed class EncoderOptions
     public string? VideoLevel { get; set; }
 
     /// <summary>
+    ///     "Tag HEVC as hvc1 for Apple devices". With an MP4 output, an HEVC source whose sample entry
+    ///     is <c>hev1</c> (Apple players show no picture) is queued for a retag-only mux pass
+    ///     (<c>-c copy -tag:v hvc1</c>) even when nothing else is pending; the video is never re-encoded
+    ///     for it. Decided when a file is probed (scan, Process Item, Process Directory): the library
+    ///     database does not store the tag, so an existing library is retagged by running Process
+    ///     Directory on it. Off by default.
+    /// </summary>
+    public bool TagHevcAsHvc1 { get; set; } = false;
+
+    /// <summary>
     ///     Optional advanced policy/profile layer. Disabled by default so existing
     ///     installations retain the legacy Simple behavior until explicitly enabled.
     /// </summary>
@@ -131,6 +141,21 @@ public sealed class EncoderOptions
     /// </summary>
     public List<AudioOutputProfile> AudioOutputs { get; set; } = new();
 
+    /// <summary>
+    ///     A source track whose codec and layout match an <see cref="AudioOutputs"/> entry is copied, not
+    ///     re-encoded, at any bitrate. When <see langword="true"/>, a matching track whose KNOWN bitrate is
+    ///     above the output's bitrate (plus 5%) is re-encoded to it instead; a track of unknown bitrate (most
+    ///     Matroska files without <c>BPS</c> tags) is still copied. Off by default.
+    /// </summary>
+    public bool ReencodeMatchingAudioAboveBitrate { get; set; } = false;
+
+    /// <summary>
+    ///     AAC profiles a matching AAC source track may have to be copied (e.g. <c>["LC"]</c>, optionally
+    ///     <c>"HE-AAC"</c>, <c>"HE-AACv2"</c>). Empty (default) copies any AAC; a track whose profile is
+    ///     known and not listed is re-encoded.
+    /// </summary>
+    public List<string> CopyAacProfiles { get; set; } = new();
+
     /******************************************************************
      *  Encoding Mode
      ******************************************************************/
@@ -161,6 +186,26 @@ public sealed class EncoderOptions
 
     /// <summary> Sidecar subtitle container format (e.g. "srt", "ass"). </summary>
     public string SidecarSubtitleFormat { get; set; } = "srt";
+
+    /// <summary>
+    ///     When <see langword="true"/>, sidecar extraction writes one file per language: the best track,
+    ///     preferring full over forced, non-SDH over SDH, the default track, text over image, then the
+    ///     larger track. <see langword="false"/> (default) writes every kept track (<c>.eng.srt</c>, <c>.eng.2.srt</c>, …).
+    /// </summary>
+    public bool SidecarBestTrackPerLanguage { get; set; } = false;
+
+    /// <summary>
+    ///     Language tag in sidecar file names: <c>"ThreeLetter"</c> (default, <c>Movie.eng.srt</c>) or
+    ///     <c>"TwoLetter"</c> (<c>Movie.en.srt</c>).
+    /// </summary>
+    public string SidecarLanguageTag { get; set; } = "ThreeLetter";
+
+    /// <summary>
+    ///     When <see langword="true"/>, a language that already has a sidecar subtitle beside the source
+    ///     (or beside a kept <c>[snacks]</c> output) is not extracted again, and a file whose only subtitle
+    ///     work would be those sidecars is not queued for it.
+    /// </summary>
+    public bool SkipExistingSidecars { get; set; } = false;
 
     /// <summary> When <see langword="true"/>, image-based subtitle tracks are OCR-converted to SRT. </summary>
     public bool ConvertImageSubtitlesToSrt { get; set; } = false;
@@ -238,6 +283,33 @@ public sealed class EncoderOptions
     public int SkipPercentAboveTarget { get; set; } = 20;
 
     /// <summary>
+    ///     Output sanity guard, checked before any output replaces or joins its source (every job
+    ///     type, local and cluster): the output's duration must be within 0.5% of the source's, or
+    ///     2 seconds for short files. An output that fails is deleted, the original is kept, and the
+    ///     job fails with the reason. An output whose duration cannot be read fails. When the source's
+    ///     duration cannot be read, the durations are not compared and the job log says so. A shorter
+    ///     output whose missing tail is black/blank in the source still passes, as the encode-time
+    ///     truncation check allows.
+    /// </summary>
+    public bool CheckOutputDuration { get; set; } = true;
+
+    /// <summary>
+    ///     When <see langword="true"/>, the output sanity guard also rejects an output smaller than
+    ///     <see cref="MinOutputSizePercent"/> or larger than <see cref="MaxOutputSizePercent"/> of the
+    ///     source's size. Off by default.
+    /// </summary>
+    public bool CheckOutputSize { get; set; } = false;
+
+    /// <summary> Smallest accepted output size, as a percent of the source, when <see cref="CheckOutputSize"/> is on. </summary>
+    public int MinOutputSizePercent { get; set; } = 5;
+
+    /// <summary>
+    ///     Largest accepted output size, as a percent of the source, when <see cref="CheckOutputSize"/> is on.
+    ///     The default 101% lets a retag-only remux through.
+    /// </summary>
+    public int MaxOutputSizePercent { get; set; } = 101;
+
+    /// <summary>
     ///     Number of days to retain per-job FFmpeg log files in <c>{workdir}/logs/</c>.
     ///     <c>0</c> disables the sweep (keep forever). The Serilog rolling app log
     ///     (<c>snacks-*.log</c>) is unaffected — it has its own 7-day / 10MB cap.
@@ -265,8 +337,8 @@ public sealed class EncoderOptions
     public string? EncodeDirectory { get; set; }
 
     /// <summary>
-    ///     Hardware acceleration mode: "auto", "intel", "amd", "nvidia", "apple", or "none"
-    ///     (the values the UI writes). Legacy aliases ("nvenc", "vaapi", "qsv", "amf") are
+    ///     Hardware acceleration mode: "auto", "intel", "amd", "nvidia", "apple", "rockchip", or "none"
+    ///     (the values the UI writes). Legacy aliases ("nvenc", "vaapi", "qsv", "amf", "rkmpp") are
     ///     normalized in the setter so every load path is covered — headless and cluster
     ///     nodes deserialize settings.json without ever running the browser form, and an
     ///     unmapped alias falls through the encoder switches to silent software encoding.
@@ -281,6 +353,7 @@ public sealed class EncoderOptions
             "nvenc" or "cuda" => "nvidia",
             "qsv"             => "intel",
             "amf"             => "amd",
+            "rkmpp"           => "rockchip",
             "vaapi"           => "auto",
             null or ""        => "auto",
             var v             => v,
@@ -298,6 +371,15 @@ public sealed class EncoderOptions
     ///     is per-dispatch ephemeral state.
     /// </summary>
     public string? HardwareDevicePath { get; set; }
+
+    /// <summary>
+    ///     The detected card (<see cref="HardwareDevice.DeviceId"/>, e.g. <c>nvidia:1</c>) this job
+    ///     runs on, set where the job is pinned to a device. Commands read the card's node, index and
+    ///     VAAPI driver from it. Per-dispatch state of this machine: never serialised, so a worker
+    ///     always pins its own card.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? HardwareCardId { get; set; }
 
     /******************************************************************
      *  Music (audio-only files)
@@ -332,6 +414,7 @@ public sealed class EncoderOptions
         FfmpegQualityPreset        = FfmpegQualityPreset,
         VideoProfile               = VideoProfile,
         VideoLevel                 = VideoLevel,
+        TagHevcAsHvc1              = TagHevcAsHvc1,
         AdvancedVideo              = AdvancedVideo?.Clone() ?? new AdvancedVideoOptions(),
         TwoChannelAudio            = TwoChannelAudio,
         AudioLanguagesToKeep       = new List<string>(AudioLanguagesToKeep),
@@ -341,11 +424,16 @@ public sealed class EncoderOptions
         AudioBitrateKbps           = AudioBitrateKbps,
         PreserveOriginalAudio      = PreserveOriginalAudio,
         AudioOutputs               = AudioOutputs.Select(p => p.Clone()).ToList(),
+        ReencodeMatchingAudioAboveBitrate = ReencodeMatchingAudioAboveBitrate,
+        CopyAacProfiles            = new List<string>(CopyAacProfiles ?? new()),
         EncodingMode               = EncodingMode,
         MuxStreams                 = MuxStreams,
         SubtitleLanguagesToKeep    = new List<string>(SubtitleLanguagesToKeep),
         ExtractSubtitlesToSidecar  = ExtractSubtitlesToSidecar,
         SidecarSubtitleFormat      = SidecarSubtitleFormat,
+        SidecarBestTrackPerLanguage = SidecarBestTrackPerLanguage,
+        SidecarLanguageTag         = SidecarLanguageTag,
+        SkipExistingSidecars       = SkipExistingSidecars,
         ConvertImageSubtitlesToSrt = ConvertImageSubtitlesToSrt,
         PassThroughImageSubtitlesMkv = PassThroughImageSubtitlesMkv,
         ExcludeSdhSubtitles        = ExcludeSdhSubtitles,
@@ -359,6 +447,10 @@ public sealed class EncoderOptions
         DeleteOriginalFile         = DeleteOriginalFile,
         RetryOnFail                = RetryOnFail,
         SkipPercentAboveTarget     = SkipPercentAboveTarget,
+        CheckOutputDuration        = CheckOutputDuration,
+        CheckOutputSize            = CheckOutputSize,
+        MinOutputSizePercent       = MinOutputSizePercent,
+        MaxOutputSizePercent       = MaxOutputSizePercent,
         EncodingLogRetentionDays   = EncodingLogRetentionDays,
         VerifyFilesPerDay          = VerifyFilesPerDay,
         QueueNewestFirst           = QueueNewestFirst,
@@ -366,6 +458,7 @@ public sealed class EncoderOptions
         EncodeDirectory            = EncodeDirectory,
         HardwareAcceleration       = HardwareAcceleration,
         HardwareDevicePath         = HardwareDevicePath,
+        HardwareCardId             = HardwareCardId,
         Music                      = Music.Clone(),
     };
 

@@ -15,7 +15,8 @@ require jq curl ffmpeg dotnet sqlite3
 
 COUNT="${COUNT:-300}"
 MAX_RESTART_S="${MAX_RESTART_S:-15}"
-PORT=6811
+PORT="${PORT:-6811}"
+require_free_ports "$PORT"
 
 RUN="$(new_run_dir 03-restart)"
 LIB="$RUN/library"

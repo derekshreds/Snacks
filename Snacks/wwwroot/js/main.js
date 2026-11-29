@@ -63,6 +63,10 @@ import { initAdvancedPanel,      loadAdvancedPanel }      from './settings/panel
 import { initNodeSyncPanel,      loadNodeSyncPanel }      from './settings/panels/node-sync-panel.js';
 import { initSchedulingPanel,    loadSchedulingPanel }    from './settings/panels/scheduling-panel.js';
 import { initNetworkingPanel }                             from './settings/panels/networking-panel.js';
+import { initUpdatesPanel,       loadUpdatesPanel }       from './settings/panels/updates-panel.js';
+import { UpdateNotice }                                   from './core/update-notice.js';
+import { initMediaServerLoader, refreshMediaServerPanel,
+         onMediaServerStateChanged }                       from './media-server/loader.js';
 
 // Side-effect import: dashboard.js calls `registerPage('dashboard', ...)` at
 // module load time so the navigation shell finds it when the user lands on
@@ -70,6 +74,7 @@ import { initNetworkingPanel }                             from './settings/pane
 import './dashboard/dashboard.js';
 import './cluster-logs/cluster-logs.js';
 import './health/library-health.js';
+// The optional media server's pages and Settings pane load on demand (media-server/loader.js).
 
 
 // ---------------------------------------------------------------------------
@@ -110,6 +115,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Leaf components first.
     const logViewer    = new LogViewer();
     const pauseControl = new PauseControl();
+    const updateNotice = new UpdateNotice();
 
     // AutoScanPanel and OverrideDialog form a small cycle — the override
     // dialog reads the panel's last-loaded config and calls back on save,
@@ -169,6 +175,8 @@ document.addEventListener('DOMContentLoaded', () => {
     initNodeSyncPanel();
     initSchedulingPanel();
     initNetworkingPanel();
+    initUpdatesPanel();
+    initMediaServerLoader();
     initPresets();
     initAdvancedVideoEditor({
         readEncoderOptions: () => getEncoderOptions('settings', false),
@@ -179,6 +187,7 @@ document.addEventListener('DOMContentLoaded', () => {
     restoreEncoderOptions('settings');
     autoScan.load();
     clusterDashboard.load();
+    updateNotice.start();
 
 
     // 5. Settings modal shell.
@@ -208,10 +217,17 @@ document.addEventListener('DOMContentLoaded', () => {
             loadNodeSyncPanel();
         }
 
+        // Update status (versions, the master managing a worker) can change at any time.
+        loadUpdatesPanel();
+
         // Scheduling panel reloads on every open so newly-joined nodes (and
         // any out-of-band schedule changes broadcast via SignalR) are
         // reflected without requiring a full page refresh.
         loadSchedulingPanel();
+
+        // Media Server status (state, storage, database) changes independently
+        // of the form — refresh it on every open as well (once its pane loaded).
+        refreshMediaServerPanel();
     });
 
     // Closing the settings modal also closes the per-node override dialog,
@@ -230,6 +246,7 @@ document.addEventListener('DOMContentLoaded', () => {
         'autoScan', 'exclusion', 'auth', 'cluster', 'manualNode',
         'notif', 'newNotif', 'plex', 'jellyfin', 'sonarr', 'radarr',
         'tvdb', 'tmdb', 'settingsNet', 'settingsScheduling', 'preset', 'advancedVideo',
+        'mediaServer', 'updates',
     ];
     const isMainSettingsField = (e) =>
         !NON_ENCODER_ID_PREFIXES.some((p) => e.target.id.startsWith(p))
@@ -285,13 +302,29 @@ document.addEventListener('DOMContentLoaded', () => {
     const sidecarToggle = document.getElementById('settingsExtractSubtitlesToSidecar');
     const sidecarWrap   = document.getElementById('settingsSidecarFormatWrapper');
     const sidecarSelect = document.getElementById('settingsSidecarSubtitleFormat');
+    const sidecarOptions = document.getElementById('settingsSidecarOptionsWrapper');
     const syncSidecar = () => {
         const enabled = !!sidecarToggle?.checked;
         if (sidecarSelect) sidecarSelect.disabled = !enabled;
         if (sidecarWrap)   sidecarWrap.style.opacity = enabled ? '' : '0.55';
+        sidecarOptions?.querySelectorAll('input, select').forEach(el => { el.disabled = !enabled; });
+        if (sidecarOptions) sidecarOptions.style.opacity = enabled ? '' : '0.55';
     };
     sidecarToggle?.addEventListener('change', syncSidecar);
     setTimeout(syncSidecar, 200);
+
+    // Output size range: dimmed and disabled until "Check Output Size" is on.
+    const sizeCheckToggle = document.getElementById('settingsCheckOutputSize');
+    const sizeRange       = document.getElementById('settingsOutputSizeRangeWrapper');
+    const syncSizeRange = () => {
+        const enabled = !!sizeCheckToggle?.checked;
+        sizeRange?.querySelectorAll('input').forEach(el => { el.disabled = !enabled; });
+        if (sizeRange) sizeRange.style.opacity = enabled ? '' : '0.55';
+    };
+    sizeCheckToggle?.addEventListener('change', syncSizeRange);
+    setTimeout(syncSizeRange, 200);
+    // The saved settings arrive asynchronously; re-sync when the settings open.
+    document.getElementById('openSettingsBtn')?.addEventListener('click', () => { syncSidecar(); syncSizeRange(); });
 
     // WebM forces AV1 + Opus server-side; lock the codec select so the UI
     // doesn't claim H.265 while the encoder actually produces AV1.
@@ -395,6 +428,32 @@ document.addEventListener('DOMContentLoaded', () => {
     signalR.on('ClusterConfigChanged', (config) => clusterDashboard.onClusterConfigChanged(config));
     signalR.on('ClusterNodePaused',    (paused) => pauseControl.setFromRemote(paused));
     signalR.on('NodeSettingsChanged',  (config) => clusterDashboard.onNodeSettingsChanged?.(config));
+    signalR.on('ClusterVersionsChanged', ()     => clusterDashboard.onVersionsChanged());
+
+    // Optional media server toggled (here, in another tab, or by a cluster role
+    // change): follow it in the nav menu, the Settings tab and the overview page.
+    signalR.on('MediaServerStateChanged', (change) => {
+        onMediaServerStateChanged(change);
+        window.dispatchEvent(new CustomEvent('snacks:media-server-state', { detail: change }));
+    });
+
+    // Live library activity (scan progress, probing, catalog changes) for the
+    // Media Server → Libraries page; throttled per library on the server.
+    signalR.on('MediaServerLibraryStatus', (status) => {
+        window.dispatchEvent(new CustomEvent('snacks:media-server-library', { detail: status }));
+    });
+
+    // Live matcher progress (matching, waiting, paused) for the Media Server →
+    // Catalog & matching page; coalesced on the server.
+    signalR.on('MediaServerCatalogStatus', (status) => {
+        window.dispatchEvent(new CustomEvent('snacks:media-server-catalog', { detail: status }));
+    });
+
+    // Playback sessions started or ended (counts only) for the Media Server →
+    // Now playing and History pages; coalesced on the server.
+    signalR.on('MediaServerPlaybackStatus', (status) => {
+        window.dispatchEvent(new CustomEvent('snacks:media-server-playback', { detail: status }));
+    });
 
     // Dashboard listens for these via window events dispatched from main.js so
     // its module doesn't need to know about the SignalR client directly. This

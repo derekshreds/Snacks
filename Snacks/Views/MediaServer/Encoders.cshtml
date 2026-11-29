@@ -1,0 +1,101 @@
+@{
+    ViewData["Title"] = "Encoders";
+    ViewData["Page"]  = "media-server-encoders";
+    Layout = "~/Views/Shared/_Layout.cshtml";
+}
+
+@*
+    Media Server → Encoders (optional module). Rendered by wwwroot/js/media-server/encoders.js from
+    GET /api/media-server/encoders; "Re-test" is POST /api/media-server/encoders/retest (then the page polls every 2 s while
+    tests run, only while visible). Every id starts with "mediaServer" (main.js NON_ENCODER_ID_PREFIXES keeps the settings
+    auto-save away from it).
+         *@
+<div class="media-server-page ms-encoders-page">
+
+    <div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
+        <div>
+            <h3 class="mb-0"><i class="fas fa-microchip me-2 text-primary"></i>Encoders</h3>
+            <small class="text-muted">How this server encodes for players: which encoders passed their self-test, which HDR tone mappers work, and how fast each one is.</small>
+        </div>
+        <div class="d-flex gap-2">
+            <button id="mediaServerEncodersRefreshBtn" class="btn btn-sm btn-outline-secondary" title="Refresh"><i class="fas fa-arrows-rotate"></i><span class="d-none d-sm-inline ms-1">Refresh</span></button>
+            <button id="mediaServerEncodersRetestBtn" class="btn btn-sm btn-primary"><i class="fas fa-vial me-1"></i>Re-test</button>
+        </div>
+    </div>
+
+    <div id="mediaServerEncodersError" class="alert alert-danger small d-none" role="alert"></div>
+
+    <div id="mediaServerEncodersOff" class="card d-none">
+        <div class="card-body text-center py-5 px-3">
+            <div class="ms-libraries-empty-icon mb-3"><i class="fas fa-power-off"></i></div>
+            <h5 class="mb-2">The media server is off</h5>
+            <p class="text-muted mb-0">Turn it on under Settings &rarr; Media Server; its encoders are tested when it starts.</p>
+        </div>
+    </div>
+
+    <div id="mediaServerEncodersLoading" class="text-center text-muted py-5">
+        <div class="spinner-border spinner-border-sm" role="status"></div>
+        <div class="mt-2 small">Loading encoders…</div>
+    </div>
+
+    <div id="mediaServerEncodersContent" class="d-none">
+        <div class="alert alert-info small d-none" id="mediaServerEncodersTesting" role="status">
+            <span class="spinner-border spinner-border-sm me-2" role="status"></span>Testing encoders and tone mappers in the background (about 15 seconds). Playback keeps working meanwhile.
+        </div>
+        <div class="ms-np-summary mb-3" id="mediaServerEncodersSummary"></div>
+
+        <div class="card mb-3">
+            <div class="card-header"><h6 class="mb-0"><i class="fas fa-film me-2"></i>Video encoders</h6></div>
+            <div class="card-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead><tr><th scope="col">Encoder</th><th scope="col">Used for</th><th scope="col">Self-test</th><th scope="col" class="d-none d-md-table-cell">Tested</th></tr></thead>
+                        <tbody id="mediaServerEncodersRows"></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="card-footer small text-muted">
+                Each encoder is checked once per FFmpeg build: Snacks forces keyframes at irregular frames and checks every one landed
+                where asked, and that two runs write the same header. A failed check never stops playback — Snacks just encodes
+                smaller chunks or a header per segment for that encoder, or uses another one.
+            </div>
+        </div>
+
+        <div class="card mb-3">
+            <div class="card-header"><h6 class="mb-0"><i class="fas fa-sun me-2"></i>HDR tone mapping</h6></div>
+            <div class="card-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead><tr><th scope="col">Tone mapper</th><th scope="col">Into</th><th scope="col">Result</th><th scope="col" class="d-none d-md-table-cell">Test pattern</th></tr></thead>
+                        <tbody id="mediaServerEncodersToneMappers"></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="card-footer small text-muted">
+                HDR titles are turned into SDR for players that cannot show HDR. A tone mapper is used only after a real run on this
+                server mapped a test pattern correctly: a 10-nit patch must come out dark (luma 30–110) and reference white bright (170–245).
+            </div>
+        </div>
+
+        <div class="card mb-3">
+            <div class="card-header"><h6 class="mb-0"><i class="fas fa-gauge-high me-2"></i>Measured speed</h6></div>
+            <div class="card-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead><tr><th scope="col">Encoder</th><th scope="col">Quality</th><th scope="col">Pipeline</th><th scope="col" class="d-none d-md-table-cell">Source</th><th scope="col" class="text-end">Speed</th></tr></thead>
+                        <tbody id="mediaServerEncodersSpeeds"></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="card-footer small text-muted">
+                Times realtime, with the device to itself. Seeded by a short benchmark when the media server starts and refined by every
+                encoded chunk; new players are admitted against these numbers.
+            </div>
+        </div>
+
+        <div class="card d-none" id="mediaServerEncodersNodesCard">
+            <div class="card-header"><h6 class="mb-0"><i class="fas fa-network-wired me-2"></i>Cluster nodes</h6></div>
+            <div class="card-body" id="mediaServerEncodersNodes"></div>
+        </div>
+    </div>
+</div>

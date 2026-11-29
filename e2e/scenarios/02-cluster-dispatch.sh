@@ -15,7 +15,8 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
 require jq curl ffmpeg dotnet
 
 COUNT="${COUNT:-20}"
-MPORT=6801; N1PORT=6802; N2PORT=6803
+MPORT="${MPORT:-6801}"; N1PORT="${N1PORT:-6802}"; N2PORT="${N2PORT:-6803}"
+require_free_ports "$MPORT" "$N1PORT" "$N2PORT"
 SECRET="e2e-secret-$(date +%s)"
 
 RUN="$(new_run_dir 02-cluster)"

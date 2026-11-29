@@ -1,0 +1,229 @@
+@{
+    ViewData["Title"] = "Players & households";
+    ViewData["Page"]  = "media-server-players";
+    Layout = "~/Views/Shared/_Layout.cshtml";
+}
+
+@*
+    Media Server → Players & households (optional module). Rendered by wwwroot/js/media-server/players.js from
+    /api/media-server/players*. Every id starts with "mediaServer" (main.js NON_ENCODER_ID_PREFIXES keeps the settings
+    auto-save away from it). Usernames, display names and device names are untrusted text: the script escapes all of it.
+    Parental controls and PINs can be saved only while control-panel sign-in is on (the API answers admin_auth_required
+    otherwise), so the page disables those controls and links to Settings → System → Security.
+*@
+<div class="media-server-page ms-players-page">
+
+    <div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
+        <div>
+            <h3 class="mb-0"><i class="fas fa-users me-2 text-primary"></i>Players &amp; households</h3>
+            <small class="text-muted">Who can sign in to the Snacks Player, what each profile may watch, and the devices they use.</small>
+        </div>
+        <div class="d-flex gap-2">
+            <button id="mediaServerPlayersReloadBtn" class="btn btn-sm btn-outline-secondary" title="Reload"><i class="fas fa-arrows-rotate"></i><span class="d-none d-sm-inline ms-1">Reload</span></button>
+            <button id="mediaServerPlayersAddBtn" class="btn btn-sm btn-primary"><i class="fas fa-user-plus me-1"></i>Add player</button>
+        </div>
+    </div>
+
+    <div id="mediaServerPlayersError" class="alert alert-danger small d-none" role="alert"></div>
+
+    <!-- Parental controls need control-panel sign-in -->
+    <div id="mediaServerPlayersAuthOff" class="alert alert-info small d-none" role="status">
+        <div class="d-flex align-items-start gap-2">
+            <i class="fas fa-lock mt-1"></i>
+            <div class="flex-grow-1">
+                <strong>Parental controls need control-panel sign-in.</strong>
+                Rating limits, library restrictions and PINs can be saved only while the control panel asks for a password —
+                otherwise anyone on your network could change them here.
+                <button type="button" class="btn btn-link btn-sm p-0 align-baseline" id="mediaServerPlayersSecurityLink">Turn it on under Settings &rarr; System &rarr; Security</button>.
+            </div>
+        </div>
+    </div>
+    <div id="mediaServerPlayersTamper" class="alert alert-warning small d-none" role="status">
+        <i class="fas fa-triangle-exclamation me-1"></i><strong>Restrictions are not tamper-proof right now.</strong>
+        Control-panel sign-in is off, so anyone on your network can open this page and lift them. The player keeps enforcing them.
+    </div>
+
+    <!-- Shown when the media server is turned off while this page is open -->
+    <div id="mediaServerPlayersOff" class="card d-none">
+        <div class="card-body text-center py-5 px-3">
+            <div class="ms-libraries-empty-icon mb-3"><i class="fas fa-power-off"></i></div>
+            <h5 class="mb-2">The media server is off</h5>
+            <p class="text-muted mb-0">Turn it on under Settings &rarr; Media Server to manage players.</p>
+        </div>
+    </div>
+
+    <div id="mediaServerPlayersLoading" class="text-center text-muted py-5">
+        <div class="spinner-border spinner-border-sm" role="status"></div>
+        <div class="mt-2 small">Loading players…</div>
+    </div>
+
+    <!-- Empty state: what player profiles are -->
+    <div id="mediaServerPlayersEmpty" class="card d-none">
+        <div class="card-body text-center py-5 px-3">
+            <div class="ms-libraries-empty-icon mb-3"><i class="fas fa-users"></i></div>
+            <h5 class="mb-2">No players yet</h5>
+            <p class="text-muted mb-3 mx-auto" style="max-width: 600px;">
+                Each person who watches gets a player profile with its own progress, My List and recommendations.
+                Mark family members as <strong>household profiles</strong> and they can switch between each other on a shared
+                device without a password; give a child's profile a maximum rating, library access and a PIN.
+                Only you create profiles — players cannot sign themselves up.
+            </p>
+            <button type="button" class="btn btn-primary" id="mediaServerPlayersEmptyAddBtn"><i class="fas fa-user-plus me-1"></i>Add your first player</button>
+        </div>
+    </div>
+
+    <div id="mediaServerPlayersList" class="row g-3"></div>
+
+    <!-- Add / edit player -->
+    <div class="snacks-modal-backdrop" id="mediaServerPlayerModal" style="--snacks-modal-z: 9100">
+        <div class="snacks-modal-wrapper">
+            <div class="snacks-modal-dialog" style="max-width: 720px;">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="mediaServerPlayerModalTitle"><i class="fas fa-user-plus me-2"></i>Add player</h5>
+                    <button type="button" class="btn-close" data-snacks-dismiss="mediaServerPlayerModal" aria-label="Close"></button>
+                </div>
+                <form class="modal-body" id="mediaServerPlayerForm" novalidate autocomplete="off">
+                    <div class="ms-player-form-section">
+                        <div class="ms-player-form-title"><i class="fas fa-id-card me-2"></i>Profile</div>
+                        <div class="ms-player-identity">
+                            <span class="ms-player-avatar ms-player-avatar-lg" id="mediaServerPlayerAvatarPreview" aria-hidden="true">?</span>
+                            <div class="ms-player-identity-fields">
+                                <div class="row g-2">
+                                    <div class="col-12 col-sm-6">
+                                        <label class="form-label small mb-1" for="mediaServerPlayerDisplayName">Display name</label>
+                                        <input type="text" class="form-control form-control-sm" id="mediaServerPlayerDisplayName" maxlength="64" placeholder="Shown on the profile picker">
+                                    </div>
+                                    <div class="col-12 col-sm-6">
+                                        <label class="form-label small mb-1" for="mediaServerPlayerUsername">Username</label>
+                                        <input type="text" class="form-control form-control-sm" id="mediaServerPlayerUsername" maxlength="64" autocapitalize="off" spellcheck="false" placeholder="Used to sign in">
+                                    </div>
+                                </div>
+                                <div class="form-text" id="mediaServerPlayerUsernameHelp">3–64 letters, digits, dots, dashes or underscores. Not case-sensitive.</div>
+                            </div>
+                        </div>
+
+                        <div class="mt-3">
+                            <label class="form-label small mb-1" for="mediaServerPlayerPassword" id="mediaServerPlayerPasswordLabel">Password</label>
+                            <input type="password" class="form-control form-control-sm" id="mediaServerPlayerPassword" maxlength="1024" autocomplete="new-password">
+                            <div class="form-text" id="mediaServerPlayerPasswordHelp">At least 8 characters. Give it to the player; Snacks never shows it again.</div>
+                        </div>
+
+                        <div class="mt-3">
+                            <div class="form-label small mb-1">Avatar color</div>
+                            <div class="ms-player-swatches" id="mediaServerPlayerSwatches" role="radiogroup" aria-label="Avatar color"></div>
+                        </div>
+
+                        <div class="ms-player-switches mt-3">
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" role="switch" id="mediaServerPlayerHousehold">
+                                <label class="form-check-label" for="mediaServerPlayerHousehold"><strong>Household profile</strong>
+                                    <small class="d-block text-muted">Listed on devices where a household member signed in, so family members switch without a password.</small></label>
+                            </div>
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" role="switch" id="mediaServerPlayerEnabled" checked>
+                                <label class="form-check-label" for="mediaServerPlayerEnabled"><strong>Can sign in</strong>
+                                    <small class="d-block text-muted">Turning this off signs the player out of every device.</small></label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="ms-player-form-section">
+                        <div class="ms-player-form-title"><i class="fas fa-child-reaching me-2"></i>Parental controls</div>
+                        <div class="alert alert-info small py-2 d-none" id="mediaServerPlayerGuardNote" role="status">
+                            <i class="fas fa-lock me-1"></i>Turn on control-panel sign-in (Settings &rarr; System &rarr; Security) to add or change restrictions or a PIN.
+                            Removing a restriction still works.
+                        </div>
+                        <div class="row g-2">
+                            <div class="col-12 col-sm-6">
+                                <label class="form-label small mb-1" for="mediaServerPlayerMovieRating">Movies up to</label>
+                                <select class="form-select form-select-sm" id="mediaServerPlayerMovieRating"></select>
+                            </div>
+                            <div class="col-12 col-sm-6">
+                                <label class="form-label small mb-1" for="mediaServerPlayerTvRating">TV shows up to</label>
+                                <select class="form-select form-select-sm" id="mediaServerPlayerTvRating"></select>
+                            </div>
+                        </div>
+                        <div class="form-text" id="mediaServerPlayerRatingHelp"></div>
+                        <div class="form-check form-switch mt-2">
+                            <input class="form-check-input" type="checkbox" role="switch" id="mediaServerPlayerUnrated" checked>
+                            <label class="form-check-label" for="mediaServerPlayerUnrated"><strong>Show unrated titles</strong>
+                                <small class="d-block text-muted">Movies and shows without a rating (including unmatched ones). Music is never rated.</small></label>
+                        </div>
+
+                        <div class="mt-3">
+                            <div class="form-label small mb-1">Libraries</div>
+                            <div class="ms-player-library-mode" role="radiogroup" aria-label="Library access">
+                                <div class="form-check">
+                                    <input class="form-check-input" type="radio" name="mediaServerPlayerLibraryMode" id="mediaServerPlayerLibrariesAll" value="all" checked>
+                                    <label class="form-check-label" for="mediaServerPlayerLibrariesAll">Every library, including new ones</label>
+                                </div>
+                                <div class="form-check">
+                                    <input class="form-check-input" type="radio" name="mediaServerPlayerLibraryMode" id="mediaServerPlayerLibrariesSome" value="some">
+                                    <label class="form-check-label" for="mediaServerPlayerLibrariesSome">Only these libraries</label>
+                                </div>
+                            </div>
+                            <div class="ms-player-library-list mt-1" id="mediaServerPlayerLibraryList"></div>
+                        </div>
+                    </div>
+
+                    <div class="ms-player-form-section">
+                        <div class="ms-player-form-title"><i class="fas fa-key me-2"></i>PIN</div>
+                        <div class="small text-muted mb-2" id="mediaServerPlayerPinStatus">Ask for a PIN before this profile opens on a shared device.</div>
+                        <div class="d-flex flex-wrap align-items-center gap-2">
+                            <input type="password" inputmode="numeric" class="form-control form-control-sm ms-player-pin-input" id="mediaServerPlayerPin" maxlength="8" placeholder="4–8 digits" autocomplete="off" aria-label="PIN">
+                            <button type="button" class="btn btn-sm btn-outline-danger d-none" id="mediaServerPlayerPinClearBtn"><i class="fas fa-eraser me-1"></i>Remove PIN</button>
+                        </div>
+                    </div>
+
+                    <div class="alert alert-danger small mt-3 mb-0 d-none" id="mediaServerPlayerFormError" role="alert"></div>
+                </form>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-snacks-dismiss="mediaServerPlayerModal">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="mediaServerPlayerSaveBtn" form="mediaServerPlayerForm"><i class="fas fa-check me-1"></i>Save</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Devices of one player -->
+    <div class="snacks-modal-backdrop" id="mediaServerPlayerDevicesModal" style="--snacks-modal-z: 9100">
+        <div class="snacks-modal-wrapper">
+            <div class="snacks-modal-dialog" style="max-width: 720px;">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="mediaServerPlayerDevicesTitle"><i class="fas fa-tv me-2"></i>Devices</h5>
+                    <button type="button" class="btn-close" data-snacks-dismiss="mediaServerPlayerDevicesModal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted mb-2">Where this player is signed in. Signing a device out ends its sign-in at once; the player needs the password again there.</p>
+                    <div id="mediaServerPlayerDevicesList" class="ms-player-devices"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-danger me-auto" id="mediaServerPlayerSignOutAllBtn"><i class="fas fa-right-from-bracket me-1"></i>Sign out everywhere</button>
+                    <button type="button" class="btn btn-secondary" data-snacks-dismiss="mediaServerPlayerDevicesModal">Close</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Delete a player (type the username to confirm) -->
+    <div class="snacks-modal-backdrop" id="mediaServerPlayerDeleteModal" style="--snacks-modal-z: 9200">
+        <div class="snacks-modal-wrapper">
+            <div class="snacks-modal-dialog" style="max-width: 560px;">
+                <div class="modal-header">
+                    <h5 class="modal-title"><i class="fas fa-user-xmark me-2 text-danger"></i>Delete player</h5>
+                    <button type="button" class="btn-close" data-snacks-dismiss="mediaServerPlayerDeleteModal" aria-label="Close"></button>
+                </div>
+                <form class="modal-body" id="mediaServerPlayerDeleteForm" novalidate autocomplete="off">
+                    <div id="mediaServerPlayerDeleteBody"></div>
+                    <label class="form-label small mt-3 mb-1" for="mediaServerPlayerDeleteConfirm" id="mediaServerPlayerDeleteConfirmLabel">Type the username to confirm</label>
+                    <input type="text" class="form-control form-control-sm" id="mediaServerPlayerDeleteConfirm" maxlength="64" autocapitalize="off" spellcheck="false">
+                    <div class="alert alert-danger small mt-3 mb-0 d-none" id="mediaServerPlayerDeleteError" role="alert"></div>
+                </form>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-snacks-dismiss="mediaServerPlayerDeleteModal">Cancel</button>
+                    <button type="submit" class="btn btn-danger" id="mediaServerPlayerDeleteBtn" form="mediaServerPlayerDeleteForm" disabled><i class="fas fa-trash-can me-1"></i>Delete player</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

@@ -1,0 +1,116 @@
+package com.snacks.player.tv.playback
+
+import android.content.Context
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import com.snacks.player.tv.BuildConfig
+
+/**
+ * Builds the ExoPlayer every playback uses:
+ * - every request to the Snacks server carries the current access token (playlists, segments and the Direct Play file
+ *   require it); nothing goes to another origin with it;
+ * - a 30 s read timeout (the server holds a segment that is being made for ~20 s before answering 503);
+ * - 503 `capacity` is retried after its Retry-After instead of dropping the variant;
+ * - a buffer bounded in bytes (Fire TV sticks and TVs have small Java heaps);
+ * - volume 0 when the debug `mute` launch extra is set, before anything is prepared.
+ */
+@OptIn(UnstableApi::class)
+object PlayerFactory {
+
+    fun create(context: Context, serverBase: String, token: () -> String?): ExoPlayer {
+        val origin = Uri.parse(serverBase)
+        val http = DefaultHttpDataSource.Factory()
+            .setConnectTimeoutMs(10_000)
+            .setReadTimeoutMs(30_000)
+            .setAllowCrossProtocolRedirects(false)
+            .setUserAgent("SnacksPlayer-FireTV/" + BuildConfig.VERSION_NAME)
+        val authorized = ResolvingDataSource.Factory(http) { spec ->
+            val bearer = token()
+            if (bearer != null && sameOrigin(spec.uri, origin)) spec.withAdditionalHeaders(mapOf("Authorization" to "Bearer $bearer")) else spec
+        }
+        val sources = DefaultMediaSourceFactory(authorized).setLoadErrorHandlingPolicy(SessionLoadErrorPolicy())
+        val load = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(15_000, 40_000, 1_500, 3_000)
+            .setTargetBufferBytes(targetBufferBytes(Runtime.getRuntime().maxMemory()))
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .build()
+        val renderers = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+        // The server's ladder mixes codecs (HEVC at 1080, H.264 below it, the Original in its own codec): Auto may adapt
+        // across them (Media3 keeps to one codec by default).
+        val selector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(context).apply {
+            setParameters(buildUponParameters().setAllowVideoMixedMimeTypeAdaptiveness(true))
+        }
+        val player = ExoPlayer.Builder(context, renderers)
+            .setTrackSelector(selector)
+            .setMediaSourceFactory(sources)
+            .setLoadControl(load)
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
+                true,
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+        if (PlaybackFlags.muted) player.volume = 0f
+        return player
+    }
+
+    /** A quarter of the heap, between 16 and 64 MB: the media buffer lives in the Java heap. */
+    fun targetBufferBytes(maxHeapBytes: Long): Int {
+        val quarter = maxHeapBytes / 4
+        return quarter.coerceIn(16L * 1024 * 1024, 64L * 1024 * 1024).toInt()
+    }
+
+    private fun sameOrigin(uri: Uri, origin: Uri): Boolean =
+        uri.scheme.equals(origin.scheme, ignoreCase = true) &&
+            uri.host.equals(origin.host, ignoreCase = true) &&
+            portOf(uri) == portOf(origin)
+
+    private fun portOf(uri: Uri): Int = if (uri.port != -1) uri.port else if (uri.scheme.equals("https", true)) 443 else 80
+}
+
+/**
+ * The server answers `503 capacity` + Retry-After while a segment is still being made, and never 404/410 while the session
+ * lives: such a load is retried on the same variant after the server's hint. A 401/403/404/410/422 is final at once.
+ */
+@OptIn(UnstableApi::class)
+class SessionLoadErrorPolicy : DefaultLoadErrorHandlingPolicy(MAX_RETRIES) {
+
+    override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        val error = loadErrorInfo.exception
+        if (error is HttpDataSource.InvalidResponseCodeException) {
+            // HttpURLConnection keeps the server's header spelling, and a null key for the status line.
+            @Suppress("UNCHECKED_CAST")
+            when (val decision = LoadRetry.decide(error.responseCode, error.headerFields as Map<String?, List<String>?>)) {
+                is LoadRetry.After -> return decision.delayMs
+                LoadRetry.Fail -> return C.TIME_UNSET
+                LoadRetry.Default -> Unit
+            }
+        }
+        return super.getRetryDelayMsFor(loadErrorInfo)
+    }
+
+    override fun getFallbackSelectionFor(
+        fallbackOptions: LoadErrorHandlingPolicy.FallbackOptions,
+        loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo,
+    ): LoadErrorHandlingPolicy.FallbackSelection? {
+        val error = loadErrorInfo.exception
+        if (error is HttpDataSource.InvalidResponseCodeException && error.responseCode == 503) return null
+        return super.getFallbackSelectionFor(fallbackOptions, loadErrorInfo)
+    }
+
+    private companion object {
+        const val MAX_RETRIES = 12
+    }
+}

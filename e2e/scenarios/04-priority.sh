@@ -10,7 +10,8 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
 require jq curl ffmpeg dotnet
 
 COUNT="${COUNT:-120}"
-PORT=6821
+PORT="${PORT:-6821}"
+require_free_ports "$PORT"
 
 RUN="$(new_run_dir 04-priority)"
 LIB="$RUN/library"

@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+# Test and OpenAPI instances never ask GitHub for the latest release (the server's release check).
+env:
+  SNACKS_UPDATE_CHECK: "false"
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -15,8 +19,9 @@ concurrency:
 jobs:
   backend:
     name: .NET build, test, audit, and OpenAPI
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # Ubuntu 24.04 (Noble), the release the Docker image is built on, so the FFmpeg installed below is the image's own.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
 
     steps:
       - uses: actions/checkout@v6
@@ -31,6 +36,38 @@ jobs:
         with:
           node-version: 22
 
+      # The runner has no FFmpeg, and every test that needs one skips without it — the playback engine, the media server's
+      # extras and the transcoder's real-encode checks would prove nothing here. Install the build the Docker image ships
+      # (Jellyfin's FFmpeg 7.1; THREE PINS MOVE TOGETHER: this one, Snacks/Dockerfile's, and the Linux desktop app's in
+      # electron-app/scripts/fetch-ffmpeg-linux.sh, which also pins the portable build's SHA-256) so they run against
+      # the FFmpeg Linux users get, plus the libraries SkiaSharp's native assets load. Jellyfin's signing key is checked
+      # against its pinned fingerprint before apt trusts it (the same pin as Snacks/Dockerfile's JELLYFIN_KEY_FINGERPRINT
+      # ARG: change both together), and only the Ubuntu archive and Jellyfin's source are
+      # refreshed: another source on the runner image that happens to be broken cannot fail this job.
+      - name: Install FFmpeg (the Docker image's jellyfin-ffmpeg7) and SkiaSharp's native dependencies
+        env:
+          JELLYFIN_KEY_FINGERPRINT: 4918AABC486CA052358D778D49023CD01DE21A7B   # Jellyfin Team <team@jellyfin.org>
+        run: |
+          key="$(mktemp)"
+          curl -fsSL https://repo.jellyfin.org/jellyfin_team.gpg.key -o "$key"
+          primaries="$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "pub" { n++ } END { print n + 0 }')"
+          fingerprint="$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" && !seen { print $10; seen = 1 }')"
+          if [ "$primaries" != 1 ] || [ "$fingerprint" != "$JELLYFIN_KEY_FINGERPRINT" ]; then
+            echo "::error::The Jellyfin signing key is not the pinned one (got ${fingerprint:-none}, ${primaries} primary keys)"
+            exit 1
+          fi
+          sudo mkdir -p /etc/apt/keyrings
+          sudo gpg --batch --yes --dearmor -o /etc/apt/keyrings/jellyfin.gpg "$key"
+          printf 'Types: deb\nURIs: https://repo.jellyfin.org/ubuntu\nSuites: noble\nComponents: main\nArchitectures: amd64\nSigned-By: /etc/apt/keyrings/jellyfin.gpg\n' \
+            | sudo tee /etc/apt/sources.list.d/jellyfin.sources >/dev/null
+          sources="$(mktemp -d)"
+          cp /etc/apt/sources.list.d/jellyfin.sources "$sources/"
+          if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then cp /etc/apt/sources.list.d/ubuntu.sources "$sources/"; fi
+          sudo apt-get update -o Dir::Etc::sourceparts="$sources" -o APT::Get::List-Cleanup=0
+          sudo apt-get install -y --no-install-recommends 'jellyfin-ffmpeg7=7.1.4-3*' libfontconfig1 libfreetype6
+          /usr/lib/jellyfin-ffmpeg/ffmpeg -hide_banner -version | sed -n 1p
+          node scripts/validate-ffmpeg-inventory.mjs /usr/lib/jellyfin-ffmpeg/ffmpeg libx264 libx265 aac
+
       - name: Restore
         run: dotnet restore Snacks.sln
 
@@ -38,6 +75,9 @@ jobs:
         run: dotnet build Snacks.sln --configuration Release --no-restore
 
       - name: Test
+        env:
+          FFMPEG_PATH: /usr/lib/jellyfin-ffmpeg/ffmpeg
+          FFPROBE_PATH: /usr/lib/jellyfin-ffmpeg/ffprobe
         run: dotnet test Snacks.sln --configuration Release --no-build --verbosity minimal
 
       - name: Audit NuGet dependencies

@@ -10,6 +10,11 @@ namespace Snacks.Services;
 ///     a port-forwarded or reverse-proxied instance must not hand anonymous internet visitors
 ///     full control. <see cref="AllowRemoteWithoutAuthVariable"/> opts out for deployments whose
 ///     upstream proxy already authenticates users.
+///     <para>Player endpoints (routed endpoints carrying <see cref="IPlayerEndpointMetadata"/>, i.e. the
+///     optional media server's <c>/api/media/v1</c>) are handed to <see cref="IPlayerRequestGate"/> before
+///     any of the above and never reach the cookie, API-key or local-network branches; a player
+///     credential presented to any other endpoint is refused with 403, except on the always-public
+///     routes and alongside a valid API key.</para>
 /// </summary>
 public sealed class AuthMiddleware
 {
@@ -24,7 +29,7 @@ public sealed class AuthMiddleware
     private static readonly string[] AllowlistPrefixes =
     {
         "/Auth/",             // login form
-        "/api/cluster/",      // inter-node RPC (secret-authenticated)
+        "/api/cluster/",      // inter-node RPC (secret-authenticated; discovery-proof answers LAN callers without it)
         "/api/health",        // liveness probe
         "/lib/", "/css/", "/js/", "/img/", "/images/", "/webfonts/", "/docs/", "/favicon",
     };
@@ -54,9 +59,38 @@ public sealed class AuthMiddleware
     /// </summary>
     /// <param name="ctx"> The current HTTP context. </param>
     /// <param name="auth"> The auth service resolved per-request from DI. </param>
-    public async Task InvokeAsync(HttpContext ctx, AuthService auth)
+    /// <param name="playerGate">
+    ///     The player gate registered by the media server module (always registered in the app;
+    ///     <see langword="null"/> only when the middleware is invoked directly, e.g. in tests).
+    /// </param>
+    public async Task InvokeAsync(HttpContext ctx, AuthService auth, IPlayerRequestGate? playerGate = null)
     {
         var path = ctx.Request.Path.Value ?? "";
+
+        // Player endpoints are authenticated only by the player gate, keyed on endpoint metadata
+        // (UseRouting runs before this middleware). They must never fall through to the
+        // cookie/API-key/LAN branches below, where "no login configured" means full access.
+        if (ctx.GetEndpoint()?.Metadata.GetMetadata<IPlayerEndpointMetadata>() != null)
+        {
+            if (playerGate == null)
+            {
+                ctx.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+            await playerGate.HandleAsync(ctx, _next);
+            return;
+        }
+
+        // Checked before every admin branch: ExtractApiKey would otherwise treat a player bearer
+        // as an API-key candidate, and with no login configured the LAN branch would admit it.
+        // Not on the always-public routes (a liveness probe, static files, secret-authenticated
+        // cluster RPC), and not when the request proves admin access with a valid API key — sent
+        // beside the player token, or an operator-chosen SNACKS_API_KEY that merely looks like one.
+        if (playerGate != null
+            && !IsAllowlisted(path)
+            && !HasValidApiKey(ctx, path, auth)
+            && await playerGate.RejectPlayerCredentialAsync(ctx))
+            return;
 
         if (!auth.IsAuthRequired())
         {
@@ -129,6 +163,10 @@ public sealed class AuthMiddleware
     /******************************************************************
      *  Helpers
      ******************************************************************/
+
+    /// <summary> Whether an <c>/api/</c> request carries a valid API key (the API-key branches' own test). </summary>
+    private static bool HasValidApiKey(HttpContext ctx, string path, AuthService auth) =>
+        path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase) && auth.ValidateApiKey(ExtractApiKey(ctx, path));
 
     private static string? ExtractApiKey(HttpContext ctx, string path)
     {

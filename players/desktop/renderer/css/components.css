@@ -1,0 +1,1577 @@
+/* ==========================================================================
+   Shared components. Each block maps to a module in js/components/.
+   ========================================================================== */
+
+/* ---- Icons (js/components/icons.js) ----
+   Even CSS px sizes per root step (the icon tokens in tokens.css) and non-scaling strokes set in CSS px, so edges
+   land on whole device pixels at DPR 1, 1.5 and 2. Numerals (the skip icons) are real text. */
+.icon {
+  width: var(--icon-ui);
+  height: var(--icon-ui);
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--icon-stroke-sm);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  overflow: visible;
+}
+.icon :is(path, circle, rect, ellipse, line, polyline, polygon) { vector-effect: non-scaling-stroke; }
+.icon-fill { fill: currentColor; stroke: none; }
+.icon .icon-solid { fill: currentColor; stroke: none; }
+/* A mark knocked out of a solid glyph: drawn in the colour behind the icon (the canvas; the white platter when current). */
+.icon .icon-knockout { stroke: var(--icon-knockout, var(--c-canvas)); }
+[data-current] .icon { --icon-knockout: var(--current-platter); }
+.icon .icon-num {
+  fill: currentColor;
+  stroke: none;
+  font-family: var(--font-text);
+  font-weight: var(--fw-semibold);
+  font-size: 7.5px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+/* ---- Platter (js/core/platter.js): the one sliding highlight per group (tabs, segmented, menus,
+   Settings nav, player panels). Grey at rest behind the selected option, white when on the current one;
+   transform-only slides. Horizontal = a pill (two caps translate, the middle scales; solid, lossless). */
+.platter {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  pointer-events: none;
+  transition: opacity var(--t-focus-out) var(--ease-out);
+}
+.platter[data-hidden] { opacity: 0; }
+.platter--vertical {
+  border-radius: var(--r-2);
+  transition: transform var(--t-slide) var(--ease-slide), opacity var(--t-focus-out) var(--ease-out);
+}
+.platter--vertical,
+.platter-part { background: var(--platter-selected); }
+.platter--vertical::after,
+.platter-part::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--current-platter);
+  opacity: 0;
+  transition: opacity var(--t-focus-out) var(--ease-out);
+}
+.platter[data-lit]::after,
+.platter[data-lit] .platter-part::after { opacity: 1; transition-duration: var(--t-focus-in); }
+.platter-part {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 100%;
+  transform-origin: 0 0;
+  transition: transform var(--t-slide) var(--ease-slide);
+}
+.platter-part--start { width: var(--cap); border-radius: var(--cap) 0 0 var(--cap); }
+.platter-part--mid { width: 1px; }
+.platter-part--end { width: var(--cap); border-radius: 0 var(--cap) var(--cap) 0; }
+.platter[data-instant],
+.platter[data-instant] .platter-part { transition: none; }
+.platter--menu { background: transparent; }
+/* Row platter (episode list, track lists: className 'platter--row'): the soft --row-current fill, never inverted
+   (the list-row look). It fades in where it first appears (a placement is instant, the fill fades) and slides after. */
+.platter--row { border-radius: var(--r-2); background: transparent; }
+.platter--row::after { background: var(--row-current); }
+/* Items that ride on a platter: transparent, above it; the label turns dark once the white platter is
+   under it and white again at once when it leaves. */
+[data-look="platter-item"] {
+  position: relative;
+  z-index: 1;
+  transition: color var(--t-label) var(--ease-out);
+}
+[data-look="platter-item"][data-current] {
+  color: var(--on-current-platter);
+  transition: color var(--t-label) var(--ease-out) var(--t-label-delay);
+}
+[data-look="platter-item"][data-current] .icon { color: var(--on-current-platter); }
+
+/* ---- Buttons ---- */
+/* Button recipe: ::before = the resting platter, ::after = the white current platter fading
+   over it (opacity only); the label/icon colour flips with it. Pressed: the platter scales 0.97. TV: the
+   platter rests at 0.94 and grows to 1 (the label is never scaled). No backdrop blur, no ring. */
+.btn {
+  --btn-h: var(--control-h);
+  --btn-rest: var(--platter-rest);
+  --btn-ink: var(--c-text);
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  height: var(--btn-h);
+  padding: 0 var(--space-5);
+  border-radius: var(--r-2);
+  color: var(--btn-ink);
+  font-family: var(--font-sans);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  user-select: none;
+  transition: color var(--t-label) var(--ease-out), opacity var(--t-focus-out) var(--ease-out);
+}
+.btn::before,
+.btn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  transform: scale(var(--btn-platter-rest, 1));
+  transition: transform var(--t-press-out) var(--ease-out), opacity var(--t-focus-out) var(--ease-out);
+}
+.btn::before { background: var(--btn-rest); }
+.btn::after { background: var(--current-platter); opacity: 0; }
+.btn[data-current] { color: var(--on-current-platter); }
+.btn[data-current]::before,
+.btn[data-current]::after { transform: none; }
+.btn[data-current]::after { opacity: 1; transition-duration: var(--t-press-out), var(--t-focus-in); }
+.btn:active:not(:disabled)::before,
+.btn:active:not(:disabled)::after { transform: scale(0.97); transition-duration: var(--t-press-in); }
+.btn .icon { width: var(--icon-inline); height: var(--icon-inline); }
+.btn:disabled, .btn[aria-disabled="true"] { opacity: 0.45; }
+html[data-tv] .btn { --btn-platter-rest: var(--platter-rest-scale-tv); }
+
+.btn-lg { --btn-h: var(--control-h-lg); padding: 0 var(--space-6); font-size: var(--fs-body-lg); }
+.btn-lg .icon { width: var(--icon-ui); height: var(--icon-ui); }
+.btn-sm { --btn-h: var(--control-h-sm); padding: 0 var(--space-4); font-size: var(--fs-body-sm); }
+.btn-block { width: 100%; }
+
+/* Primary (Play, Resume): the main action is a light platter with a dark label at rest (Apple TV app, Netflix),
+   so the eye finds it with the mouse or from anywhere on the page. Current = the same platter at full white,
+   lifted (the platter grows 4 % with a soft shadow; the label is never scaled). While another button of its
+   own group is current, it yields to the translucent rest so only one button is ever white (the engine marks
+   that group [data-has-current]). Every change is opacity / transform / the label colour, fading together. */
+.btn-primary { --btn-rest: var(--platter-rest-primary); --btn-ink: var(--on-current-platter); }
+.btn-primary::after { opacity: var(--primary-rest-opacity); box-shadow: 0 10px 28px -12px rgb(0 0 0 / 0.65); }
+.btn-primary[data-current]::before,
+.btn-primary[data-current]::after { transform: scale(var(--primary-lift-scale)); }
+/* It also yields while anything but a tile or a lift is current anywhere (focus.js html[data-current-look]): a field,
+   a top-bar tab, a menu row, a key, a switch or a link draws its own current look, and a light primary beside it
+   would read as a second current (as on the connect and sign-in forms). Nothing current = light rest. */
+[data-has-current] .btn-primary:not([data-current]),
+html[data-current-look]:not([data-current-look="tile"], [data-current-look="lift"]) .btn-primary:not([data-current]) { --btn-ink: var(--c-text); }
+[data-has-current] .btn-primary:not([data-current])::after,
+html[data-current-look]:not([data-current-look="tile"], [data-current-look="lift"]) .btn-primary:not([data-current])::after { opacity: 0; }
+.btn-accent { --btn-rest: var(--c-accent-deep); --btn-ink: #fff; }
+.btn-secondary { --btn-rest: var(--platter-rest); --btn-ink: var(--c-text); }
+.btn-secondary::before { box-shadow: var(--surface-edge); }
+.btn-ghost { --btn-rest: transparent; --btn-ink: var(--c-text-2); }
+.btn-danger { --btn-rest: var(--c-danger-soft); --btn-ink: var(--c-danger-text-soft); }
+.btn-danger[data-current] { color: var(--danger-on-platter); }
+
+.btn-icon {
+  width: var(--btn-h);
+  padding: 0;
+  border-radius: var(--radius-pill);
+}
+.btn[aria-busy="true"] { pointer-events: none; }
+.btn[aria-busy="true"] > :not(.spinner) { opacity: 0; }
+.btn[aria-busy="true"] > .spinner { position: absolute; }
+
+/* Toggle buttons (e.g. My List) keep their width when the label changes, so the row beside them never shifts. */
+.btn-toggle { min-width: 9.5rem; }
+.btn-toggle[aria-pressed="true"] .icon { color: var(--c-accent-strong); }
+.btn-toggle[aria-pressed="true"][data-current] .icon { color: var(--c-accent-deep); }
+
+/* ---- Text links (inline-link recipe: the underline thickens, the colour brightens) ---- */
+.link { color: var(--c-text); font-weight: var(--fw-semibold); border-radius: var(--radius-xs); text-underline-offset: 3px; }
+.link-quiet { color: var(--c-text-2); text-underline-offset: 3px; }
+/* The colour and the underline change in step (at most 140 ms in, 180 ms out), never in one frame. The underline is
+   always drawn, transparent at rest, so its colour (not its presence) is what fades. */
+.link, .link-quiet {
+  text-decoration: underline 2px transparent;
+  transition: color var(--t-focus-out) var(--ease-out), text-decoration-color var(--t-focus-out) var(--ease-out);
+}
+.link[data-current], .link-quiet[data-current] {
+  color: var(--c-text);
+  text-decoration: underline 2px currentColor;
+  box-shadow: none;
+  transition-duration: var(--t-focus-in);
+}
+
+/* ---- Spinner ---- */
+.spinner {
+  --spinner-size: 1.25rem;
+  width: var(--spinner-size);
+  height: var(--spinner-size);
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  opacity: 0.85;
+  animation: spin 0.8s linear infinite;
+}
+.spinner-lg { --spinner-size: 2.5rem; border-width: 3px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---- Form fields ---- */
+.field { display: flex; flex-direction: column; gap: var(--space-2); }
+.field-label { font-size: var(--fs-body-sm); font-weight: var(--fw-semibold); color: var(--c-text-2); }
+.field-hint { font-size: var(--fs-caption); color: var(--c-text-3); }
+.field-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-size: var(--fs-body-sm);
+  color: var(--c-danger-text);
+}
+.field-error .icon { width: 1.05rem; height: 1.05rem; margin-top: 0.15em; }
+
+.input {
+  width: 100%;
+  height: 3.125rem;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--platter-rest);
+  border: 1px solid var(--c-hairline);
+  color: var(--c-text);
+  caret-color: var(--c-text);
+  font-size: var(--fs-body-lg);
+  transition: background-color var(--t-focus-out) var(--ease-out), color var(--t-focus-out) var(--ease-out),
+    border-color var(--t-focus-out) var(--ease-out);
+}
+/* Colour from a custom property the field sets when current (a `.input[data-current]::placeholder` rule made every
+   data-current change a whole-subtree style invalidation; see search.css). */
+.input::placeholder { color: var(--input-placeholder, var(--c-text-3)); }
+/* Text field recipe (data-look="field"): no ring and no accent (the accent colour never marks focus).
+   Current (keyboard / remote) = the field inverts: white field, dark text, dark caret, dimmed dark placeholder —
+   field, text and border fade together. Typing after a click (focused, not current: pointer use keeps the one
+   highlight on what the pointer is over) only brightens the edge. */
+.input:focus:not([data-current]) { outline: none; border-color: rgb(255 255 255 / 0.5); }
+.input[data-current] {
+  background: var(--current-platter);
+  border-color: transparent;
+  color: var(--on-current-platter);
+  caret-color: var(--on-current-platter);
+  box-shadow: none;
+  transition-duration: var(--t-focus-in);
+  --input-placeholder: rgb(10 11 16 / 0.5); /* the dimmed dark placeholder (.input::placeholder above) */
+}
+/* The leading icon darkens with the field: mark the wrapper data-current-host (the engine sets data-has-current). The colour
+   is a custom property the wrapper sets, read by the icon (.input-with-icon > .icon below): a `[data-has-current] > .icon`
+   selector made every data-has-current change restyle every .icon under the zone that changed — every card's icons when
+   the highlight entered or left a grid, a costly style recalculation. */
+.input-with-icon[data-has-current] { --input-icon: rgb(10 11 16 / 0.6); }
+.input[aria-invalid="true"] { border-color: rgb(255 107 107 / 0.7); }
+.input-with-icon { position: relative; }
+.input-with-icon > .icon {
+  position: absolute;
+  left: var(--space-4);
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--input-icon, var(--c-text-3));
+  pointer-events: none;
+}
+.input-with-icon > .input { padding-left: calc(var(--space-4) * 2 + 1.25rem); }
+
+/* Checkbox row */
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--c-text-2);
+  font-size: var(--fs-body-sm);
+  cursor: pointer;
+}
+.check input {
+  appearance: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+  border-radius: var(--radius-xs);
+  border: 1.5px solid var(--c-hairline-strong);
+  background: var(--c-surface-2);
+  display: grid;
+  place-items: center;
+  transition: background-color var(--t-focus-out) var(--ease-out), border-color var(--t-focus-out) var(--ease-out);
+}
+.check input:checked { background: var(--c-accent-deep); border-color: var(--c-accent); }
+.check input:checked::after {
+  content: "";
+  width: 0.35rem;
+  height: 0.65rem;
+  border: solid #fff;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+.check input[data-current] { border-color: #fff; background: var(--c-surface-4); box-shadow: none; }
+
+/* Switch (role=switch), toggle recipe: the track brightens when current (accent when on), the knob lifts
+   (its shadow fades in) and slides 160 ms on change. Even px geometry. */
+.switch {
+  position: relative;
+  width: 48px;
+  height: 28px;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: var(--platter-rest);
+  transition: background-color var(--t-focus-out) var(--ease-out);
+}
+.switch::before,
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  transition: transform var(--t-toggle) var(--ease-out), opacity var(--t-focus-out) var(--ease-out);
+}
+.switch::before { box-shadow: 0 4px 10px rgb(0 0 0 / 0.55); opacity: 0; }
+.switch::after { background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / 0.35); }
+.switch[aria-checked="true"] { background: var(--c-accent-deep); }
+.switch[aria-checked="true"]::before,
+.switch[aria-checked="true"]::after { transform: translateX(20px); }
+.switch[data-current] { background: var(--platter-rest-primary); transition-duration: var(--t-focus-in); }
+.switch[data-current][aria-checked="true"] { background: var(--c-accent); }
+.switch[data-current]::before { opacity: 1; }
+/* Forced colours (Windows High Contrast) erase backgrounds, and the track and its white knob are nothing else: every
+   switch was the same blank box on and off. Off: a ButtonText ring and knob. On: a Highlight track with a
+   HighlightText knob, current or not. The 2 px border takes 2 px of the box, so the knob sits 1 px in (the same travel).
+   Here, after the rules above, so equal-specificity rules of this file do not win over them. */
+@media (forced-colors: active) {
+  .switch { border: 2px solid ButtonText; }
+  .switch::after { forced-color-adjust: none; background: ButtonText; top: 1px; left: 1px; box-shadow: none; }
+  .switch[aria-checked="true"],
+  .switch[data-current][aria-checked="true"] { forced-color-adjust: none; background: Highlight; border-color: Highlight; }
+  .switch[aria-checked="true"]::after { background: HighlightText; }
+}
+
+/* Segmented control (role=radiogroup): one platter (core/platter.js) — grey on the selected option,
+   sliding to the current one and turning white. The options themselves have no fill. */
+.segmented {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  padding: 4px;
+  gap: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--c-surface-2);
+  box-shadow: inset 0 0 0 1px var(--c-hairline);
+}
+.segmented button {
+  padding: var(--space-1) var(--space-4);
+  min-height: var(--control-h-sm);
+  border-radius: var(--radius-pill);
+  color: var(--c-text-2);
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-semibold);
+}
+.segmented button[aria-checked="true"]:not([data-current]) { color: var(--c-text); }
+
+/* Select-like button that opens a menu: the button recipe with a chevron. */
+.select-button {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 11rem;
+  height: var(--control-h);
+  padding: 0 var(--space-3) 0 var(--space-4);
+  border-radius: var(--r-2);
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-medium);
+  color: var(--c-text);
+  transition: color var(--t-label) var(--ease-out);
+}
+.select-button::before,
+.select-button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  transition: opacity var(--t-focus-out) var(--ease-out), transform var(--t-press-out) var(--ease-out);
+}
+.select-button::before { background: var(--platter-rest); box-shadow: inset 0 0 0 1px var(--c-hairline); }
+.select-button::after { background: var(--current-platter); opacity: 0; }
+.select-button[data-current] { color: var(--on-current-platter); }
+.select-button[data-current]::after { opacity: 1; transition-duration: var(--t-focus-in), var(--t-press-out); }
+.select-button:active::before, .select-button:active::after { transform: scale(0.97); transition-duration: var(--t-press-in); }
+.select-button .icon { width: var(--icon-inline); height: var(--icon-inline); color: inherit; opacity: 0.6; }
+
+/* ---- Badges, chips, meta lines ---- */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  height: 1.25rem;
+  padding: 0 0.375rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid rgb(255 255 255 / 0.32);
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.02em;
+  line-height: 1;
+  color: var(--c-text-2);
+  white-space: nowrap;
+}
+.badge-solid { background: rgb(255 255 255 / 0.9); border-color: transparent; color: var(--c-text-inverse); }
+.badge-accent { background: var(--c-accent-deep); border-color: transparent; color: #fff; }
+.badge-new { background: var(--c-accent-deep); border-color: transparent; color: #fff; border-radius: var(--radius-pill); padding: 0 0.5rem; }
+
+.meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  font-size: var(--fs-caption);
+  color: var(--c-text-2);
+  font-variant-numeric: tabular-nums;
+}
+.meta-line > * + *:not(.badge)::before {
+  content: "·";
+  margin-right: var(--space-2);
+  color: var(--c-text-3);
+}
+.meta-line .badge + .badge::before, .meta-line > .badge::before { content: none; }
+
+/* Fact chips (one recipe for Home's panel and the title pages): the content rating and the tech
+   badges in a facts line. Filled (a 1 px border falls between device pixels at 1.5×), sized from the line's own type
+   in whole even px, the label 72 % of the line. The ★ beside them is the rating gold everywhere. */
+.fact-chip {
+  display: inline-flex;
+  align-items: center;
+  height: round(1.8em, 2px);
+  padding: 0 round(0.6em, 2px);
+  border: 0;
+  border-radius: var(--r-1);
+  background: rgb(255 255 255 / 0.16);
+  color: var(--c-text);
+  font-size: 0.72em;
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.03em;
+  line-height: 1;
+  white-space: nowrap;
+}
+.fact-star { color: var(--c-rating); }
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--control-h-sm);
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  background: var(--platter-rest);
+  border: 1px solid transparent;
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--c-text-2);
+  transition: background-color var(--t-focus-out) var(--ease-out), color var(--t-focus-out) var(--ease-out);
+}
+/* Chip recipe (data-look="platter"): a pill at the small control height (even px per root step);
+   pressed (an active filter) = the stronger resting platter + white label, readable from across the room (the 14 %
+   "selected" grey is lost on a 12 % rest); current = the white platter with a dark label (fill and label fade
+   together). */
+.chip[aria-pressed="true"] { background: var(--platter-rest-primary); color: var(--c-text); }
+.chip[data-current] { background: var(--current-platter); color: var(--on-current-platter); box-shadow: none; transition-duration: var(--t-focus-in); }
+.chip .icon { width: var(--icon-inline); height: var(--icon-inline); }
+
+kbd {
+  font-family: var(--font-text);
+  font-size: var(--fs-micro);
+  padding: 0.05rem 0.35rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--c-hairline-strong);
+  color: var(--c-text-3);
+}
+
+/* ---- Progress ---- */
+.progress {
+  position: relative;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--c-progress-track);
+  overflow: hidden;
+}
+.progress::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--c-progress-fill);
+  border-radius: inherit;
+  transform-origin: left center;
+  transform: scaleX(var(--progress, 0));
+  transition: transform var(--t-sheet) var(--ease-out);
+}
+
+/* ---- Avatar ---- */
+.avatar {
+  --avatar-size: 2rem;
+  --avatar-color: #6a2bd9;
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: var(--avatar-size);
+  height: var(--avatar-size);
+  flex: none;
+  border-radius: 50%;
+  background:
+    radial-gradient(120% 120% at 30% 20%, rgb(255 255 255 / 0.22), transparent 55%),
+    linear-gradient(145deg, var(--avatar-color), color-mix(in oklab, var(--avatar-color) 62%, #05060a));
+  color: #fff;
+  font-family: var(--font-sans);
+  font-weight: var(--fw-bold);
+  font-size: calc(var(--avatar-size) * 0.4);
+  letter-spacing: -0.01em;
+  text-transform: uppercase;
+  user-select: none;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+}
+.avatar-sm { --avatar-size: 1.75rem; }
+.avatar-md { --avatar-size: 2.5rem; }
+.avatar-lg { --avatar-size: 4rem; }
+.avatar-xl { --avatar-size: clamp(6.5rem, 9vw, 9.5rem); font-size: calc(var(--avatar-size) * 0.36); }
+
+/* ---- Artwork ---- */
+.art {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity var(--t-image) var(--ease-out);
+}
+.art:is([data-loaded], [data-shown]) { opacity: 1; }
+.art[data-failed] { display: none; }
+.art-contain { object-fit: contain; }
+.art-fallback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: var(--space-4);
+  text-align: center;
+  background:
+    radial-gradient(90% 70% at 30% 15%, color-mix(in oklab, var(--ambient-bg) 70%, #ffffff 8%), transparent 70%),
+    linear-gradient(160deg, var(--ambient-bg), var(--c-canvas-raised));
+  color: var(--c-text-2);
+  font-family: var(--font-sans);
+  font-weight: var(--fw-bold);
+  font-size: var(--fs-title-xs);
+  line-height: var(--lh-snug);
+  letter-spacing: var(--tracking-title);
+  overflow: hidden;
+}
+.art-fallback .icon { width: 2rem; height: 2rem; opacity: 0.5; }
+/* Typographic tile: missing art reads as a designed title card in its own stable hue, never a blank box. */
+.art-fallback.art-type {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 0.5em;
+  padding: 10%;
+  text-align: left;
+  background:
+    radial-gradient(120% 80% at 18% 0%, oklch(0.46 0.07 var(--type-h) / 0.9), transparent 62%),
+    linear-gradient(165deg, oklch(0.38 0.06 var(--type-h)), oklch(0.26 0.05 calc(var(--type-h) + 36)));
+  /* Display type: the title set like a title card, not a UI label. */
+  color: var(--c-text);
+  font-family: var(--font-sans);
+  font-weight: var(--fw-bold);
+  font-size: var(--fs-title);
+  line-height: 1.04;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.art-type-title { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.art-fallback.art-type .art-type-glyph { width: 1.4rem; height: 1.4rem; margin-top: auto; opacity: 0.5; }
+.card--landscape .art-fallback.art-type { font-size: var(--fs-title); padding: 7%; }
+/* Initials circle (artists, people without a photo): the letters centred on a two-stop gradient in their own hue
+   (home-reasons.js avatarHue keeps it off the olive band). */
+.art-fallback.art-initials {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  background:
+    radial-gradient(120% 90% at 25% 10%, oklch(0.46 0.07 var(--type-h, 270) / 0.9), transparent 64%),
+    linear-gradient(165deg, oklch(0.36 0.06 var(--type-h, 270)), oklch(0.24 0.05 calc(var(--type-h, 270) + 36)));
+  color: rgb(255 255 255 / 0.88);
+  font-family: var(--font-sans);
+  font-weight: var(--fw-semibold);
+  font-size: var(--fs-title);
+  letter-spacing: 0.02em;
+}
+
+/* ---- Cards (js/components/card.js) ---- */
+.card {
+  position: relative;
+  min-width: 0;
+  scroll-margin-inline: var(--gutter);
+}
+/* Tile recipe: the art box is laid out at its FOCUSED size and rests scaled down
+   (--lift-rest-scale), so the current tile is drawn at 1:1 — never a resting raster scaled up (that blurs). The
+   lift = scale 1 + a small rise; its shadow and top-edge highlight are static layers whose opacity fades
+   (box-shadow never animates). No permanent layers (no translateZ). The caption never moves.
+   The focused size is the cell's width ÷ the rest scale, centred on the cell: at rest the art fills its column
+   exactly, so its edge meets the page gutter and its caption's first letter, and the current card grows past both,
+   as on tvOS (resting art must not sit inside the caption and the gutter). */
+.card-link {
+  --card-ratio: var(--poster-ratio);
+  position: relative;
+  isolation: isolate; /* the lift shadow (::before, z -1) paints under the caption, never over it */
+  display: block;
+  border-radius: var(--radius-card);
+  color: inherit;
+}
+.card-link::before,
+.card-link::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: calc((1 - 1 / var(--lift-rest-scale)) / 2 * 100%);
+  right: calc((1 - 1 / var(--lift-rest-scale)) / 2 * 100%);
+  aspect-ratio: var(--card-ratio);
+  border-radius: var(--radius-card);
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(var(--lift-rest-scale));
+  transition: transform var(--t-focus-out) var(--ease-out), opacity var(--t-focus-out) var(--ease-out);
+}
+.card-link::before { z-index: -1; box-shadow: var(--lift-shadow); }
+.card-link::after { box-shadow: var(--lift-edge); z-index: 2; }
+.card-art {
+  position: relative;
+  z-index: 1;
+  width: calc(100% / var(--lift-rest-scale));
+  margin-inline: calc((1 - 1 / var(--lift-rest-scale)) / 2 * 100%);
+  aspect-ratio: var(--card-ratio);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  background: var(--c-surface-solid);
+  box-shadow: var(--shadow-1);
+  transform: scale(var(--lift-rest-scale));
+  transition: transform var(--t-focus-out) var(--ease-out), opacity var(--t-focus-out) var(--ease-out);
+}
+.card-link[data-current] .card-art,
+.card-link[data-current]::before,
+.card-link[data-current]::after {
+  transform: translateY(var(--lift-y));
+  transition-duration: var(--t-focus-in);
+}
+.card-link[data-current]::before,
+.card-link[data-current]::after { opacity: 1; }
+/* Siblings recede while one item of the row / grid is current (keyboard and remote; focus.js data-recede). */
+[data-recede] .card-link:not([data-current]) .card-art { opacity: var(--recede-opacity); }
+.card-art::after {
+  /* hairline inner border catches light on dark posters */
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+  pointer-events: none;
+}
+.card[data-unavailable] .card-art img { filter: grayscale(0.7) brightness(0.6); }
+
+/* Captions have a fixed minimum height (title + one meta line), with or without a subtitle, so the
+   skeleton, every card and the sparse grid's size estimate agree box-for-box: no shift when a page of
+   cards arrives, and scroll restore / alphabet jumps land exactly. */
+.card-body {
+  padding-top: var(--space-2);
+  min-width: 0;
+  min-height: calc(var(--space-2) + var(--fs-body-sm) * var(--lh-snug) + 0.125rem + var(--fs-caption) * var(--lh-body));
+}
+.card-title {
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--c-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: var(--lh-snug);
+}
+.card-subtitle {
+  margin-top: 0.125rem;
+  font-size: var(--fs-caption);
+  color: var(--c-text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+  line-height: var(--lh-body);
+}
+.card-progress {
+  position: absolute;
+  left: var(--space-2);
+  right: var(--space-2);
+  bottom: var(--space-2);
+  height: 4px;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.5);
+}
+.card-corner {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  display: flex;
+  gap: var(--space-1);
+  z-index: 1;
+}
+.card-watched {
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.92);
+  color: var(--c-text-inverse);
+  box-shadow: var(--shadow-1);
+}
+.card-watched .icon { width: 14px; height: 14px; stroke-width: 2.5px; }
+
+/* Hover actions reveal after a beat so skimming the row stays calm. */
+.card-actions {
+  position: absolute;
+  inset: auto var(--space-2) var(--space-2) var(--space-2);
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  opacity: 0;
+  transform: translateY(4px);
+  /* Hidden until revealed: invisible buttons must not take clicks (otherwise a quick click on a poster's
+     lower edge opened the hidden "More options" menu or toggled My List instead of opening the title).
+     visibility flips with the reveal delay going in and after the fade going out. */
+  visibility: hidden;
+  transition: opacity var(--t-slide) var(--ease-out), transform var(--t-slide) var(--ease-out), visibility 0s linear var(--t-slide);
+  z-index: 2;
+  pointer-events: none;
+}
+.card-actions .btn { --btn-h: 2.25rem; pointer-events: auto; }
+@media (hover: hover) and (pointer: fine) {
+  html[data-input="pointer"] .card:hover .card-actions {
+    opacity: 1;
+    transform: none;
+    visibility: visible;
+    transition-delay: var(--hover-reveal-delay);
+    pointer-events: auto;
+  }
+}
+/* Reduced motion zeroes every transition-delay (base.css, !important); the reveal delay is hover intent,
+   not motion, so it comes back here (more specific, also !important). With 0 s durations the actions
+   still appear at once when it ends; leaving is immediate. */
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: reduce) {
+  html[data-input="pointer"] .card:hover .card-actions { transition-delay: var(--hover-reveal-delay) !important; }
+}
+@media (hover: hover) and (pointer: fine) {
+  :root[data-reduce-motion][data-input="pointer"] .card:hover .card-actions,
+  :root[data-motion="reduced"][data-input="pointer"] .card:hover .card-actions { transition-delay: var(--hover-reveal-delay) !important; }
+}
+.card-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  transition: opacity var(--t-slide) var(--ease-out);
+  pointer-events: none;
+}
+.card-play span {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.55);
+  box-shadow: inset 0 0 0 2px rgb(255 255 255 / 0.85);
+}
+.card-play .icon { width: var(--icon-ui); height: var(--icon-ui); margin-left: 2px; }
+.card-link[data-current] .card-play { opacity: 1; }
+
+.card--poster .card-link { --card-ratio: var(--poster-ratio); }
+.card--landscape .card-link { --card-ratio: var(--landscape-ratio); }
+.card--landscape .card-art .art-fallback { font-size: var(--fs-title-sm); }
+.card--landscape .card-art-logo {
+  position: absolute;
+  left: 7%;
+  bottom: 14%;
+  width: 46%;
+  height: 30%;
+  object-fit: contain;
+  object-position: left bottom;
+  z-index: 2; /* above the scrim (::before); no drop-shadow filter on logos (the scrim carries legibility) */
+}
+.card--landscape .card-art::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgb(0 0 0 / 0.66), transparent 60%);
+  z-index: 1;
+  pointer-events: none;
+}
+.card--square .card-link { --card-ratio: var(--square-ratio); }
+.card--artist .card-link { --card-ratio: 1; }
+.card--artist .card-art { border-radius: 50%; }
+.card--artist .card-link, .card--artist .card-link::before, .card--artist .card-link::after, .card--artist .card-art::after { border-radius: 50%; }
+.card--artist .card-body { text-align: center; }
+
+/* Episode rows (vertical lists on the show page) */
+.episode-row {
+  display: grid;
+  grid-template-columns: minmax(12rem, 18rem) 1fr auto;
+  gap: var(--space-5);
+  align-items: center;
+  padding: var(--space-3);
+  margin: 0 calc(-1 * var(--space-3));
+  border-radius: var(--radius-lg);
+  transition: background-color var(--t-focus-out) var(--ease-out);
+  scroll-margin-block: var(--space-6);
+}
+/* List-row recipe: a soft fill when current (no inversion on content-heavy rows); the still un-recedes. */
+.episode-row[data-current] { background: var(--row-current); }
+.episode-row .card-art { width: auto; margin-inline: 0; aspect-ratio: var(--landscape-ratio); border-radius: var(--radius-md); transform: none; }
+.episode-row[data-current] .card-play { opacity: 1; }
+.episode-row-head { display: flex; align-items: baseline; gap: var(--space-2); }
+.episode-row-number { color: var(--c-text-3); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
+.episode-row-title { font-size: var(--fs-body-lg); font-weight: var(--fw-semibold); color: var(--c-text); }
+.episode-row .meta-line { margin-top: var(--space-1); }
+.episode-row-overview {
+  margin-top: var(--space-2);
+  color: var(--c-text-2);
+  font-size: var(--fs-body-sm);
+  line-height: var(--lh-body);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.episode-row-status { color: var(--c-text-3); align-self: start; padding-top: var(--space-2); }
+.episode-row-status .card-watched { position: static; }
+@media (max-width: 760px) { .episode-row { grid-template-columns: 9rem 1fr; } .episode-row-status { display: none; } }
+
+/* ---- Shelf (js/components/shelf.js) ---- */
+.shelf {
+  display: block;
+  margin-top: var(--section-gap);
+  scroll-margin-top: calc(var(--topbar-h) + var(--banner-h) + var(--space-4));
+}
+.shelf-header {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-4);
+  padding: 0 var(--gutter);
+  margin-bottom: var(--space-1);
+}
+.shelf-title {
+  font-size: var(--fs-title-sm);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--tracking-title);
+}
+.shelf-more {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--c-text-3);
+  border-radius: var(--radius-xs);
+  transition: color var(--t-label) var(--ease-out);
+}
+.shelf-more .icon { width: var(--icon-inline); height: var(--icon-inline); }
+html[data-input="pointer"] .shelf-more:hover { color: var(--c-text); }
+/* Owned track (core/track.js): the viewport clips on x only (overflow: clip, so neither Tab nor a script
+   can scroll it; the lift and its shadow overflow vertically); the track moves by transform. Columns,
+   gaps and the gutter are even CSS px, so the pitch is too and resting offsets are whole device pixels. */
+.shelf-viewport {
+  position: relative;
+  overflow-x: clip;
+  overflow-clip-margin: 32px;
+}
+.shelf-track {
+  --n: var(--shelf-posters);
+  --gap: round(var(--row-gap), 2px);
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: round(down, calc((100% - (var(--n) - 1) * var(--gap)) / var(--n)), 2px);
+  gap: var(--gap);
+  padding: var(--space-5) var(--gutter-px) var(--space-6);
+  margin: calc(-1 * var(--space-2)) 0 calc(-1 * var(--space-2));
+}
+.shelf-item { min-width: 0; }
+/* "See all" closes a row with a browse target: a normal tile in the zone, same shape as the row. */
+.see-all-art {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  background: linear-gradient(160deg, var(--surface-e3), var(--surface-e1));
+  box-shadow: inset 0 0 0 1px var(--c-hairline);
+  color: var(--c-text-2);
+  font-family: var(--font-sans);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  transition: transform var(--t-focus-out) var(--ease-out), opacity var(--t-focus-out) var(--ease-out), color var(--t-label) var(--ease-out);
+}
+.see-all-art .icon { width: var(--icon-ui); height: var(--icon-ui); }
+.see-all[data-current] .see-all-art { color: var(--c-text); }
+.card-link.see-all { --card-ratio: var(--poster-ratio); }
+.shelf--landscape .card-link.see-all { --card-ratio: var(--landscape-ratio); }
+.shelf--square .card-link.see-all, .shelf--artist .card-link.see-all { --card-ratio: 1; }
+.shelf--landscape .shelf-track { --n: var(--shelf-landscape); }
+.shelf--square .shelf-track, .shelf--artist .shelf-track { --n: var(--shelf-squares); }
+.shelf-sentinel { width: 1px; height: 1px; pointer-events: none; }
+
+/* Arrows: pointer only (html[data-input="pointer"]), only when the row can move that way, never over the
+   hero. No glyph drop-shadow: the edge scrim carries legibility. */
+.shelf-arrow {
+  position: absolute;
+  top: var(--space-3);
+  bottom: var(--space-6);
+  width: calc(var(--gutter) - var(--space-2));
+  min-width: 2.75rem;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--t-slide) var(--ease-out), background-color var(--t-slide) var(--ease-out);
+  z-index: 3;
+}
+.shelf-arrow .icon { width: 28px; height: 28px; stroke-width: var(--icon-stroke-lg); }
+.shelf-arrow[data-dir="prev"] { left: 0; background: linear-gradient(to right, rgb(7 8 12 / 0.85), rgb(7 8 12 / 0)); }
+.shelf-arrow[data-dir="next"] { right: 0; background: linear-gradient(to left, rgb(7 8 12 / 0.85), rgb(7 8 12 / 0)); }
+@media (hover: hover) and (pointer: fine) {
+  html[data-input="pointer"] .shelf:hover .shelf-arrow { opacity: 1; pointer-events: auto; }
+  html[data-input="pointer"] .shelf[data-at-start] .shelf-arrow[data-dir="prev"],
+  html[data-input="pointer"] .shelf[data-at-end] .shelf-arrow[data-dir="next"] { opacity: 0; pointer-events: none; }
+}
+html[data-tv] .shelf-arrow { display: none; }
+
+/* ---- Text entrance (onboarding, profiles). The Home hero that also used it is gone (Home is now the stage,
+   views/home.css). ---- */
+@keyframes hero-text-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+/* ---- Sparse grid (js/components/grid.js) ---- */
+.sparse-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--grid-min, var(--poster-min)), 1fr));
+  gap: var(--space-7) var(--row-gap);
+  align-items: start;
+}
+.sparse-grid { position: relative; }
+.grid-sizer {
+  /* Exactly one column wide: an absolutely positioned grid child uses its grid area as the
+     containing block (an `auto` end line would mean the container's edge). */
+  position: absolute;
+  grid-column: 1 / 2;
+  inset-inline: 0;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+/* Rows of a new grid whose cells are not created yet (grid.js), at their exact height. */
+.grid-tail { grid-column: 1 / -1; height: var(--tail-h); }
+.sparse-grid--square { --grid-min: var(--square-min); }
+.sparse-grid--landscape { --grid-min: var(--landscape-min); }
+.grid-cell {
+  min-width: 0;
+  content-visibility: auto;
+  /* --grid-cell-h comes from grid.js's hidden sizer cell; skipped rows must be exactly as tall as
+     rendered ones or scrollY stops mapping to the same row (scroll restore, alphabet rail).
+     `auto` (implied by content-visibility:auto anyway) remembers a cell's last rendered height;
+     after a relayout grid.js makes far cells forget it ([data-relayout] below). */
+  contain-intrinsic-size: auto var(--grid-cell-h, 20rem);
+}
+/* Briefly set by grid.js after a relayout on cells far from the user's place: makes the browser
+   drop their remembered (pre-resize) heights. They are off screen, so nothing visibly changes. */
+.grid-cell[data-relayout] { content-visibility: hidden; contain-intrinsic-size: var(--grid-cell-h, 20rem); }
+/* content-visibility:auto implies paint containment, which would clip the hover/focus lift (scale,
+   focus glow, the caption stepping down) at the cell edge. The hovered/focused cell is on screen and
+   laid out at its real height anyway, so lifting containment there changes no geometry; the raised
+   z-index keeps the grown card above its neighbours. */
+.grid-cell:hover, .grid-cell[data-has-current] { content-visibility: visible; position: relative; z-index: 1; }
+html[data-tv] .sparse-grid { --grid-min: 11rem; }
+/* A short TV window (at 900×600 a TV poster card was taller than the space under the filter bar, so
+   it could never be wholly in view): narrower columns, so a card always fits between the bar and the window's bottom. */
+@media (max-height: 760px) { html[data-tv] :is(.sparse-grid, .static-grid) { --grid-min: 8.5rem; } }
+
+/* ---- Skeletons (js/components/skeleton.js) ---- */
+.skeleton {
+  position: relative;
+  background: var(--c-surface-2);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+}
+/* Placeholders: the exact box in e2, no sweep; after 300 ms of waiting the tone breathes
+   (opacity 0.55 ↔ 0.8, 1.6 s) — so a fast load never flickers. Reduced motion: still (base.css). */
+.skeleton { animation: skeleton-pulse 1.6s var(--ease-in-out) 300ms infinite alternate both; }
+@keyframes skeleton-pulse { from { opacity: 0.8; } to { opacity: 0.55; } }
+:root[data-motion="reduced"] .skeleton { animation: none; }
+.skeleton-art-poster { aspect-ratio: var(--poster-ratio); }
+.skeleton-art-landscape { aspect-ratio: var(--landscape-ratio); }
+.skeleton-art-square { aspect-ratio: 1; }
+/* The art box exactly as a card lays it out (its focused size, resting scaled into the cell), so a placeholder and
+   the card that replaces it are the same box: no shift, and the sparse grid's sizer stays exact. */
+.card--skeleton > :is(.skeleton-art-poster, .skeleton-art-landscape, .skeleton-art-square),
+.skeleton-cell::before {
+  width: calc(100% / var(--lift-rest-scale));
+  margin-inline: calc((1 - 1 / var(--lift-rest-scale)) / 2 * 100%);
+  transform: scale(var(--lift-rest-scale));
+}
+.skeleton-line { height: 0.75rem; border-radius: var(--radius-xs); margin-top: var(--space-2); width: 70%; }
+.card-body > .skeleton-line { margin-top: 0.25rem; }
+.skeleton-line.short { width: 42%; }
+.skeleton-title { height: 1.25rem; width: 14rem; border-radius: var(--radius-xs); }
+.skeleton-hero { height: clamp(32rem, 56.25vw, 88vh); border-radius: 0; }
+/* skeletonCell(): the sparse grid's pending cell. ::before = the art box, ::after = .card-body's box
+   (border-box: padding-top + the same min-height) with the two caption bars as backgrounds, so it is
+   exactly as tall as skeletonCard() and every card (the grid's sizer measures skeletonCard()). */
+.skeleton-cell::before {
+  content: "";
+  display: block;
+  aspect-ratio: var(--poster-ratio);
+  border-radius: var(--radius-card);
+  background: var(--c-surface-2);
+}
+.skeleton-cell--landscape::before { aspect-ratio: var(--landscape-ratio); }
+.skeleton-cell--square::before { aspect-ratio: 1; }
+.skeleton-cell--artist::before { aspect-ratio: 1; border-radius: 50%; }
+.skeleton-cell::after {
+  content: "";
+  display: block;
+  padding-top: var(--space-2);
+  min-height: calc(var(--space-2) + var(--fs-body-sm) * var(--lh-snug) + 0.125rem + var(--fs-caption) * var(--lh-body));
+  background:
+    linear-gradient(var(--c-surface-2) 0 0) 0 calc(var(--space-2) + 0.25rem) / 70% 0.75rem no-repeat,
+    linear-gradient(var(--c-surface-2) 0 0) 0 calc(var(--space-2) + 1.25rem) / 42% 0.75rem no-repeat;
+}
+.skeleton-cell--artist::after { background-position-x: 50%; }
+
+/* ---- Menu / popover (js/components/menu.js) ---- */
+/* Menus: an opaque e3 panel (no blur: text keeps LCD AA on Windows), rows of equal height on
+   one sliding white platter (core/platter.js). Opening fades and rises 4 px from the anchor side (no
+   scale, so the text is crisp at once); closing fades. Hover = current: exactly one lit row. */
+.menu {
+  position: fixed;
+  min-width: 14rem;
+  max-width: min(24rem, calc(100vw - 2rem));
+  max-height: min(70vh, 32rem);
+  overflow-y: auto;
+  padding: var(--space-2);
+  border-radius: var(--r-3);
+  background: var(--surface-popover);
+  border: 1px solid var(--c-hairline);
+  box-shadow: var(--shadow-popover), var(--surface-edge);
+  animation: menu-in var(--t-panel-in) var(--ease-out) both;
+  overscroll-behavior: contain;
+  isolation: isolate;
+}
+.menu[data-closing] { animation: menu-out var(--t-panel-out) var(--ease-in) both; }
+.menu[data-side="above"] { animation-name: menu-in-above; }
+.menu[data-side="above"][data-closing] { animation-name: menu-out; }
+@keyframes menu-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@keyframes menu-in-above { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes menu-out { to { opacity: 0; } }
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: var(--control-h);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--r-2);
+  text-align: left;
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-medium);
+  color: var(--c-text);
+}
+.menu-item .icon { width: var(--icon-inline); height: var(--icon-inline); color: var(--c-text-2); transition: color var(--t-label) var(--ease-out); }
+.menu-item:active { transform: scale(0.98); transition: transform var(--t-press-in) var(--ease-out); }
+.menu-item[data-current] .menu-item-hint { color: rgb(10 11 16 / 0.6); }
+.menu-item[data-current] .menu-item-check { color: var(--c-accent-deep); }
+.menu-item[aria-disabled="true"] { opacity: 0.45; pointer-events: none; }
+.menu-item-label { flex: 1; min-width: 0; }
+.menu-item-hint { color: var(--c-text-3); font-size: var(--fs-caption); }
+.menu-item-check { width: var(--icon-inline); display: grid; place-items: center; color: var(--c-accent-strong); }
+.menu-item-check .icon { color: inherit; }
+.menu-item--danger { color: var(--c-danger-text); }
+.menu-item--danger .icon { color: inherit; }
+.menu-item--danger[data-current], .menu-item--danger[data-current] .icon { color: var(--danger-on-platter); }
+.menu-separator { height: 1px; margin: var(--space-2) var(--space-1); background: var(--c-hairline); }
+.menu-label {
+  padding: var(--space-2) var(--space-3) var(--space-1);
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+  color: var(--c-text-3);
+}
+.menu-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  margin-bottom: var(--space-1);
+}
+.menu-header-name { font-weight: var(--fw-semibold); font-size: var(--fs-body); }
+.menu-header-meta { color: var(--c-text-3); font-size: var(--fs-caption); }
+/* The account menu's header avatar at the control height (whole CSS px per root step). */
+.menu--account .menu-header .avatar { --avatar-size: var(--control-h); }
+
+/* ---- Sheet / dialog (js/components/sheet.js) ---- */
+.sheet-root {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: var(--space-6);
+}
+.sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgb(3 4 7 / 0.72);
+  animation: fade-in var(--t-sheet) var(--ease-out) both;
+}
+.sheet {
+  --sheet-w: 34rem;
+  position: relative;
+  width: min(var(--sheet-w), 100%);
+  max-height: min(88vh, 60rem);
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--r-3);
+  background: var(--surface-popover);
+  border: 1px solid var(--c-hairline);
+  box-shadow: var(--shadow-popover), var(--surface-edge);
+  animation: sheet-in var(--t-sheet) var(--ease-out) both;
+  overflow: hidden;
+}
+.sheet-root[data-closing] .sheet { animation: sheet-out var(--t-panel-out) var(--ease-in) both; }
+.sheet-root[data-closing] .sheet-backdrop { animation: fade-out var(--t-panel-out) var(--ease-in) both; }
+.sheet--sm { --sheet-w: 26rem; }
+.sheet--lg { --sheet-w: 52rem; }
+.sheet--bare { background: transparent; border: 0; box-shadow: none; }
+@keyframes sheet-in { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+@keyframes sheet-out { to { opacity: 0; } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes fade-out { to { opacity: 0; } }
+
+/* ---- Trailer overlay (js/components/trailer-overlay.js) ----
+   The renderer draws only the chrome; the video is a native view the shell lays over .trailer-stage,
+   above every DOM layer. So the stage stays clear of the toast zone at the bottom, and it has no
+   rounded corners or transforms (the native view is a plain rectangle at the stage's rect). */
+.trailer-root {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: var(--space-6) var(--gutter) var(--space-10);
+}
+.trailer-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgb(3 4 7 / 0.94);
+  animation: fade-in var(--t-sheet) var(--ease-out) both;
+}
+.trailer {
+  /* Header + hint + gaps: the 16:9 stage gets whatever height is left. */
+  --trailer-chrome: 7rem;
+  position: relative;
+  width: min(80rem, 100%, calc((100dvh - var(--trailer-chrome) - var(--space-6) - var(--space-10)) * 16 / 9));
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  animation: fade-in var(--t-sheet) var(--ease-out) both;
+}
+.trailer-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); min-width: 0; }
+.trailer-titles { display: flex; flex-direction: column; gap: var(--space-0); min-width: 0; }
+.trailer-eyebrow {
+  color: var(--c-text-3);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.trailer-title {
+  overflow: hidden;
+  font-size: var(--fs-title);
+  font-weight: var(--fw-bold);
+  line-height: var(--lh-snug);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.trailer-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  display: grid;
+  place-items: center;
+  background: #000;
+  box-shadow: var(--shadow-3);
+}
+.trailer-message {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-4);
+  padding: var(--space-6);
+  color: var(--c-text-2);
+  text-align: center;
+}
+.trailer-hint { color: var(--c-text-3); font-size: var(--fs-body-sm); text-align: center; }
+.trailer-root[data-closing] { opacity: 0; transition: opacity var(--t-panel-out) var(--ease-in); }
+html[data-tv] .trailer { --trailer-chrome: 9rem; }
+/* Header stays put while the body scrolls, so close is always visible. */
+.sheet-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-5) var(--space-5) var(--space-3) var(--space-7);
+}
+.sheet-title { flex: 1; font-size: var(--fs-title-sm); font-weight: var(--fw-bold); }
+.sheet-close { --btn-h: var(--control-h-sm); color: var(--c-text-2); background: var(--c-surface-2); }
+.sheet-close .icon { width: var(--icon-inline); height: var(--icon-inline); }
+
+.sheet-body { flex: 1; overflow-y: auto; padding: var(--space-2) var(--space-7) var(--space-7); overscroll-behavior: contain; }
+.sheet-footer {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-7) var(--space-6);
+  border-top: 1px solid var(--c-hairline);
+}
+.sheet-message { color: var(--c-text-2); line-height: var(--lh-relaxed); }
+.sheet-actions { display: flex; justify-content: flex-end; gap: var(--space-3); width: 100%; }
+/* A confirm is an alert, not a form: title, one or two sentences, the choices — no hairline, no close button. */
+.sheet--confirm .sheet-header { padding: var(--space-7) var(--space-7) var(--space-2); }
+.sheet--confirm .sheet-title { font-size: var(--fs-title-sm); font-weight: var(--fw-semibold); letter-spacing: var(--tracking-title); line-height: 1.3; }
+.sheet--confirm .sheet-body { padding: 0 var(--space-7) var(--space-6); }
+.sheet--confirm .sheet-message { font-size: var(--fs-body); line-height: var(--lh-body); }
+.sheet--confirm .sheet-footer { border-top: 0; padding: 0 var(--space-7) var(--space-7); }
+html[data-tv] .sheet--confirm .sheet-actions .btn { flex: 1; }
+@media (max-width: 640px) {
+  .sheet-root { place-items: end center; padding: 0; }
+  .sheet { border-radius: var(--r-3) var(--r-3) 0 0; max-height: 92vh; }
+}
+
+/* ---- Toast (js/components/toast.js) — always above dialogs and the player, so a message is never hidden ----
+   A transform-only stack: every toast sits on the stack's bottom edge in layout and is lifted by --toast-y (set by
+   toast.js from toast-model.js stackOffsets), so arrivals and departures slide the others (200 ms) and nothing moves in
+   layout. The stack itself is a zero-height line where the layer's padding puts it (above the dock or the player's
+   controls, layout.css). Entrance: rise 12 px + fade (the individual `translate` property, so it composes with the
+   stack's transform); exit: a fade in place. */
+.toast-stack { position: relative; width: 100%; height: 0; row-gap: var(--space-2); }
+.toast {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  width: max-content;
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: calc(var(--control-h-sm) + 16px);
+  max-width: min(36rem, 100%);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border-radius: var(--r-3);
+  background: var(--surface-popover);
+  border: 1px solid var(--c-hairline);
+  box-shadow: var(--shadow-popover), var(--surface-edge);
+  font-size: var(--fs-body-sm);
+  font-weight: var(--fw-medium);
+  transform: translateY(calc(-1 * var(--toast-y, 0px)));
+  transition: transform var(--t-slide) var(--ease-out);
+  animation: toast-enter var(--t-slide) var(--ease-out) backwards;
+}
+.toast[data-leaving] { animation: toast-out 160ms var(--ease-in) both; }
+.toast > .icon { width: var(--icon-ui); height: var(--icon-ui); }
+.toast--success > .icon { color: var(--c-success); }
+.toast--error > .icon { color: var(--c-danger); }
+.toast--info > .icon { color: var(--c-accent-strong); }
+.toast-message { flex: 1; padding-right: var(--space-2); }
+.toast .btn { --btn-h: var(--control-h-sm); }
+.toast:not(:has(.btn)) { padding-right: var(--space-5); }
+@keyframes toast-enter { from { opacity: 0; translate: 0 12px; } to { opacity: 1; translate: 0 0; } }
+@keyframes toast-out { to { opacity: 0; } }
+
+/* ---- Status banner (js/components/banner.js) ---- */
+.banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--gutter);
+  min-height: calc(var(--control-h-sm) + 12px);
+  font-size: var(--fs-body-sm);
+  color: var(--c-text);
+  background: var(--surface-e3);
+  border-bottom: 1px solid var(--c-hairline);
+}
+.banner-slot[data-place="bottom"] .banner { border-bottom: 0; border-top: 1px solid var(--c-hairline); }
+.banner { box-shadow: var(--shadow-2); }
+@media (forced-colors: active) { .banner { border: 1px solid CanvasText; box-shadow: none; } }
+.banner .icon { width: var(--icon-ui); height: var(--icon-ui); color: var(--c-accent-strong); }
+.banner--warning .icon { color: var(--c-warning); }
+.banner--error .icon { color: var(--c-danger); }
+.banner-message { flex: 1; min-width: 0; }
+.banner-message strong { font-weight: var(--fw-semibold); }
+.banner-meter { width: 9rem; flex: none; }
+.banner .btn { --btn-h: var(--control-h-sm); }
+
+/* ---- Empty / error states ---- */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--space-3);
+  max-width: 34rem;
+  margin: var(--space-11) auto;
+  padding: 0 var(--space-4);
+}
+/* The empty / error recipe: centred; a 48 px line icon (no badge, no brand violet — it is not a focus or a progress); a title-2
+   headline; one body sentence; one primary platter action (secondary actions are secondary platters). */
+.empty-state-icon { display: grid; place-items: center; margin-bottom: var(--space-2); color: var(--c-text-2); }
+.empty-state-icon .icon { width: 48px; height: 48px; stroke-width: var(--icon-stroke-lg); }
+.empty-state-title { font-family: var(--font-sans); font-size: 1.375rem; font-weight: var(--fw-semibold); letter-spacing: -0.012em; line-height: 1.2; }
+.empty-state-body { color: var(--c-text-2); font-size: var(--fs-body); line-height: 1.5; max-width: 30rem; }
+.empty-state-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-3); margin-top: var(--space-4); }
+
+/* ---- PIN pad (js/components/pin-pad.js) ---- */
+/* The pad sits in the profile's colour: a soft wash from the top of the sheet, the light its picker tile carried. */
+.sheet--pin {
+  --sheet-w: 24rem;
+  --profile-light: oklch(from var(--profile-color, #8a8fa3) clamp(0.62, l, 0.78) clamp(0.06, c, 0.17) h);
+  background:
+    radial-gradient(90% 55% at 50% 0%, rgb(from var(--profile-light) r g b / 0.2), transparent 75%),
+    var(--surface-popover);
+}
+.sheet--pin .sheet-header { position: absolute; top: 0; right: 0; padding: var(--space-4); z-index: 1; }
+.sheet--pin .sheet-body { padding: var(--space-7) var(--space-6) var(--space-6); }
+.pin-pad {
+  --pin-key: 72px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+}
+.pin-pad-header { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); text-align: center; }
+.pin-pad-name { font-size: var(--fs-title-sm); font-weight: var(--fw-bold); }
+.pin-pad-prompt { color: var(--c-text-2); font-size: var(--fs-body-sm); }
+.pin-pad-avatar .avatar { --avatar-size: calc(var(--control-h-lg) + 16px); font-size: calc(var(--control-h-lg) * 0.5); }
+.pin-dots { display: flex; gap: var(--space-3); min-height: 1rem; margin-top: var(--space-1); }
+.pin-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid rgb(255 255 255 / 0.45);
+  transition: background-color var(--t-focus-out) var(--ease-out), border-color var(--t-focus-out) var(--ease-out);
+}
+.pin-dot[data-filled] { background: #fff; border-color: #fff; }
+.pin-pad[data-error] .pin-dots { animation: pin-shake 420ms var(--ease-out) both; }
+.pin-pad[data-error] .pin-dot { border-color: var(--c-danger); }
+@keyframes pin-shake {
+  0%, 100% { transform: none; }
+  20% { transform: translateX(-9px); }
+  40% { transform: translateX(8px); }
+  60% { transform: translateX(-5px); }
+  80% { transform: translateX(3px); }
+}
+.pin-status {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 0.35em;
+  min-height: 1.5em;
+  font-size: var(--fs-body-sm);
+  text-align: center;
+}
+.pin-message { color: var(--c-danger-text); text-align: center; }
+.pin-countdown { color: var(--c-text-2); }
+.pin-countdown .tabular { font-variant-numeric: tabular-nums; }
+.pin-pad[data-locked] .pin-dots { opacity: 0.4; }
+.pin-keys { display: grid; grid-template-columns: repeat(3, var(--pin-key)); gap: var(--space-3) var(--space-5); }
+html[data-tv] .pin-pad { --pin-key: 96px; }
+/* Key recipe (PIN pad, TV keyboard): a resting platter circle; current = the white platter, dark digit;
+   pressed = the platter scales 0.94. */
+.pin-key {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  width: var(--pin-key);
+  height: var(--pin-key);
+  border-radius: 50%;
+  font-family: var(--font-sans);
+  font-size: calc(var(--pin-key) * 0.36);
+  font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
+  color: var(--c-text);
+  transition: color var(--t-label) var(--ease-out);
+}
+.pin-key::before,
+.pin-key::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 50%;
+  transition: opacity var(--t-focus-out) var(--ease-out), transform var(--t-press-out) var(--ease-out);
+}
+.pin-key::before { background: var(--platter-rest); box-shadow: inset 0 0 0 1px var(--c-hairline); }
+.pin-key::after { background: var(--current-platter); opacity: 0; }
+.pin-key[data-current] { color: var(--on-current-platter); }
+.pin-key[data-current]::after { opacity: 1; transition-duration: var(--t-focus-in), var(--t-press-out); }
+.pin-key:active:not(:disabled)::before, .pin-key:active:not(:disabled)::after { transform: scale(0.94); transition-duration: var(--t-press-in); }
+.pin-key--quiet { color: var(--c-text-2); }
+.pin-key--quiet::before { background: transparent; box-shadow: none; }
+.pin-key--quiet .icon { width: var(--icon-ui); height: var(--icon-ui); }
+/* Unlock is the pad's primary: a brighter resting platter with a white arrow — never white unless it is current,
+   so exactly one key is ever white. */
+.pin-key--ok { color: var(--c-text); }
+.pin-key--ok::before { background: var(--platter-rest-primary); box-shadow: none; }
+.pin-key--ok .icon { width: var(--icon-ui); height: var(--icon-ui); }
+/* Inactive (aria-disabled): the label dims, the platter stays, and the key keeps its place in the remote's 3 × 4
+   grid (a disabled key would drop focus). When current it still takes the white platter. */
+.pin-key[aria-disabled="true"] { color: var(--c-text-3); }
+.pin-key[aria-disabled="true"][data-current] { color: rgb(10 11 16 / 0.45); }
+.pin-key[aria-disabled="true"]:active::before,
+.pin-key[aria-disabled="true"]:active::after { transform: none; }
+.pin-key--ok[aria-disabled="true"]::before { background: var(--platter-rest); box-shadow: inset 0 0 0 1px var(--c-hairline); }
+
+/* ---- On-screen keyboard (js/components/tv-keyboard.js) ---- */
+.osk { display: flex; flex-direction: column; gap: var(--space-4); }
+.osk-preview {
+  min-height: 3.25rem;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: rgb(255 255 255 / 0.06);
+  border: 1px solid var(--c-hairline-strong);
+  font-size: var(--fs-title-sm);
+  word-break: break-all;
+}
+.osk-preview:empty::before { content: attr(data-placeholder); color: var(--c-text-3); }
+.osk-rows { display: flex; flex-direction: column; gap: var(--space-2); align-items: center; }
+.osk-row { display: flex; gap: var(--space-2); justify-content: center; flex-wrap: wrap; }
+/* Keys (the key recipe, data-look="key"; the same language as the search keypad, views/search.css .keypad-key): the
+   label never scales; a rest platter (::before) and the white platter (::after) sit behind it, inset at rest and
+   full-size when current, so only one key is ever white. "Done" rests on the stronger platter, never white. */
+.osk-key {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--control-h);
+  height: var(--control-h);
+  padding: 0 12px;
+  color: var(--c-text);
+  font-size: var(--fs-body-lg);
+  font-weight: var(--fw-medium);
+  transition: color var(--t-label) var(--ease-out);
+}
+.osk-key::before,
+.osk-key::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: var(--r-2);
+  transform: scale(0.92);
+  transition: transform var(--t-focus-out) var(--ease-out), opacity var(--t-focus-out) var(--ease-out);
+}
+.osk-key::before { background: var(--platter-rest); }
+.osk-key::after { background: var(--current-platter); opacity: 0; }
+.osk-key--wide { min-width: 7rem; font-size: var(--fs-body-sm); font-weight: var(--fw-semibold); }
+.osk-key--wide::before,
+.osk-key--wide::after { transform: scale(0.96, 0.92); }
+.osk-key--primary::before { background: var(--platter-rest-primary); }
+.osk-key[data-current] { color: var(--on-current-platter); }
+.osk-key[data-current]::before,
+.osk-key[data-current]::after { transform: none; transition-duration: var(--t-focus-in); }
+.osk-key[data-current]::after { opacity: 1; }
+.osk-key:active::before,
+.osk-key:active::after { transform: scale(0.94); transition-duration: var(--t-press-in); }
+html[data-motion="reduced"] .osk-key::before,
+html[data-motion="reduced"] .osk-key::after { transform: none; }
+
+/* ---- Disclosure / list rows used by settings and menus ---- */
+.list-group {
+  border-radius: var(--radius-lg);
+  background: var(--c-surface-1);
+  border: 1px solid var(--c-hairline);
+  overflow: hidden;
+}
+.list-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-height: 3.75rem;
+  padding: var(--space-3) var(--space-5);
+}
+.list-row + .list-row { border-top: 1px solid var(--c-hairline); }
+/* Settings content row: the row's control is the current item; the row is its container and brightens. */
+.list-row { transition: background-color var(--t-focus-out) var(--ease-out); }
+.list-row[data-has-current] { background: var(--row-current); transition-duration: var(--t-focus-in); }
+/* Content row recipe (list rows, data-look="row"): a whole row that is itself the focusable (an episode,
+   a track, a queue entry, a result, a settings link) — transparent at rest, one soft --row-current fill when
+   current (fill and text fade together, 140 / 180 ms), never inverted (content-heavy), radius constant.
+     <button class="row-button" data-look="row" data-focus-key="…"> <span class="row-button-title">…</span> … </button>
+   Equal heights in a column keep the fill steady; meta text brightens with it. */
+.row-button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  width: 100%;
+  min-height: var(--control-h-lg);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--r-2);
+  text-align: left;
+  color: var(--c-text);
+  background: transparent;
+  transition: background-color var(--t-focus-out) var(--ease-out), color var(--t-focus-out) var(--ease-out);
+}
+.row-button .row-button-meta { color: var(--c-text-3); font-size: var(--fs-caption); transition: color var(--t-focus-out) var(--ease-out); }
+.row-button[data-current] { background: var(--row-current); transition-duration: var(--t-focus-in); }
+.row-button[data-current] .row-button-meta { color: var(--c-text-2); transition-duration: var(--t-focus-in); }
+.row-button-title { flex: 1; min-width: 0; font-size: var(--fs-body); font-weight: var(--fw-medium); }
+.row-button > .icon { color: var(--c-text-2); }
+.list-row-text { flex: 1; min-width: 0; }
+.list-row-title { font-weight: var(--fw-semibold); font-size: var(--fs-body); }
+.list-row-sub { color: var(--c-text-3); font-size: var(--fs-caption); margin-top: 0.1rem; }
+
+/* ---- Card action box: overlays exactly the art area (same aspect ratio, top of the card) ---- */
+.card-actions-box {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  aspect-ratio: var(--poster-ratio);
+  display: flex;
+  align-items: flex-end;
+  pointer-events: none;
+  z-index: 2;
+}
+.card--landscape .card-actions-box { aspect-ratio: var(--landscape-ratio); }
+.card--square .card-actions-box { aspect-ratio: 1; }
+.card-actions-box .card-actions { position: relative; inset: auto; width: 100%; padding: var(--space-2); }
+
+/* Episode rows rendered as buttons */
+button.episode-row { width: 100%; text-align: left; color: inherit; }
+.episode-row-body { min-width: 0; }
+
+/* Menu click-catcher */
+.menu-root { position: fixed; inset: 0; }
+
+/* Hero logo heading wrapper */
+.hero-logo-wrap { margin: 0; line-height: 0; }
+
+/* Skeleton round art for artists */
+.skeleton-round { border-radius: 50%; }
+.card--skeleton { pointer-events: none; }

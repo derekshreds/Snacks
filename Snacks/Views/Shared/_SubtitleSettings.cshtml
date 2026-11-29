@@ -43,6 +43,29 @@
                 <div class="form-text">Container format for extracted subtitle files.</div>
             </div>
 
+            <div id="@(formPrefix)SidecarOptionsWrapper">
+                <div class="mb-3">
+                    <label for="@(formPrefix)SidecarLanguageTag" class="form-label">Sidecar Language Tag</label>
+                    <select class="form-select" id="@(formPrefix)SidecarLanguageTag" name="SidecarLanguageTag">
+                        <option value="ThreeLetter" selected>3-letter (Movie.eng.srt)</option>
+                        <option value="TwoLetter">2-letter (Movie.en.srt)</option>
+                    </select>
+                    <div class="form-text">Language code in sidecar file names.</div>
+                </div>
+
+                <div class="form-check mb-3">
+                    <input class="form-check-input" type="checkbox" id="@(formPrefix)SidecarBestTrackPerLanguage" name="SidecarBestTrackPerLanguage">
+                    <label class="form-check-label" for="@(formPrefix)SidecarBestTrackPerLanguage">Only the best track per language</label>
+                    <div class="form-text">Write one sidecar per language instead of <code>.eng.srt</code>, <code>.eng.2.srt</code>, …: a full track over forced, non-SDH over SDH, the default track, text over image, then the larger track.</div>
+                </div>
+
+                <div class="form-check mb-3">
+                    <input class="form-check-input" type="checkbox" id="@(formPrefix)SkipExistingSidecars" name="SkipExistingSidecars">
+                    <label class="form-check-label" for="@(formPrefix)SkipExistingSidecars">Skip languages that already have a sidecar</label>
+                    <div class="form-text">Don't extract a language again when a sidecar for it (2- or 3-letter tag) already sits next to the video, and don't queue a file just for those.</div>
+                </div>
+            </div>
+
             <div class="form-check mb-3">
                 <input class="form-check-input" type="checkbox" id="@(formPrefix)ConvertImageSubtitlesToSrt" name="ConvertImageSubtitlesToSrt">
                 <label class="form-check-label" for="@(formPrefix)ConvertImageSubtitlesToSrt">Convert image-based subtitles to SRT (OCR)</label>

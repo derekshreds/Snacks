@@ -39,7 +39,9 @@
                 <div class="col-md-3 form-check"><input type="checkbox" class="form-check-input" id="notifEventScanCompleted"><label class="form-check-label" for="notifEventScanCompleted">Scan Completed</label></div>
                 <div class="col-md-3 form-check"><input type="checkbox" class="form-check-input" id="notifEventNodeOffline" checked><label class="form-check-label" for="notifEventNodeOffline">Node Offline</label></div>
                 <div class="col-md-3 form-check"><input type="checkbox" class="form-check-input" id="notifEventNodeOnline" checked><label class="form-check-label" for="notifEventNodeOnline">Node Online</label></div>
+                <div class="col-md-3 form-check"><input type="checkbox" class="form-check-input" id="notifEventFileReplaced"><label class="form-check-label" for="notifEventFileReplaced">File Replaced</label></div>
             </div>
+            <div class="form-text">File Replaced fires after an output replaces its original or is written beside it. Webhooks get the job id, source and output paths, action, sizes, durations and codec; a failed delivery is retried twice and never holds up the job.</div>
 
             <button class="btn btn-primary btn-sm mt-3" id="saveNotificationConfig"><i class="fas fa-save me-1"></i> Save Notifications</button>
         </div>
@@ -99,9 +101,20 @@
         </div>
     </div>
 
+    @* Plex/Jellyfin are servers the user already runs; Snacks only asks them to rescan. Labelled
+       "External media servers" so they are not confused with Snacks' own optional Media Server
+       (Settings → Media Server). Copy only — behaviour and element IDs are unchanged. *@
+    <div class="col-12">
+        <div class="settings-section-title mb-1"><i class="fas fa-server me-2"></i>External media servers</div>
+        <div class="form-text mt-0">
+            Plex or Jellyfin servers you already run elsewhere. Snacks can ask them to rescan after an encode so
+            they pick up the new file. This is separate from Snacks' own optional media server (Settings &rarr; Media Server).
+        </div>
+    </div>
+
     <div class="col-md-6">
         <div class="encoder-panel rounded">
-            <h6 class="fw-bold mb-3"><i class="fas fa-play-circle me-2" style="color:#e5a00d"></i>Plex</h6>
+            <h6 class="fw-bold mb-3"><i class="fas fa-play-circle me-2" style="color:#e5a00d"></i>Plex <small class="text-muted fw-normal">(external media server)</small></h6>
             <div class="form-check form-switch mb-3">
                 <input class="form-check-input" type="checkbox" id="plexEnabled">
                 <label class="form-check-label" for="plexEnabled">Enable Plex integration</label>
@@ -115,7 +128,7 @@
 
     <div class="col-md-6">
         <div class="encoder-panel rounded">
-            <h6 class="fw-bold mb-3"><i class="fas fa-circle-play me-2" style="color:#aa5cc3"></i>Jellyfin</h6>
+            <h6 class="fw-bold mb-3"><i class="fas fa-circle-play me-2" style="color:#aa5cc3"></i>Jellyfin <small class="text-muted fw-normal">(external media server)</small></h6>
             <div class="form-check form-switch mb-3">
                 <input class="form-check-input" type="checkbox" id="jellyfinEnabled">
                 <label class="form-check-label" for="jellyfinEnabled">Enable Jellyfin integration</label>
@@ -186,8 +199,28 @@
                 <input class="form-check-input" type="checkbox" id="tmdbEnabled">
                 <label class="form-check-label" for="tmdbEnabled">Enable TMDb original-language lookup</label>
             </div>
-            <div class="mb-2"><label class="form-label">API Key (v3)</label><input type="password" class="form-control form-control-sm" id="tmdbApiKey"></div>
-            <div class="d-flex gap-2"><button class="btn btn-sm btn-outline-primary" id="testTmdb"><i class="fas fa-vial me-1"></i>Test</button><span class="small align-self-center" id="tmdbTestResult"></span></div>
+            <details id="tmdbOwnKey">
+                <summary class="form-label fw-semibold" id="tmdbOwnKeyToggle">Use your own TMDB key (optional)</summary>
+                <div class="mt-2">
+                    <div class="mb-2"><label class="form-label">API Key (v3)</label><input type="password" class="form-control form-control-sm" id="tmdbApiKey"></div>
+                    <div class="form-text mb-2">Leave empty to use Snacks' built-in TMDB key.</div>
+                    <div class="d-flex gap-2"><button class="btn btn-sm btn-outline-primary" id="testTmdb"><i class="fas fa-vial me-1"></i>Test</button><span class="small align-self-center" id="tmdbTestResult"></span></div>
+                </div>
+            </details>
+        </div>
+    </div>
+
+    <div class="col-md-6">
+        <div class="encoder-panel rounded">
+            <h6 class="fw-bold mb-3"><i class="fas fa-image me-2 text-primary"></i>fanart.tv</h6>
+            <div class="form-text mb-3">Artist photos, backgrounds and logos for the media server's music, while its "Fetch music info and artwork online" setting is on.</div>
+            <details id="fanartOwnKey">
+                <summary class="form-label fw-semibold" id="fanartOwnKeyToggle">Use your own fanart.tv key (optional)</summary>
+                <div class="mt-2">
+                    <div class="mb-2"><label class="form-label" for="fanartPersonalKey">Personal API key</label><input type="password" class="form-control form-control-sm" id="fanartPersonalKey" autocomplete="off"></div>
+                    <div class="form-text">Leave empty to use Snacks' built-in fanart.tv key. A personal key shows newly added artwork sooner.</div>
+                </div>
+            </details>
         </div>
     </div>
 

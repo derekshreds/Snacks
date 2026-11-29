@@ -23,4 +23,9 @@
     <ProjectReference Include="..\Snacks\Snacks.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Recorded-shape TMDB responses and a small demo fixture folder (synthetic titles and names). -->
+    <None Include="MediaServer\Catalog\Fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

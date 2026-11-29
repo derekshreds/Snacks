@@ -80,9 +80,41 @@ public sealed class SchedulerRotationAndClaimTests : IDisposable
         IsHardware      = true,
     };
 
+    /******************************************************************
+     *  Local dispatch spreads jobs across cards
+     ******************************************************************/
+
+    /// <summary>
+    ///     The local scheduler tries the device with the most free slots first (its cap minus what the ledger holds),
+    ///     ties in detection order — so two cards of a vendor share jobs instead of the first filling up. A card turned
+    ///     off in the Hardware dialog has no free slot and goes last.
+    /// </summary>
+    [Fact]
+    public void Local_dispatch_tries_the_card_with_the_most_free_slots_first()
+    {
+        var svc = NewService(out var ledger);
+        var first  = Gpu("nvidia:0", "h265");
+        var second = Gpu("nvidia:1", "h265");
+        first.DefaultConcurrency  = 2;
+        second.DefaultConcurrency = 2;
+        var cards = new List<HardwareDevice> { first, second };
+
+        svc.OrderByFreeLocalSlots(cards).Select(d => d.DeviceId).Should().Equal("nvidia:0", "nvidia:1");
+
+        ledger.TryReserve("master-local", "nvidia:0", "job-a", "a.mkv").Should().BeTrue();
+        svc.OrderByFreeLocalSlots(cards).Select(d => d.DeviceId).Should().Equal("nvidia:1", "nvidia:0");
+
+        ledger.Release("job-a", ReleaseReason.Completed);
+        svc.SetLocalDeviceSettingsProvider(id => id == "nvidia:0" ? (false, (int?)null) : (true, (int?)null));
+        svc.OrderByFreeLocalSlots(cards).Select(d => d.DeviceId).Should().Equal("nvidia:1", "nvidia:0");
+
+        svc.SetLocalDeviceSettingsProvider(id => id == "nvidia:1" ? (true, (int?)4) : (true, (int?)null));
+        svc.OrderByFreeLocalSlots(cards).Select(d => d.DeviceId).Should().Equal("nvidia:1", "nvidia:0");
+    }
+
 
     /******************************************************************
-     *  RC1 — capacity deferral must not rotate the window
+     *  Capacity deferral must not rotate the window
      ******************************************************************/
 
     [Fact]
@@ -156,7 +188,7 @@ public sealed class SchedulerRotationAndClaimTests : IDisposable
 
 
     /******************************************************************
-     *  RC3 — cluster claims: no Processing flash, no requeue on bounce
+     *  Cluster claims: no Processing flash, no requeue on bounce
      ******************************************************************/
 
     [Fact]
@@ -265,6 +297,111 @@ public sealed class SchedulerRotationAndClaimTests : IDisposable
         svc.GetQueueWindowSnapshot().Should().Contain(w => w.Path == lowPath,
             "a claimed item must never be evicted mid-evaluation");
 
+        svc.ReleaseDispatchClaim(claimed);
+    }
+
+
+    /******************************************************************
+     *  Update wind-down: nothing new starts, the queue is kept
+     ******************************************************************/
+
+    /// <summary> A device with a free slot and a servable item: the scheduler would start it at once. </summary>
+    private async Task<(TranscodingService Svc, SlotLedger Ledger, string Path, MediaFileRepositoryHandle Repo)> ServableQueueAsync()
+    {
+        var repo = NewRepo();
+        var path = await SeedRowAsync(repo, bitrate: 90_000);
+        var svc  = new TranscodingService(new FileService(), new FfprobeService(), new NullHubContext(), repo.Repo);
+        var ledger = new SlotLedger((_, _) => 1, _ => { });
+        svc.SetSlotLedger(ledger);
+        svc.SetDetectedDevicesForTest(new List<HardwareDevice> { Gpu("nvidia", "h265") });
+        return (svc, ledger, path, repo);
+    }
+
+    /// <summary> Whether the scheduler took the item (it left the queue or reserved the device for it). </summary>
+    private static async Task<bool> StartedAsync(TranscodingService svc, MediaFileRepositoryHandle repo, string path)
+    {
+        var until = DateTime.UtcNow.AddSeconds(10);
+        while (DateTime.UtcNow < until)
+        {
+            var row = await repo.Repo.GetByPathAsync(path);
+            if (row != null && row.Status != MediaFileStatus.Queued) return true;
+            if (svc.GetActiveLocalJobs().Count > 0) return true;
+            await Task.Delay(50);
+        }
+        return false;
+    }
+
+    [Fact]
+    public async Task While_winding_down_for_an_update_no_new_encode_starts_and_the_queue_is_kept()
+    {
+        var (svc, ledger, path, repo) = await ServableQueueAsync();
+        svc.UpdateHold.Begin("9.9.9", DateTime.UtcNow);
+
+        using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2)))
+            await svc.RunSchedulerForTestAsync(new EncoderOptions { Codec = "h265" }, cts.Token);
+
+        svc.GetActiveLocalJobs().Should().BeEmpty("nothing starts while winding down");
+        (await repo.Repo.GetByPathAsync(path))!.Status.Should().Be(MediaFileStatus.Queued, "the queue is kept, not failed or dropped");
+        (await repo.Repo.CountQueuedLocalAsync()).Should().Be(1);
+        svc.IsPaused.Should().BeFalse("the wind-down is not the user's Pause");
+        ledger.TryReserve("master-local", "nvidia", Guid.NewGuid().ToString(), "probe").Should().BeTrue("no slot was taken");
+    }
+
+    [Fact]
+    public async Task A_cancelled_wind_down_lets_the_queue_carry_on_at_once()
+    {
+        var (svc, _, path, repo) = await ServableQueueAsync();
+        svc.UpdateHold.Begin("9.9.9", DateTime.UtcNow);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var run = svc.RunSchedulerForTestAsync(new EncoderOptions { Codec = "h265" }, cts.Token);
+        await Task.Delay(500);
+        (await repo.Repo.GetByPathAsync(path))!.Status.Should().Be(MediaFileStatus.Queued);
+
+        svc.UpdateHold.Lift("automatic updates switched off");
+
+        (await StartedAsync(svc, repo, path)).Should().BeTrue("the held scheduler picks the item up as soon as the hold lifts");
+        cts.Cancel();
+        await run;
+    }
+
+    [Fact]
+    public async Task A_job_queued_before_the_wind_down_runs_after_the_restart()
+    {
+        var (held, _, path, repo) = await ServableQueueAsync();
+        held.UpdateHold.Begin("9.9.9", DateTime.UtcNow);
+        using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(1)))
+            await held.RunSchedulerForTestAsync(new EncoderOptions { Codec = "h265" }, cts.Token);
+        (await repo.Repo.GetByPathAsync(path))!.Status.Should().Be(MediaFileStatus.Queued);
+
+        // The update installs and Snacks restarts: a new service over the same database, no hold.
+        var restarted = new TranscodingService(new FileService(), new FfprobeService(), new NullHubContext(), repo.Repo);
+        restarted.SetSlotLedger(new SlotLedger((_, _) => 1, _ => { }));
+        restarted.SetDetectedDevicesForTest(new List<HardwareDevice> { Gpu("nvidia", "h265") });
+        using var run = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var scheduler = restarted.RunSchedulerForTestAsync(new EncoderOptions { Codec = "h265" }, run.Token);
+
+        (await StartedAsync(restarted, repo, path)).Should().BeTrue("the persisted queue resumes by itself after the restart");
+        run.Cancel();
+        await scheduler;
+    }
+
+    [Fact]
+    public async Task While_winding_down_nothing_is_handed_to_a_worker()
+    {
+        var repo = NewRepo();
+        var path = await SeedRowAsync(repo, bitrate: 9000);
+        var svc  = new TranscodingService(new FileService(), new FfprobeService(), new NullHubContext(), repo.Repo);
+        svc.MarkQueueWindowDirty();
+        await svc.SyncQueueWindowAsync();
+
+        svc.UpdateHold.Begin("9.9.9", DateTime.UtcNow);
+        svc.ClaimForRemoteDispatch().Should().BeNull("the master dispatches nothing while winding down");
+        svc.GetQueueWindowSnapshot().Should().Contain(w => w.Path == path && w.Status == WorkItemStatus.Pending);
+
+        svc.UpdateHold.Lift("the target is gone");
+        var claimed = svc.ClaimForRemoteDispatch();
+        claimed.Should().NotBeNull("dispatch resumes the moment the hold lifts");
+        claimed!.Path.Should().Be(path);
         svc.ReleaseDispatchClaim(claimed);
     }
 }

@@ -51,7 +51,10 @@ public sealed class ClusterNodeJobService
     private sealed class ActiveRemoteJob
     {
         public WorkItem                 Item     = null!;
+        /// <summary> The device id the master sent — reported back in heartbeats so its ledger reconciles against what it reserved. </summary>
         public string                   DeviceId = "";
+        /// <summary> This worker's device the job runs on (a card, <c>cpu</c>, or a synthetic device). </summary>
+        public string                   CardId   = "";
         public CancellationTokenSource  Cts      = null!;
     }
 
@@ -352,9 +355,12 @@ public sealed class ClusterNodeJobService
         // Resolve which device slot the master assigned. A null DeviceId means
         // the master is older than this build — fall back to whichever device
         // we'd pick by default (primary detected hardware, else CPU).
-        var deviceId = ResolveDeviceId(metadata.DeviceId);
+        var (deviceId, masterMax) = ResolveDeviceId(metadata);
         if (deviceId == null)
             return (false, $"Device {metadata.DeviceId} is not available on this worker");
+        // Heartbeats report the id the master sent (its ledger reserved that one); with no
+        // id from the master, the vendor of the device this worker picked.
+        var wireDeviceId = string.IsNullOrEmpty(metadata.DeviceId) ? Hardware.HardwareCards.VendorOf(deviceId) : metadata.DeviceId;
 
         if (!string.IsNullOrWhiteSpace(metadata.VideoPlan?.ExplicitEncoder))
         {
@@ -375,9 +381,9 @@ public sealed class ClusterNodeJobService
         // accounting and the node's actual state. The pool's cap grows to honor
         // the master's effective concurrency, so a legitimate higher dispatch
         // doesn't get rejected by a stale fixed-size semaphore.
-        var slotPool = GetOrCreateDeviceSlotPool(deviceId, metadata.DeviceMaxConcurrency);
+        var slotPool = GetOrCreateDeviceSlotPool(deviceId, masterMax);
         if (!TryAcquireSlot(slotPool))
-            return (false, $"All {deviceId} slots are busy on this node");
+            return (false, $"All {wireDeviceId} slots are busy on this node");
 
         bool slotHandedOff = false;
 
@@ -450,7 +456,8 @@ public sealed class ClusterNodeJobService
             var active = new ActiveRemoteJob
             {
                 Item     = workItem,
-                DeviceId = deviceId,
+                DeviceId = wireDeviceId,
+                CardId   = deviceId,
                 Cts      = new CancellationTokenSource(),
             };
 
@@ -474,14 +481,18 @@ public sealed class ClusterNodeJobService
     }
 
     /// <summary>
-    ///     Picks the device slot to use for an incoming job. Honors the master's
-    ///     <see cref="JobMetadata.DeviceId"/> when set and present on this worker;
-    ///     otherwise falls back to the first detected hardware device (or CPU).
-    ///     Returns <see langword="null"/> if the master named a device the worker
-    ///     does not have.
+    ///     Picks the device slot to use for an incoming job, and the slot cap to hold it to.
+    ///     Honors the master's <see cref="JobMetadata.DeviceId"/> when this worker has that
+    ///     device. A vendor id (from a master that predates cards) or a card this worker no
+    ///     longer has maps to the card of that vendor with the most free slots that can encode
+    ///     the job; the master's cap for the whole vendor is then shared across its cards.
+    ///     With no id, falls back to the first detected hardware device (or CPU).
+    ///     Returns a null id if no device fits.
     /// </summary>
-    private string? ResolveDeviceId(string? requested)
+    private (string? DeviceId, int? MasterMax) ResolveDeviceId(JobMetadata metadata)
     {
+        var requested = metadata.DeviceId;
+
         // Synthetic devices owned by an IJobKindRouter (e.g. "music") aren't
         // part of GetDetectedDevices() — they're advertised as capabilities by
         // ClusterDiscoveryService.BuildDevicesWithMusic but never come back from
@@ -489,18 +500,38 @@ public sealed class ClusterNodeJobService
         // probing, otherwise every music dispatch is rejected with "device not
         // available on this worker".
         if (!string.IsNullOrEmpty(requested) && _routers.IsSyntheticDevice(requested))
-            return requested;
+            return (requested, metadata.DeviceMaxConcurrency);
 
         var devices = _transcodingService.GetDetectedDevices();
         if (devices.Count == 0)
-            return "cpu"; // detection hasn't completed; CPU is always safe
+            return ("cpu", metadata.DeviceMaxConcurrency); // detection hasn't completed; CPU is always safe
 
-        if (!string.IsNullOrEmpty(requested))
-            return devices.Any(d => d.DeviceId == requested) ? requested : null;
+        if (string.IsNullOrEmpty(requested))
+        {
+            // Older master — pick first hardware device, else CPU.
+            return (devices.FirstOrDefault(d => d.IsHardware)?.DeviceId ?? devices.First().DeviceId,
+                    metadata.DeviceMaxConcurrency);
+        }
 
-        // Older master — pick first hardware device, else CPU.
-        return devices.FirstOrDefault(d => d.IsHardware)?.DeviceId
-            ?? devices.First().DeviceId;
+        var choice = Hardware.HardwareCards.ResolveWorkerCard(
+            requested, devices, metadata.Options?.Codec, metadata.VideoPlan?.ExplicitEncoder,
+            card => FreeSlots(card));
+        if (choice == null) return (null, null);
+        if (choice.Exact) return (choice.Card.DeviceId, metadata.DeviceMaxConcurrency);
+
+        Log.Information($"Cluster: master asked for device {requested}; using card {choice.Card.DeviceId}");
+        int? shared = metadata.DeviceMaxConcurrency is int vendorMax
+            ? Math.Max(choice.Card.DefaultConcurrency, (vendorMax + choice.Candidates - 1) / choice.Candidates)
+            : null;
+        return (choice.Card.DeviceId, shared);
+    }
+
+    /// <summary> Free slots of a device's pool on this worker (its default cap when no job has used it yet). </summary>
+    private int FreeSlots(HardwareDevice device)
+    {
+        if (!_deviceSlotPools.TryGetValue(device.DeviceId, out var pool))
+            return Math.Max(1, device.DefaultConcurrency);
+        lock (pool.Lock) return pool.Max - pool.Used;
     }
 
     /// <summary>
@@ -576,7 +607,7 @@ public sealed class ClusterNodeJobService
         // encode lands on the device family the master picked (resolving local
         // /dev/dri/renderDXXX along the way for VAAPI on hybrid GPUs); music
         // is CPU-only and ignores both fields — pinning either would crash ffmpeg.
-        router.PinRemoteEncoderOptions(options, active.DeviceId, _transcodingService.GetDevicePathForDeviceId);
+        router.PinRemoteEncoderOptions(options, active.CardId, _transcodingService.GetDevicePathForDeviceId);
 
         var encodingSucceeded = false;
         var shared            = TryReadSharedSentinel(workItem.Id);
@@ -587,7 +618,7 @@ public sealed class ClusterNodeJobService
             options.EncodeDirectory     = tempDir;
             options.DeleteOriginalFile  = false;
 
-            Log.Information($"Cluster: Encoding {workItem.FileName} on {active.DeviceId} — " +
+            Log.Information($"Cluster: Encoding {workItem.FileName} on {active.CardId} — " +
                 $"EncodingMode={options.EncodingMode}, MuxStreams={options.MuxStreams}, " +
                 $"Is4K={workItem.Is4K}, IsHevc={workItem.IsHevc}, Bitrate={workItem.Bitrate}kbps");
 
@@ -766,7 +797,7 @@ public sealed class ClusterNodeJobService
                 try
                 {
                     var client  = CreateAuthenticatedClient();
-                    var selfUrl = $"{(Config.UseHttps ? "https" : "http")}://{ClusterDiscoveryService.GetLocalIpAddress()}:{_discoveryService.GetListeningPort()}";
+                    var selfUrl = ClusterPeerUrl.Base(Config.UseHttps, ClusterDiscoveryService.GetLocalIpAddress(), _discoveryService.GetListeningPort());
                     var completion = new JobCompletion
                     {
                         JobId          = workItem.Id,
@@ -1048,7 +1079,7 @@ public sealed class ClusterNodeJobService
                     continue;
 
                 // Step 2: master is tracking. Re-POST /complete in case the original was lost.
-                var selfUrl = $"{(Config.UseHttps ? "https" : "http")}://{ClusterDiscoveryService.GetLocalIpAddress()}:{_discoveryService.GetListeningPort()}";
+                var selfUrl = ClusterPeerUrl.Base(Config.UseHttps, ClusterDiscoveryService.GetLocalIpAddress(), _discoveryService.GetListeningPort());
                 var completionPayload = new JobCompletion
                 {
                     JobId          = completion.JobId,
@@ -1300,7 +1331,7 @@ public sealed class ClusterNodeJobService
 
         var masterNode = _nodes.Values.FirstOrDefault(n => n.Role == "master");
         return masterNode != null
-            ? $"{(Config.UseHttps ? "https" : "http")}://{masterNode.IpAddress}:{masterNode.Port}"
+            ? ClusterPeerUrl.Base(Config.UseHttps, masterNode.IpAddress, masterNode.Port)
             : null;
     }
 

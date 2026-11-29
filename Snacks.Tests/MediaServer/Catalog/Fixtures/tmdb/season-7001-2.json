@@ -1,0 +1,50 @@
+{
+ "_id": "def",
+ "air_date": "2021-09-10",
+ "episodes": [
+  {
+   "air_date": "2021-09-10",
+   "episode_number": 1,
+   "id": 82001,
+   "name": "Return Signal",
+   "overview": "Back on air.",
+   "runtime": 50,
+   "season_number": 2,
+   "show_id": 7001,
+   "still_path": null,
+   "vote_average": 0,
+   "vote_count": 0
+  },
+  {
+   "air_date": "2021-09-17",
+   "episode_number": 2,
+   "id": 82002,
+   "name": "Double Feature",
+   "overview": "Two broadcasts at once.",
+   "runtime": 50,
+   "season_number": 2,
+   "show_id": 7001,
+   "still_path": null,
+   "vote_average": 0,
+   "vote_count": 0
+  },
+  {
+   "air_date": "2021-09-17",
+   "episode_number": 3,
+   "id": 82003,
+   "name": "Encore",
+   "overview": "",
+   "runtime": 50,
+   "season_number": 2,
+   "show_id": 7001,
+   "still_path": null,
+   "vote_average": 0,
+   "vote_count": 0
+  }
+ ],
+ "name": "Season 2",
+ "overview": "",
+ "id": 80002,
+ "poster_path": "/s2.jpg",
+ "season_number": 2
+}

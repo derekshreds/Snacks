@@ -43,11 +43,13 @@ start_instance() {
         cd "$BUILD_DIR"
         # 0.0.0.0, not 127.0.0.1: cluster nodes advertise the machine's LAN IP
         # to the master, so loopback-only binding makes every instance
-        # unreachable at the address it registers under.
+        # unreachable at the address it registers under. Scenarios without a
+        # cluster may set E2E_BIND_HOST=127.0.0.1 to stay off the LAN.
         SNACKS_WORK_DIR="$workdir" \
-        ASPNETCORE_URLS="http://0.0.0.0:$port" \
+        ASPNETCORE_URLS="http://${E2E_BIND_HOST:-0.0.0.0}:$port" \
         SNACKS_ALLOW_ALL_PATHS="true" \
         ASPNETCORE_ENVIRONMENT="Production" \
+        SNACKS_UPDATE_CHECK="false" \
         nohup dotnet "$BUILD_DIR/Snacks.dll" >"$workdir/app.log" 2>&1 &
         echo $! >"$workdir/app.pid"
     )
@@ -57,6 +59,20 @@ start_instance() {
     echo "$pid" >>"$E2E_PID_FILE"
     wait_health "$port" 60 "$name"
     echo "$pid"
+}
+
+# require_free_ports PORT... — fails the scenario when something already listens on a port, so start_instance never
+# takes another program's health answer for its own instance. Any listener counts, HTTP or not and whatever it answers:
+# a TCP connect to 127.0.0.1 (bash's /dev/tcp), and lsof where it exists (a listener bound to another address).
+require_free_ports() {
+    local port
+    for port in "$@"; do
+        if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null \
+            || { command -v lsof >/dev/null && lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; }; then
+            echo "FATAL: port $port is in use (override the scenario's port variables)"
+            exit 1
+        fi
+    done
 }
 
 wait_health() {

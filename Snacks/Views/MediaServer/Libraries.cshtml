@@ -1,0 +1,124 @@
+@{
+    ViewData["Title"] = "Libraries";
+    ViewData["Page"]  = "media-server-libraries";
+    Layout = "~/Views/Shared/_Layout.cshtml";
+}
+
+@*
+    Media Server → Libraries (optional module). Rendered by wwwroot/js/media-server/libraries.js from
+    GET /api/media-server/libraries, live-updated by the MediaServerLibraryStatus SignalR event. Every id
+    starts with "mediaServer" (main.js NON_ENCODER_ID_PREFIXES keeps the settings auto-save away from it).
+    The folder picker is the shared #folderPickerModal (transcoder library browser rules).
+*@
+<div class="media-server-page ms-libraries-page">
+
+    <div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
+        <div>
+            <h3 class="mb-0"><i class="fas fa-photo-film me-2 text-primary"></i>Libraries</h3>
+            <small class="text-muted">Folders the media server catalogs for the Snacks Player. Your files are only read, never changed.</small>
+        </div>
+        <div class="d-flex gap-2">
+            <button id="mediaServerLibrariesRefreshBtn" class="btn btn-sm btn-outline-secondary" title="Refresh"><i class="fas fa-arrows-rotate"></i><span class="d-none d-sm-inline ms-1">Refresh</span></button>
+            <button id="mediaServerLibrariesAddBtn" class="btn btn-sm btn-primary"><i class="fas fa-plus me-1"></i>Add library</button>
+        </div>
+    </div>
+
+    <div id="mediaServerLibrariesError" class="alert alert-danger small d-none" role="alert"></div>
+
+    <div id="mediaServerLibrariesLoading" class="text-center text-muted py-5">
+        <div class="spinner-border spinner-border-sm" role="status"></div>
+        <div class="mt-2 small">Loading libraries…</div>
+    </div>
+
+    <!-- Empty state: what libraries are and how to start -->
+    <div id="mediaServerLibrariesEmpty" class="card ms-libraries-empty d-none">
+        <div class="card-body text-center py-5 px-3">
+            <div class="ms-libraries-empty-icon mb-3"><i class="fas fa-photo-film"></i></div>
+            <h5 class="mb-2">No libraries yet</h5>
+            <p class="text-muted mb-3 mx-auto" style="max-width: 560px;">
+                A library is a set of folders with one kind of media. <strong>Video</strong> libraries hold movies and
+                shows, named from their folders and file names; <strong>music</strong> libraries are organized by the
+                tags in your files. Snacks scans them in the background, keeps watch progress when files are renamed,
+                moved or re-encoded, and serves them to the Snacks Player.
+            </p>
+            <button type="button" class="btn btn-primary" id="mediaServerLibrariesEmptyAddBtn"><i class="fas fa-plus me-1"></i>Add your first library</button>
+        </div>
+    </div>
+
+    <!-- Shown when the media server is turned off while this page is open -->
+    <div id="mediaServerLibrariesOff" class="card d-none">
+        <div class="card-body text-center py-5 px-3">
+            <div class="ms-libraries-empty-icon mb-3"><i class="fas fa-power-off"></i></div>
+            <h5 class="mb-2">The media server is off</h5>
+            <p class="text-muted mb-0">Turn it on under Settings &rarr; Media Server to manage libraries.</p>
+        </div>
+    </div>
+
+    <div id="mediaServerLibrariesList" class="row g-3"></div>
+
+    <!-- Add / edit library -->
+    <div class="snacks-modal-backdrop" id="mediaServerLibraryModal" style="--snacks-modal-z: 9100">
+        <div class="snacks-modal-wrapper">
+            <div class="snacks-modal-dialog" style="max-width: 620px;">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="mediaServerLibraryModalTitle"><i class="fas fa-plus me-2"></i>Add library</h5>
+                    <button type="button" class="btn-close" data-snacks-dismiss="mediaServerLibraryModal" aria-label="Close"></button>
+                </div>
+                <form class="modal-body" id="mediaServerLibraryForm" novalidate>
+                    <div class="mb-3">
+                        <label class="form-label" for="mediaServerLibraryName">Name</label>
+                        <input type="text" class="form-control form-control-sm" id="mediaServerLibraryName" maxlength="128" placeholder="Movies" autocomplete="off" required>
+                    </div>
+
+                    <div class="mb-3">
+                        <div class="form-label mb-1">Type</div>
+                        <div class="ms-kind-options" role="radiogroup" aria-label="Library type">
+                            <label class="ms-kind-option" for="mediaServerLibraryKindVideo">
+                                <input class="form-check-input" type="radio" name="mediaServerLibraryKind" id="mediaServerLibraryKindVideo" value="video" checked>
+                                <span><i class="fas fa-film me-1"></i><strong>Video</strong><small class="d-block text-muted">Movies and shows</small></span>
+                            </label>
+                            <label class="ms-kind-option" for="mediaServerLibraryKindMusic">
+                                <input class="form-check-input" type="radio" name="mediaServerLibraryKind" id="mediaServerLibraryKindMusic" value="music">
+                                <span><i class="fas fa-music me-1"></i><strong>Music</strong><small class="d-block text-muted">Artists, albums and tracks</small></span>
+                            </label>
+                        </div>
+                        <div class="form-text d-none" id="mediaServerLibraryKindLocked">The type of an existing library cannot change.</div>
+                    </div>
+
+                    <div class="mb-3">
+                        <div class="d-flex align-items-center justify-content-between mb-1">
+                            <span class="form-label mb-0">Folders</span>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="mediaServerLibraryAddFolderBtn"><i class="fas fa-folder-plus me-1"></i>Add folder</button>
+                        </div>
+                        <ul class="list-unstyled ms-folder-list mb-1" id="mediaServerLibraryFolders"></ul>
+                        <div class="form-text">Folders inside the locations Snacks may read. Subfolders are included.</div>
+                    </div>
+
+                    <div class="mb-1">
+                        <label class="form-label" for="mediaServerLibraryInterval">Scan automatically</label>
+                        <select class="form-select form-select-sm" id="mediaServerLibraryInterval"></select>
+                        <div class="form-text">Snacks also rescans right after it replaces or adds a file in this library.</div>
+                    </div>
+
+                    <div class="mt-3" id="mediaServerLibraryTrickplayRow">
+                        <div class="form-check form-switch mb-1">
+                            <input class="form-check-input" type="checkbox" role="switch" id="mediaServerLibraryTrickplayEnabled">
+                            <label class="form-check-label" for="mediaServerLibraryTrickplayEnabled">Make seek thumbnails for every title in advance</label>
+                        </div>
+                        <div class="form-text">
+                            Off (default): thumbnails are made when a title is first played or opened, in a few seconds. On: Snacks also
+                            makes them for the rest of this library while it is idle, newest first, at the lowest priority (about
+                            9–25 MB per two-hour film, within the size limit under Settings &rarr; Media Server).
+                        </div>
+                    </div>
+
+                    <div class="alert alert-danger small mt-3 mb-0 d-none" id="mediaServerLibraryFormError" role="alert"></div>
+                </form>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-snacks-dismiss="mediaServerLibraryModal">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="mediaServerLibrarySaveBtn" form="mediaServerLibraryForm"><i class="fas fa-check me-1"></i>Save</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

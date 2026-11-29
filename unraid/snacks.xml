@@ -14,6 +14,8 @@
 
     Network is set to host so the cluster's UDP broadcast discovery can reach the LAN — bridge mode would silently break it. Web UI listens on port 6767.
 
+    Optional media server (streams to the Snacks Player app): use the snacks-media-server.xml template instead, or enable it later in Settings → Media Server — see the in-app guide (/docs/index.html on a running Snacks).
+
     Hardware acceleration: pass /dev/dri (the default device template entry below) for Intel iGPU. For NVIDIA, install the Nvidia-Driver plugin and set Extra Parameters to "--runtime=nvidia" with NVIDIA_VISIBLE_DEVICES=all.
   </Overview>
   <Category>MediaApp:Video Tools:Utilities</Category>
@@ -31,9 +33,11 @@
   <Config Name="Media Library" Target="/app/work/uploads" Default="/mnt/user/Media" Mode="rw" Description="Path to your video library. Snacks reads originals here and (optionally) writes encoded files back in place." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/Media</Config>
   <Config Name="Config" Target="/app/work/config" Default="/mnt/user/appdata/snacks/config" Mode="rw" Description="Persists settings.json and the SQLite database across container updates." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/snacks/config</Config>
   <Config Name="Logs" Target="/app/work/logs" Default="/mnt/user/appdata/snacks/logs" Mode="rw" Description="Per-encode FFmpeg log files." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/snacks/logs</Config>
+  <Config Name="App Updates" Target="/app/work/app" Default="/mnt/user/appdata/snacks/app" Mode="rw" Description="Server updates Snacks downloads and installs itself (Settings, System, Updates), kept when the container is recreated. A release that needs a new image still shows update ready on the Docker tab." Type="Path" Display="advanced" Required="false" Mask="false">/mnt/user/appdata/snacks/app</Config>
   <Config Name="Intel/AMD GPU (/dev/dri)" Target="/dev/dri" Default="/dev/dri" Mode="" Description="Pass through Intel iGPU or AMD GPU for VAAPI/QSV hardware acceleration. Remove this entry if your server has no compatible GPU." Type="Device" Display="always" Required="false" Mask="false">/dev/dri</Config>
   <Config Name="ASPNETCORE_ENVIRONMENT" Target="ASPNETCORE_ENVIRONMENT" Default="Production" Mode="" Description="ASP.NET Core environment. Leave as Production." Type="Variable" Display="advanced-hide" Required="false" Mask="false">Production</Config>
   <Config Name="SNACKS_WORK_DIR" Target="SNACKS_WORK_DIR" Default="/app/work" Mode="" Description="Internal working directory inside the container. Do not change unless you know what you're doing." Type="Variable" Display="advanced-hide" Required="false" Mask="false">/app/work</Config>
+  <Config Name="SNACKS_INSTALL_KIND" Target="SNACKS_INSTALL_KIND" Default="unraid" Mode="" Description="Tells Snacks it is managed by Unraid, so its update notice points to the Docker tab&apos;s &quot;update ready&quot;. Do not change." Type="Variable" Display="advanced-hide" Required="false" Mask="false">unraid</Config>
   <Config Name="FFMPEG_PATH" Target="FFMPEG_PATH" Default="/usr/lib/jellyfin-ffmpeg/ffmpeg" Mode="" Description="Path to the bundled jellyfin-ffmpeg binary. Do not change." Type="Variable" Display="advanced-hide" Required="false" Mask="false">/usr/lib/jellyfin-ffmpeg/ffmpeg</Config>
   <Config Name="FFPROBE_PATH" Target="FFPROBE_PATH" Default="/usr/lib/jellyfin-ffmpeg/ffprobe" Mode="" Description="Path to the bundled jellyfin-ffmpeg ffprobe binary. Do not change." Type="Variable" Display="advanced-hide" Required="false" Mask="false">/usr/lib/jellyfin-ffmpeg/ffprobe</Config>
   <Config Name="LIBVA_DRIVER_NAME" Target="LIBVA_DRIVER_NAME" Default="" Mode="" Description="Optional VAAPI driver override. Leave blank for auto-detect (tries iHD then i965). Set to 'iHD' for modern Intel (Gen9+), 'i965' for older Intel." Type="Variable" Display="advanced" Required="false" Mask="false"/>

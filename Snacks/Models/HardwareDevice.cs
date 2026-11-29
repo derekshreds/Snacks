@@ -1,21 +1,24 @@
+using System.Text.Json.Serialization;
+
 namespace Snacks.Models;
 
 /// <summary>
-///     A discrete encode resource on a worker node — one entry per hardware
-///     family the node can drive concurrently (e.g. NVIDIA NVENC, Intel QSV,
+///     A discrete encode resource on a worker node (e.g. NVIDIA NVENC, Intel QSV,
 ///     CPU). Each device exposes a configurable <see cref="DefaultConcurrency"/>
 ///     that the master uses as a slot-pool capacity when scheduling jobs.
 ///
-///     <para>Device families are intentionally coarse — a node with two NVIDIA
-///     cards still reports a single <c>nvidia</c> device with a higher default
-///     concurrency. This keeps dispatch decisions simple while still allowing
-///     simultaneous jobs across different vendor families on the same machine.</para>
+///     <para>Hardware detection finds one entry per <em>card</em> (<c>intel:00:02.0</c>,
+///     <c>nvidia:1</c>, …; see <see cref="Snacks.Services.Hardware.HardwareCards"/>) and fills
+///     the card fields below. Older peers, and payloads written for them, carry one entry
+///     per vendor whose id is the bare vendor name.</para>
 /// </summary>
 public sealed class HardwareDevice
 {
     /// <summary>
-    ///     Stable identifier for this device family. Lower-case, single token:
-    ///     <c>nvidia</c>, <c>intel</c>, <c>amd</c>, <c>apple</c>, or <c>cpu</c>.
+    ///     Stable identifier for this device. A card is its vendor plus a card key
+    ///     (<c>intel:00:02.0</c>, <c>amd:03:00.0</c>, <c>nvidia:1</c>, <c>rockchip:0</c>);
+    ///     single-instance devices and older peers' per-vendor entries use the bare
+    ///     vendor (<c>nvidia</c>, <c>intel</c>, <c>amd</c>, <c>apple</c>, <c>cpu</c>).
     ///     Used as the key in <see cref="NodeSettings.DeviceSettings"/> and
     ///     in slot-allocation tracking on the master.
     /// </summary>
@@ -59,6 +62,85 @@ public sealed class HardwareDevice
     ///     necessarily on renderD128.</para>
     /// </summary>
     public string? DevicePath { get; set; }
+
+    /// <summary>
+    ///     Vendor family of the card: <c>intel</c>, <c>amd</c>, <c>nvidia</c>, <c>rockchip</c>,
+    ///     <c>apple</c>, <c>cpu</c>, or <c>music</c>. Null on payloads from older peers — read it
+    ///     through <see cref="Snacks.Services.Hardware.HardwareCards.VendorOf(HardwareDevice)"/>,
+    ///     which falls back to the id.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Vendor { get; set; }
+
+    /// <summary> The card's name when detection could read one (e.g. "NVIDIA GeForce RTX 3080", "AMD Radeon RX 6600"). </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Model { get; set; }
+
+    /// <summary> Encode API the card passed its probe with: <c>qsv</c>, <c>vaapi</c>, <c>nvenc</c>, <c>amf</c>, <c>videotoolbox</c>, or <c>rkmpp</c>. </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Api { get; set; }
+
+    /// <summary> Device index of the card: the CUDA index (NVIDIA) or the DXGI adapter index (Windows Quick Sync). </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Index { get; set; }
+
+    /// <summary> PCI slot of the card (Linux sysfs, e.g. <c>0000:03:00.0</c>). </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BusId { get; set; }
+
+    /// <summary>
+    ///     <c>LIBVA_DRIVER_NAME</c> the card passed its VAAPI or Quick Sync probe with; empty when it
+    ///     passed with libva's own driver choice. Local only.
+    /// </summary>
+    [JsonIgnore]
+    public string? VaapiDriver { get; set; }
+
+    /// <summary>
+    ///     <see langword="true"/> when commands must name this card's <see cref="Index"/>
+    ///     (<c>-hwaccel_device</c>, <c>-gpu</c>, <c>-qsv_device</c>): more than one card of the
+    ///     vendor exists, or the card isn't the default one. Local only.
+    /// </summary>
+    [JsonIgnore]
+    public bool ExplicitIndex { get; set; }
+
+    /// <summary> Source codecs this card decodes (from vainfo on its render node); null when unknown. Local only. </summary>
+    [JsonIgnore]
+    public IReadOnlyCollection<string>? DecodeCodecs { get; set; }
+
+    /// <summary> Rockchip: decode through MPP to <c>drm_prime</c> frames passed its probe. Local only. </summary>
+    [JsonIgnore]
+    public bool RkmppDecode { get; set; }
+
+    /// <summary> Rockchip: RGA scaling (<c>scale_rkrga</c>) passed its probe. Local only. </summary>
+    [JsonIgnore]
+    public bool RgaScale { get; set; }
+
+    /// <summary> Rockchip: OpenCL tone mapping (<c>tonemap_opencl</c>, needs the host's libmali) passed its probe. Local only. </summary>
+    [JsonIgnore]
+    public bool OpenClToneMap { get; set; }
+
+    /// <summary> A copy with every field, the local-only ones included. </summary>
+    public HardwareDevice Clone() => new()
+    {
+        DeviceId           = DeviceId,
+        DisplayName        = DisplayName,
+        SupportedCodecs    = new List<string>(SupportedCodecs ?? []),
+        Encoders           = new List<string>(Encoders ?? []),
+        DefaultConcurrency = DefaultConcurrency,
+        IsHardware         = IsHardware,
+        DevicePath         = DevicePath,
+        Vendor             = Vendor,
+        Model              = Model,
+        Api                = Api,
+        Index              = Index,
+        BusId              = BusId,
+        VaapiDriver        = VaapiDriver,
+        ExplicitIndex      = ExplicitIndex,
+        DecodeCodecs       = DecodeCodecs?.ToArray(),
+        RkmppDecode        = RkmppDecode,
+        RgaScale           = RgaScale,
+        OpenClToneMap      = OpenClToneMap,
+    };
 }
 
 /// <summary>

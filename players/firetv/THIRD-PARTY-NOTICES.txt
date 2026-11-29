@@ -1,0 +1,16 @@
+Snacks for Fire TV: third-party material bundled in the app
+
+Inter (UI typeface), variable font Inter[opsz,wght].ttf
+  Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
+  Licensed under the SIL Open Font License, Version 1.1.
+  Source: https://github.com/google/fonts/tree/main/ofl/inter
+  Shipped as app/src/main/res/font/inter.ttf; the full licence text ships in the APK at
+  assets/third-party/Inter-OFL.txt.
+
+Libraries (AndroidX Compose, Compose for TV, Media3, OkHttp, kotlinx.serialization, kotlinx.coroutines, Coil) are
+used under the Apache License, Version 2.0.
+
+The Movie Database (TMDB) logo
+  Shown in Settings > About with "This product uses the TMDB API but is not endorsed or certified by TMDB.", the
+  attribution TMDB's API terms require. The logo is TMDB's, converted path for path from the desktop player's
+  renderer/assets/tmdb.svg (app/src/main/res/drawable/tmdb_logo.xml).

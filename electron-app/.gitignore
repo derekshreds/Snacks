@@ -4,3 +4,5 @@ backend/
 ffmpeg/
 .ffmpeg-build/
 out/
+stage/
+ffmpeg-linux/

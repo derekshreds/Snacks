@@ -57,4 +57,39 @@ public sealed class NotificationEventToggles
 
     /// <summary> Send a notification when a cluster node comes back online after being unreachable. </summary>
     public bool NodeOnline { get; set; } = true;
+
+    /// <summary>
+    ///     Send a notification after a transcoded file replaced its original or was written beside it
+    ///     (local, cluster and music jobs). Webhooks get the job id, both paths, the action, sizes,
+    ///     durations and the output codec; a failed webhook is retried briefly and never holds up the job.
+    /// </summary>
+    public bool FileReplaced { get; set; } = false;
+}
+
+/// <summary> One placed output, as the <c>FileReplaced</c> notification reports it. </summary>
+/// <param name="JobId"> The work item's id. </param>
+/// <param name="SourcePath"> The source file the job read. </param>
+/// <param name="OutputPath"> Where the output now is. </param>
+/// <param name="Action"> <see cref="Replaced"/> or <see cref="Written"/>. </param>
+/// <param name="SourceSize"> Source size in bytes. </param>
+/// <param name="OutputSize"> Output size in bytes. </param>
+/// <param name="SourceDurationSeconds"> Source duration, when known. </param>
+/// <param name="OutputDurationSeconds"> Output duration, when it could be read. </param>
+/// <param name="Codec"> The output's video codec (audio codec for music), when it could be read. </param>
+public sealed record FileReplacedNotice(
+    string  JobId,
+    string  SourcePath,
+    string  OutputPath,
+    string  Action,
+    long    SourceSize,
+    long    OutputSize,
+    double? SourceDurationSeconds,
+    double? OutputDurationSeconds,
+    string? Codec)
+{
+    /// <summary> The output replaced the source. </summary>
+    public const string Replaced = "replaced";
+
+    /// <summary> The output was written beside the source, which was kept. </summary>
+    public const string Written = "written";
 }

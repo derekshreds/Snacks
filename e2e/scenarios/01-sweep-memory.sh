@@ -16,7 +16,8 @@ require jq curl ffmpeg dotnet
 
 COUNT="${COUNT:-5000}"
 MAX_RSS_MB="${MAX_RSS_MB:-700}"
-PORT=6791
+PORT="${PORT:-6791}"
+require_free_ports "$PORT"
 
 RUN="$(new_run_dir 01-sweep)"
 LIB="$RUN/library"

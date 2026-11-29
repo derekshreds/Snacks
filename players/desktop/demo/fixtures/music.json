@@ -1,0 +1,391 @@
+[
+  {
+    "artist": "Daft Punk",
+    "album": "Random Access Memories",
+    "year": 2013,
+    "releaseGroupId": "aa997ea0-2936-40bd-884d-3af8a0e064dc",
+    "releaseId": "36e2aede-346d-4931-8565-78d810d167c7",
+    "genres": [
+      "electronic",
+      "disco",
+      "funk"
+    ],
+    "coverFile": "artwork/music-aa997ea0-2936-40bd-884d-3af8a0e064dc.jpg",
+    "coverUrl": "https://coverartarchive.org/release/5000a285-b67e-4cfc-b54b-2b98f1810d2e/46361185179-500.jpg",
+    "tracks": [
+      {
+        "title": "Give Life Back to Music",
+        "trackNumber": 1,
+        "discNumber": 1,
+        "durationSeconds": 274
+      },
+      {
+        "title": "The Game of Love",
+        "trackNumber": 2,
+        "discNumber": 1,
+        "durationSeconds": 321
+      },
+      {
+        "title": "Giorgio by Moroder",
+        "trackNumber": 3,
+        "discNumber": 1,
+        "durationSeconds": 544
+      }
+    ],
+    "sourceUrls": [
+      "https://musicbrainz.org/release-group/aa997ea0-2936-40bd-884d-3af8a0e064dc",
+      "https://musicbrainz.org/release/36e2aede-346d-4931-8565-78d810d167c7",
+      "https://coverartarchive.org/release-group/aa997ea0-2936-40bd-884d-3af8a0e064dc"
+    ]
+  },
+  {
+    "artist": "Khruangbin",
+    "album": "Con todo el mundo",
+    "year": 2018,
+    "releaseGroupId": "62074290-985b-4220-a796-b752112e73c7",
+    "releaseId": "be6ddd8c-0a68-474c-9afc-313499972224",
+    "genres": [
+      "funk",
+      "psychedelic rock"
+    ],
+    "coverFile": "artwork/music-62074290-985b-4220-a796-b752112e73c7.jpg",
+    "coverUrl": "http://coverartarchive.org/release/6e806566-5d7b-4ea4-8e94-1ce961778701/24787590049-500.jpg",
+    "tracks": [
+      {
+        "title": "Cómo me quieres",
+        "trackNumber": 1,
+        "discNumber": 1,
+        "durationSeconds": 225
+      },
+      {
+        "title": "Lady and Man",
+        "trackNumber": 2,
+        "discNumber": 1,
+        "durationSeconds": 258
+      },
+      {
+        "title": "Maria también",
+        "trackNumber": 3,
+        "discNumber": 1,
+        "durationSeconds": 191
+      }
+    ],
+    "sourceUrls": [
+      "https://musicbrainz.org/release-group/62074290-985b-4220-a796-b752112e73c7",
+      "https://musicbrainz.org/release/be6ddd8c-0a68-474c-9afc-313499972224",
+      "https://coverartarchive.org/release-group/62074290-985b-4220-a796-b752112e73c7"
+    ]
+  },
+  {
+    "artist": "The Weeknd",
+    "album": "After Hours",
+    "year": 2020,
+    "releaseGroupId": "78570bea-2a26-467c-a3db-c52723ceb394",
+    "releaseId": "6e355f73-3b40-46d6-a28e-11a39105568f",
+    "genres": [
+      "contemporary r&b",
+      "synth-pop",
+      "pop"
+    ],
+    "coverFile": "artwork/music-78570bea-2a26-467c-a3db-c52723ceb394.jpg",
+    "coverUrl": "http://coverartarchive.org/release/19e4f6cc-ca0c-4897-8dfc-a36914b7f998/25720993837-500.jpg",
+    "tracks": [
+      {
+        "title": "Alone Again",
+        "trackNumber": 1,
+        "discNumber": 1,
+        "durationSeconds": 250
+      },
+      {
+        "title": "Too Late",
+        "trackNumber": 2,
+        "discNumber": 1,
+        "durationSeconds": 240
+      },
+      {
+        "title": "Hardest to Love",
+        "trackNumber": 3,
+        "discNumber": 1,
+        "durationSeconds": 211
+      }
+    ],
+    "sourceUrls": [
+      "https://musicbrainz.org/release-group/78570bea-2a26-467c-a3db-c52723ceb394",
+      "https://musicbrainz.org/release/6e355f73-3b40-46d6-a28e-11a39105568f",
+      "https://coverartarchive.org/release-group/78570bea-2a26-467c-a3db-c52723ceb394"
+    ]
+  },
+  {
+    "artist": "Radiohead",
+    "album": "In Rainbows",
+    "year": 2007,
+    "releaseGroupId": "6e335887-60ba-38f0-95af-fae7774336bf",
+    "releaseId": "f6efda86-9dd8-427a-b564-53ce1e7489e6",
+    "genres": [
+      "alternative rock",
+      "rock",
+      "art rock"
+    ],
+    "coverFile": "artwork/music-6e335887-60ba-38f0-95af-fae7774336bf.jpg",
+    "coverUrl": "http://coverartarchive.org/release/1a33443c-3fff-450f-8298-efbc65659d32/14926982777-500.jpg",
+    "tracks": [
+      {
+        "title": "15 Step",
+        "trackNumber": 1,
+        "discNumber": 1,
+        "durationSeconds": 238
+      },
+      {
+        "title": "Bodysnatchers",
+        "trackNumber": 2,
+        "discNumber": 1,
+        "durationSeconds": 242
+      },
+      {
+        "title": "Nude",
+        "trackNumber": 3,
+        "discNumber": 1,
+        "durationSeconds": 256
+      }
+    ],
+    "sourceUrls": [
+      "https://musicbrainz.org/release-group/6e335887-60ba-38f0-95af-fae7774336bf",
+      "https://musicbrainz.org/release/f6efda86-9dd8-427a-b564-53ce1e7489e6",
+      "https://coverartarchive.org/release-group/6e335887-60ba-38f0-95af-fae7774336bf"
+    ]
+  },
+  {
+    "artist": "Tyler, the Creator",
+    "album": "IGOR",
+    "year": 2019,
+    "releaseGroupId": "0f1b9e07-b38b-4bba-9794-55e0924d7177",
+    "releaseId": "4603cee3-ece6-435c-b0b7-7d9eb1842d36",
+    "genres": [
+      "hip hop",
+      "neo soul",
+      "electronic"
+    ],
+    "coverFile": "artwork/music-0f1b9e07-b38b-4bba-9794-55e0924d7177.jpg",
+    "coverUrl": "https://coverartarchive.org/release/4603cee3-ece6-435c-b0b7-7d9eb1842d36/23182237048-500.jpg",
+    "tracks": [
+      {
+        "title": "IGOR’S THEME",
+        "trackNumber": 1,
+        "discNumber": 1,
+        "durationSeconds": 201
+      },
+      {
+        "title": "EARFQUAKE",
+        "trackNumber": 2,
+        "discNumber": 1,
+        "durationSeconds": 190
+      },
+      {
+        "title": "I THINK",
+        "trackNumber": 3,
+        "discNumber": 1,
+        "durationSeconds": 212
+      }
+    ],
+    "sourceUrls": [
+      "https://musicbrainz.org/release-group/0f1b9e07-b38b-4bba-9794-55e0924d7177",
+      "https://musicbrainz.org/release/4603cee3-ece6-435c-b0b7-7d9eb1842d36",
+      "https://coverartarchive.org/release-group/0f1b9e07-b38b-4bba-9794-55e0924d7177"
+    ]
+  },
+  {
+    "artist": "Massive Attack",
+    "album": "Mezzanine",
+    "year": 1998,
+    "releaseGroupId": "6f9f6899-c0d3-311d-ae87-a10ae6bc53a9",
+    "releaseId": "cd803089-60df-4c21-9134-17180021891c",
+    "genres": [
+      "trip hop",
+      "electronic",
+      "downtempo"
+    ],
+    "coverFile": "artwork/music-6f9f6899-c0d3-311d-ae87-a10ae6bc53a9.jpg",
+    "coverUrl": "http://coverartarchive.org/release/6e512ec0-1316-4abb-b6b6-07dbd8b005ed/12203062606-500.jpg",
+    "tracks": [
+      {
+        "title": "Angel",
+        "trackNumber": 1,
+        "discNumber": 1,
+        "durationSeconds": 380
+      },
+      {
+        "title": "Risingson",
+        "trackNumber": 2,
+        "discNumber": 1,
+        "durationSeconds": 299
+      },
+      {
+        "title": "Teardrop",
+        "trackNumber": 3,
+        "discNumber": 1,
+        "durationSeconds": 331
+      }
+    ],
+    "sourceUrls": [
+      "https://musicbrainz.org/release-group/6f9f6899-c0d3-311d-ae87-a10ae6bc53a9",
+      "https://musicbrainz.org/release/cd803089-60df-4c21-9134-17180021891c",
+      "https://coverartarchive.org/release-group/6f9f6899-c0d3-311d-ae87-a10ae6bc53a9"
+    ]
+  },
+  {
+    "artist": "Kendrick Lamar",
+    "album": "To Pimp a Butterfly",
+    "year": 2015,
+    "releaseGroupId": "d9103c72-3807-4378-9ce7-b6f3e8fdd547",
+    "releaseId": "8a426098-714d-4897-b180-dfd8f0a70fc9",
+    "genres": [
+      "conscious hip hop",
+      "west coast hip hop",
+      "hip hop"
+    ],
+    "coverFile": "artwork/music-d9103c72-3807-4378-9ce7-b6f3e8fdd547.jpg",
+    "coverUrl": "https://coverartarchive.org/release/b4d6e526-4195-49bc-b660-b6df4c27686e/45334112812-500.jpg",
+    "tracks": [
+      {
+        "title": "Wesley’s Theory",
+        "trackNumber": 1,
+        "discNumber": 1,
+        "durationSeconds": 287
+      },
+      {
+        "title": "For Free? (interlude)",
+        "trackNumber": 2,
+        "discNumber": 1,
+        "durationSeconds": 131
+      },
+      {
+        "title": "King Kunta",
+        "trackNumber": 3,
+        "discNumber": 1,
+        "durationSeconds": 235
+      }
+    ],
+    "sourceUrls": [
+      "https://musicbrainz.org/release-group/d9103c72-3807-4378-9ce7-b6f3e8fdd547",
+      "https://musicbrainz.org/release/8a426098-714d-4897-b180-dfd8f0a70fc9",
+      "https://coverartarchive.org/release-group/d9103c72-3807-4378-9ce7-b6f3e8fdd547"
+    ]
+  },
+  {
+    "artist": "Rosalía",
+    "album": "MOTOMAMI",
+    "year": 2022,
+    "releaseGroupId": "f455f658-dd55-4790-8cd3-99c7c273018a",
+    "releaseId": "bde00408-bea6-4708-a200-8f7ecddcf0f9",
+    "genres": [
+      "flamenco",
+      "pop",
+      "reggaeton"
+    ],
+    "coverFile": "artwork/music-f455f658-dd55-4790-8cd3-99c7c273018a.jpg",
+    "coverUrl": "http://coverartarchive.org/release/5e437206-54c0-4313-9084-5da728933d2a/31637397904-500.jpg",
+    "tracks": [
+      {
+        "title": "SAOKO",
+        "trackNumber": 1,
+        "discNumber": 1,
+        "durationSeconds": 138
+      },
+      {
+        "title": "CANDY",
+        "trackNumber": 2,
+        "discNumber": 1,
+        "durationSeconds": 193
+      },
+      {
+        "title": "LA FAMA",
+        "trackNumber": 3,
+        "discNumber": 1,
+        "durationSeconds": 188
+      }
+    ],
+    "sourceUrls": [
+      "https://musicbrainz.org/release-group/f455f658-dd55-4790-8cd3-99c7c273018a",
+      "https://musicbrainz.org/release/bde00408-bea6-4708-a200-8f7ecddcf0f9",
+      "https://coverartarchive.org/release-group/f455f658-dd55-4790-8cd3-99c7c273018a"
+    ]
+  },
+  {
+    "artist": "Bonobo",
+    "album": "Migration",
+    "year": 2017,
+    "releaseGroupId": "d9a5aa9a-6e35-47b1-b74e-b83cb5b3beed",
+    "releaseId": "cc53bdef-f65e-4d27-a914-f86a98d5f867",
+    "genres": [
+      "electronic",
+      "downtempo",
+      "house"
+    ],
+    "coverFile": "artwork/music-d9a5aa9a-6e35-47b1-b74e-b83cb5b3beed.jpg",
+    "coverUrl": "http://coverartarchive.org/release/c06d5b18-af19-41ee-9210-8904f2465c0e/18877349041-500.jpg",
+    "tracks": [
+      {
+        "title": "Migration",
+        "trackNumber": 1,
+        "discNumber": 1,
+        "durationSeconds": 328
+      },
+      {
+        "title": "Break Apart",
+        "trackNumber": 2,
+        "discNumber": 1,
+        "durationSeconds": 275
+      },
+      {
+        "title": "Outlier",
+        "trackNumber": 3,
+        "discNumber": 1,
+        "durationSeconds": 475
+      }
+    ],
+    "sourceUrls": [
+      "https://musicbrainz.org/release-group/d9a5aa9a-6e35-47b1-b74e-b83cb5b3beed",
+      "https://musicbrainz.org/release/cc53bdef-f65e-4d27-a914-f86a98d5f867",
+      "https://coverartarchive.org/release-group/d9a5aa9a-6e35-47b1-b74e-b83cb5b3beed"
+    ]
+  },
+  {
+    "artist": "Beyoncé",
+    "album": "RENAISSANCE",
+    "year": 2022,
+    "releaseGroupId": "2c385052-5083-43a2-b1e5-36566d2ae3c0",
+    "releaseId": "322a0ee7-2def-4149-9dbe-49fe0ebfffdf",
+    "genres": [
+      "dance-pop",
+      "r&b",
+      "house"
+    ],
+    "coverFile": "artwork/music-2c385052-5083-43a2-b1e5-36566d2ae3c0.jpg",
+    "coverUrl": "http://coverartarchive.org/release/dfb0eb62-e729-4fc3-b198-c50283d9ed17/33083332053-500.jpg",
+    "tracks": [
+      {
+        "title": "I’M THAT GIRL",
+        "trackNumber": 1,
+        "discNumber": 1,
+        "durationSeconds": 208
+      },
+      {
+        "title": "COZY",
+        "trackNumber": 2,
+        "discNumber": 1,
+        "durationSeconds": 210
+      },
+      {
+        "title": "ALIEN SUPERSTAR",
+        "trackNumber": 3,
+        "discNumber": 1,
+        "durationSeconds": 215
+      }
+    ],
+    "sourceUrls": [
+      "https://musicbrainz.org/release-group/2c385052-5083-43a2-b1e5-36566d2ae3c0",
+      "https://musicbrainz.org/release/322a0ee7-2def-4149-9dbe-49fe0ebfffdf",
+      "https://coverartarchive.org/release-group/2c385052-5083-43a2-b1e5-36566d2ae3c0"
+    ]
+  }
+]

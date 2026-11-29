@@ -26,6 +26,9 @@ public sealed class IntegrationConfig
     /// <summary> TMDb v3 integration (read-only API key). </summary>
     public TmdbIntegration Tmdb { get; set; } = new();
 
+    /// <summary> fanart.tv key for the media server's music artwork. </summary>
+    public FanartTvIntegration FanartTv { get; set; } = new();
+
     /// <summary> Outbound, privacy-filtered task connection to Luna. </summary>
     public LunaIntegration Luna { get; set; } = new();
 }
@@ -80,6 +83,17 @@ public sealed class TmdbIntegration
 
     /// <summary> Whether this integration is active. </summary>
     public bool Enabled { get; set; } = false;
+}
+
+/// <summary>
+///     fanart.tv settings for the media server's music artwork. Snacks sends its own built-in project key; the user's
+///     optional personal key goes alongside it (fanart.tv then shows newly added artwork sooner). Never sent to cluster
+///     workers (the media server runs on the master).
+/// </summary>
+public sealed class FanartTvIntegration
+{
+    /// <summary> The user's fanart.tv personal API key; empty = only Snacks' built-in project key is sent. </summary>
+    public string PersonalKey { get; set; } = "";
 }
 
 /// <summary>

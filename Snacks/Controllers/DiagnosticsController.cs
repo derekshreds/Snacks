@@ -143,8 +143,7 @@ public sealed class DiagnosticsController : ControllerBase
 
         try
         {
-            var scheme = _clusterService.GetConfig().UseHttps ? "https" : "http";
-            var url    = $"{scheme}://{node.IpAddress}:{node.Port}/api/cluster/diagnostics/log?lines={lines}";
+            var url    = $"{ClusterPeerUrl.Base(_clusterService.GetConfig().UseHttps, node.IpAddress, node.Port)}/api/cluster/diagnostics/log?lines={lines}";
             var client = _clusterService.CreateClusterClient();
             client.Timeout = TimeSpan.FromSeconds(15);
             using var resp = await client.GetAsync(url);
@@ -174,8 +173,7 @@ public sealed class DiagnosticsController : ControllerBase
         if (node.Status == NodeStatus.Offline || node.Status == NodeStatus.Unreachable)
             return StatusCode(503, new { error = "Node unreachable", nodeId = node.NodeId, hostname = node.Hostname });
 
-        var scheme = _clusterService.GetConfig().UseHttps ? "https" : "http";
-        var url    = $"{scheme}://{node.IpAddress}:{node.Port}/api/cluster/diagnostics/logs.zip";
+        var url    = $"{ClusterPeerUrl.Base(_clusterService.GetConfig().UseHttps, node.IpAddress, node.Port)}/api/cluster/diagnostics/logs.zip";
         var client = _clusterService.CreateClusterClient();
         client.Timeout = TimeSpan.FromMinutes(5);
 

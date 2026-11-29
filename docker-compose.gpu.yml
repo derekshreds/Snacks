@@ -1,9 +1,34 @@
+## GPU passthrough override (Intel QSV / VAAPI, AMD VAAPI): add it with -f docker-compose.gpu.yml.
+## The optional media server (docker-compose.media.yml) uses the same devices: for HDR → SDR, libplacebo or
+## tonemap_opencl, when one passes its start-up check, is preferred over the CPU's tonemapx (vpp_qsv ranks after
+## tonemapx, which always passes in this image); playback rungs (also on cluster nodes that accept playback chunks) are
+## encoded with the GPU's Quick Sync or VAAPI encoder (NVENC with the NVIDIA runtime) once its start-up self-test passed,
+## and with libx264 otherwise (not yet run on real NVIDIA, Intel or AMD hardware by the maintainers). NVIDIA: see the
+## notes at the end of docker-compose.yml (runtime: nvidia, NVIDIA_DRIVER_CAPABILITIES must include video).
+## The in-app guide (/docs/index.html on a running Snacks) covers hardware and cluster playback.
+## The image is multi-arch (linux/amd64 and linux/arm64); this override is the same on both. Intel QSV and Intel's VAAPI
+## drivers exist for amd64 only, and Jellyfin's arm64 FFmpeg has no VAAPI encoders. On arm64, NVIDIA (with the NVIDIA
+## runtime) and Rockchip RK35xx (experimental, section below) encode in hardware; other arm64 boards use the CPU.
+## Every GPU under /dev/dri is used (each card is its own device; turn cards on or off from the node card in the Queue page's Cluster panel).
+## AMD needs only /dev/dri for VAAPI, not /dev/kfd.
 services:
   snacks:
     devices:
       # Intel QSV / VAAPI — pass through entire /dev/dri for GPU access
       - /dev/dri:/dev/dri
+      # Rockchip RK35xx (experimental; needs a Rockchip BSP kernel): uncomment these as well.
+      # - /dev/dma_heap:/dev/dma_heap
+      # - /dev/mpp_service:/dev/mpp_service
+      # - /dev/rga:/dev/rga
+      # Optional OpenCL tone mapping on RK3588: also /dev/mali0, plus the host's libmali and its OpenCL ICD file
+      # bind-mounted read-only (e.g. /usr/lib/aarch64-linux-gnu/libmali.so.1 and /etc/OpenCL/vendors/mali.icd).
+      # Without them HDR → SDR runs on the CPU.
+      # - /dev/mali0:/dev/mali0
     # Ensure container user can access /dev/dri devices
     group_add:
       - video
       - render
+    # Rockchip: Jellyfin's RK35xx setup also relaxes these (uncomment if detection logs MPP or RGA failures).
+    # security_opt:
+    #   - systempaths=unconfined
+    #   - apparmor=unconfined

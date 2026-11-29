@@ -4,7 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <!-- Single source of truth for release tooling and runtime version output.
          Run `node scripts/sync-version.mjs` after changing it. -->
-    <Version>2.20.1</Version>
+    <Version>3.0.0</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <!-- Desktop builds publish self-contained and ship whatever runtime the building SDK
@@ -22,13 +22,17 @@
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.10" />
     <!-- Pin beyond the vulnerable 2.0.0 transitive floor from ASP.NET OpenAPI. -->
     <PackageReference Include="Microsoft.OpenApi" Version="2.7.5" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.10" />
+    <!-- 10.0.13 or later: in 10.0.10 Microsoft.Data.Sqlite's pool could hand one native handle to two live connections (its
+         connection activation raced a reclaim); both databases (snacks.db and mediaserver.db) are pooled. Keep every
+         Microsoft.EntityFrameworkCore.* reference on one version (SqliteConnectionPoolTests pins the pool's behaviour). -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.13" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.4" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.10">
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.13">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; buildtransitive; contentfiles; analyzers</IncludeAssets>
     </PackageReference>
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+    <PackageReference Include="System.IO.Hashing" Version="10.0.10" />
     <PackageReference Include="TesseractOCR" Version="5.5.2" />
     <PackageReference Include="SkiaSharp" Version="4.150.1" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.150.1" />

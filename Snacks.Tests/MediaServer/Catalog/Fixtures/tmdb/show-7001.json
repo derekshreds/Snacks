@@ -1,0 +1,324 @@
+{
+ "adult": false,
+ "backdrop_path": "/show-backdrop.jpg",
+ "created_by": [
+  {
+   "id": 720001,
+   "credit_id": "cb1",
+   "name": "Ilse Marrow",
+   "original_name": "Ilse Marrow",
+   "gender": 1,
+   "profile_path": "/ilse.jpg"
+  }
+ ],
+ "episode_run_time": [
+  52,
+  48
+ ],
+ "first_air_date": "2019-03-04",
+ "genres": [
+  {
+   "id": 18,
+   "name": "Drama"
+  },
+  {
+   "id": 10765,
+   "name": "Sci-Fi & Fantasy"
+  }
+ ],
+ "homepage": "",
+ "id": 7001,
+ "in_production": true,
+ "languages": [
+  "en"
+ ],
+ "last_air_date": "2024-05-01",
+ "name": "Quiet Meridian",
+ "networks": [
+  {
+   "id": 10,
+   "logo_path": "/net.png",
+   "name": "Synthetic Network",
+   "origin_country": "US"
+  }
+ ],
+ "number_of_episodes": 24,
+ "number_of_seasons": 2,
+ "origin_country": [
+  "US"
+ ],
+ "original_language": "en",
+ "original_name": "Quiet Meridian",
+ "overview": "A night-shift radio crew picks up signals from a town that was abandoned decades ago.",
+ "popularity": 20.1,
+ "poster_path": "/show-poster.jpg",
+ "production_companies": [
+  {
+   "id": 3,
+   "logo_path": null,
+   "name": "Synthetic Television",
+   "origin_country": "US"
+  }
+ ],
+ "seasons": [
+  {
+   "air_date": "2018-12-01",
+   "episode_count": 2,
+   "id": 80000,
+   "name": "Specials",
+   "overview": "",
+   "poster_path": null,
+   "season_number": 0,
+   "vote_average": 0
+  },
+  {
+   "air_date": "2019-03-04",
+   "episode_count": 12,
+   "id": 80001,
+   "name": "Season 1",
+   "overview": "The first broadcast.",
+   "poster_path": "/s1.jpg",
+   "season_number": 1,
+   "vote_average": 7.8
+  },
+  {
+   "air_date": "2021-09-10",
+   "episode_count": 12,
+   "id": 80002,
+   "name": "Season 2",
+   "overview": "",
+   "poster_path": "/s2.jpg",
+   "season_number": 2,
+   "vote_average": 8.0
+  }
+ ],
+ "status": "Returning Series",
+ "tagline": "",
+ "type": "Scripted",
+ "vote_average": 8.1,
+ "vote_count": 900,
+ "aggregate_credits": {
+  "cast": [
+   {
+    "adult": false,
+    "gender": 2,
+    "id": 700001,
+    "known_for_department": "Acting",
+    "name": "Tamsin Ardley",
+    "original_name": "Tamsin Ardley",
+    "popularity": 3,
+    "profile_path": "/tamsin.jpg",
+    "roles": [
+     {
+      "credit_id": "r1",
+      "character": "Guest Role",
+      "episode_count": 1
+     },
+     {
+      "credit_id": "r2",
+      "character": "Captain Rhys",
+      "episode_count": 24
+     }
+    ],
+    "total_episode_count": 25,
+    "order": 0
+   },
+   {
+    "adult": false,
+    "gender": 1,
+    "id": 700002,
+    "known_for_department": "Acting",
+    "name": "Oskar Feld",
+    "original_name": "Oskar Feld",
+    "popularity": 2,
+    "profile_path": null,
+    "roles": [
+     {
+      "credit_id": "r3",
+      "character": "",
+      "episode_count": 20
+     }
+    ],
+    "total_episode_count": 20,
+    "order": 1
+   },
+   {
+    "adult": false,
+    "gender": 1,
+    "id": 700003,
+    "known_for_department": "Acting",
+    "name": "Liesl Moran",
+    "original_name": "Liesl Moran",
+    "popularity": 2,
+    "profile_path": "/liesl.png",
+    "roles": [
+     {
+      "credit_id": "r4",
+      "character": "Dr. Kade",
+      "episode_count": 12
+     }
+    ],
+    "total_episode_count": 12,
+    "order": 2
+   }
+  ],
+  "crew": [
+   {
+    "adult": false,
+    "gender": 2,
+    "id": 710001,
+    "known_for_department": "Directing",
+    "name": "Hollis Grey",
+    "original_name": "Hollis Grey",
+    "popularity": 1,
+    "profile_path": null,
+    "jobs": [
+     {
+      "credit_id": "j1",
+      "job": "Director",
+      "episode_count": 4
+     }
+    ],
+    "department": "Directing",
+    "total_episode_count": 4
+   },
+   {
+    "adult": false,
+    "gender": 2,
+    "id": 710002,
+    "known_for_department": "Directing",
+    "name": "Wendell Price",
+    "original_name": "Wendell Price",
+    "popularity": 1,
+    "profile_path": "/wendell.jpg",
+    "jobs": [
+     {
+      "credit_id": "j2",
+      "job": "Director",
+      "episode_count": 9
+     },
+     {
+      "credit_id": "j3",
+      "job": "Writer",
+      "episode_count": 2
+     }
+    ],
+    "department": "Directing",
+    "total_episode_count": 11
+   },
+   {
+    "adult": false,
+    "gender": 1,
+    "id": 710003,
+    "known_for_department": "Production",
+    "name": "Nadia Fenwick",
+    "original_name": "Nadia Fenwick",
+    "popularity": 1,
+    "profile_path": null,
+    "jobs": [
+     {
+      "credit_id": "j4",
+      "job": "Executive Producer",
+      "episode_count": 24
+     }
+    ],
+    "department": "Production",
+    "total_episode_count": 24
+   }
+  ]
+ },
+ "content_ratings": {
+  "results": [
+   {
+    "descriptors": [],
+    "iso_3166_1": "US",
+    "rating": "TV-14"
+   },
+   {
+    "descriptors": [],
+    "iso_3166_1": "GB",
+    "rating": "15"
+   },
+   {
+    "descriptors": [],
+    "iso_3166_1": "DE",
+    "rating": "12"
+   },
+   {
+    "descriptors": [],
+    "iso_3166_1": "BR",
+    "rating": "14"
+   }
+  ]
+ },
+ "images": {
+  "backdrops": [
+   {
+    "aspect_ratio": 1.778,
+    "height": 1080,
+    "iso_639_1": null,
+    "file_path": "/show-backdrop-textless.jpg",
+    "vote_average": 5.2,
+    "vote_count": 3,
+    "width": 1920
+   }
+  ],
+  "logos": [
+   {
+    "aspect_ratio": 4,
+    "height": 300,
+    "iso_639_1": "en",
+    "file_path": "/show-logo.svg",
+    "vote_average": 8,
+    "vote_count": 3,
+    "width": 1200
+   },
+   {
+    "aspect_ratio": 4,
+    "height": 300,
+    "iso_639_1": "en",
+    "file_path": "/show-logo.png",
+    "vote_average": 5,
+    "vote_count": 1,
+    "width": 1200
+   }
+  ],
+  "posters": []
+ },
+ "videos": {
+  "results": [
+   {
+    "iso_639_1": "en",
+    "iso_3166_1": "US",
+    "name": "Season 1 Trailer",
+    "key": "Show1234567",
+    "site": "YouTube",
+    "size": 1080,
+    "type": "Trailer",
+    "official": true,
+    "published_at": "2019-02-01T00:00:00.000Z",
+    "id": "sv1"
+   }
+  ]
+ },
+ "keywords": {
+  "results": [
+   {
+    "name": "radio",
+    "id": 4001
+   },
+   {
+    "name": "ghost town",
+    "id": 4002
+   }
+  ]
+ },
+ "external_ids": {
+  "imdb_id": "tt0007001",
+  "freebase_mid": null,
+  "freebase_id": null,
+  "tvdb_id": 371001,
+  "tvrage_id": null,
+  "wikidata_id": null
+ }
+}

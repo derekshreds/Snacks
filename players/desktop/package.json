@@ -1,0 +1,153 @@
+{
+  "name": "snacks-player",
+  "desktopName": "snacks-player.desktop",
+  "productName": "Snacks Player",
+  "version": "1.0.0",
+  "description": "Your library, beautifully played. The Snacks desktop player.",
+  "homepage": "https://snacksvideo.com",
+  "author": "Derek Morris",
+  "license": "MIT",
+  "private": true,
+  "main": "electron/main.cjs",
+  "snacksUpdater": {
+    "windowsSelfUpdate": true,
+    "windowsSignerThumbprints": []
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "prepare:assets": "node scripts/prepare-assets.mjs",
+    "start": "npm run prepare:assets && node scripts/start.mjs",
+    "dev": "npm start",
+    "test": "node scripts/test-tier.mjs all",
+    "check": "node -e \"const {execFileSync}=require('node:child_process');for(const f of require('node:fs').readdirSync('electron').filter(n=>n.endsWith('.cjs')))execFileSync(process.execPath,['--check','electron/'+f],{stdio:'inherit'})\" && npm run prepare:assets && node scripts/test-tier.mjs fast",
+    "check:player": "npm run prepare:assets && node scripts/test-tier.mjs player",
+    "package": "node scripts/package.mjs",
+    "package:mac": "node scripts/package.mjs mac",
+    "package:win": "node scripts/package.mjs win",
+    "package:linux": "node scripts/package.mjs linux",
+    "pretest": "npm run prepare:assets",
+    "demo": "node scripts/demo.mjs"
+  },
+  "devDependencies": {
+    "electron": "43.8.3",
+    "electron-builder": "26.15.3",
+    "hls.js": "1.7.3",
+    "jassub": "2.5.23",
+    "lit-html": "3.3.3",
+    "playwright-core": "1.58.2"
+  },
+  "overrides": {
+    "minimatch@>=7.0.0 <11.0.1": "^11.0.1"
+  },
+  "build": {
+    "appId": "com.snacks.player",
+    "productName": "Snacks Player",
+    "artifactName": "Snacks-Player-${version}-${os}-${arch}.${ext}",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "electron/**/*",
+      "!electron/smoke/**",
+      "renderer/**/*",
+      "package.json",
+      "LICENSE",
+      "LGPL-SOURCE-OFFER.md",
+      "!node_modules/{hls.js,jassub,lit-html,rvfc-polyfill,playwright-core,electron,electron-builder}/**"
+    ],
+    "asarUnpack": [
+      "renderer/vendor/jassub/wasm/*.wasm"
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "derekshreds",
+        "repo": "Snacks",
+        "channel": "player",
+        "releaseType": "draft"
+      }
+    ],
+    "toolsets": {
+      "appimage": "1.0.3"
+    },
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "grantFileProtocolExtraPrivileges": false,
+      "resetAdHocDarwinSignature": true
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.video",
+      "hardenedRuntime": true,
+      "icon": "electron/icons/snacks.icns",
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "extraResources": [
+        {
+          "from": "node_modules/electron/dist/LICENSE",
+          "to": "LICENSE.electron.txt"
+        },
+        {
+          "from": "node_modules/electron/dist/LICENSES.chromium.html",
+          "to": "LICENSES.chromium.html"
+        }
+      ]
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "electron/icons/snacks.ico"
+    },
+    "linux": {
+      "syncDesktopName": true,
+      "target": [
+        "AppImage",
+        "deb",
+        "tar.gz"
+      ],
+      "category": "AudioVideo",
+      "icon": "electron/icons/snacks.png",
+      "maintainer": "Derek Morris",
+      "synopsis": "The Snacks desktop player"
+    },
+    "deb": {
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0",
+        "libasound2t64 | libasound2",
+        "libgbm1"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "Snacks Player"
+    }
+  },
+  "allowScripts": {
+    "electron": true,
+    "electron-winstaller": false,
+    "lfa-ponyfill": false
+  },
+  "dependencies": {
+    "electron-updater": "6.8.12"
+  }
+}

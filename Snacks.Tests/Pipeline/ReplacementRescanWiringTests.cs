@@ -91,7 +91,7 @@ public sealed class ReplacementRescanWiringTests : IDisposable
         var options = new EncoderOptions();
         options.Music.DeleteOriginalFile = true;
 
-        await svc.HandleRemoteCompletion(item, output, options);
+        await svc.HandleRemoteCompletion(item, output, options.WithStandInOutput());
         await WaitForAsync(() => !arrs.Commands.IsEmpty);
 
         arrs.Commands.Should().ContainSingle()
@@ -106,7 +106,7 @@ public sealed class ReplacementRescanWiringTests : IDisposable
         var (item, output) = Stage("TV/Some Show (2020)/Season 01/Some Show - S01E01.mp4", ".mkv", MediaKind.Video);
         var options = new EncoderOptions { DeleteOriginalFile = true };
 
-        await svc.HandleRemoteCompletion(item, output, options);
+        await svc.HandleRemoteCompletion(item, output, options.WithStandInOutput());
         await WaitForAsync(() => !arrs.Commands.IsEmpty);
 
         File.Exists(Path.ChangeExtension(item.Path, ".mkv")).Should().BeTrue();
@@ -122,7 +122,7 @@ public sealed class ReplacementRescanWiringTests : IDisposable
         var (item, output) = Stage("TV/Some Show (2020)/Season 01/Some Show - S01E02.mp4", ".mkv", MediaKind.Video);
         var options = new EncoderOptions { DeleteOriginalFile = false };
 
-        await svc.HandleRemoteCompletion(item, output, options);
+        await svc.HandleRemoteCompletion(item, output, options.WithStandInOutput());
         await Task.Delay(500);
 
         File.Exists(item.Path).Should().BeTrue();

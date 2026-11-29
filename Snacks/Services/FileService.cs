@@ -8,7 +8,7 @@ namespace Snacks.Services;
 public sealed class FileService
 {
     /// <summary> Video file extensions recognized by the application (case-insensitive). </summary>
-    private readonly HashSet<string> _videoExtensions = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> _videoExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         "mkv", "mp4", "ts", "wmv", "avi", "m4v", "mpeg", "mov", "3gp", "webm", "flv"
     };
@@ -19,11 +19,24 @@ public sealed class FileService
     ///     playlist formats (<c>m3u</c>/<c>pls</c>), <c>cue</c>, and <c>iso</c> (could
     ///     mask DVD video ISOs).
     /// </summary>
-    private readonly HashSet<string> _musicExtensions = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> _musicExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         "mp3", "m4a", "flac", "aac", "ogg", "opus", "wav",
         "wma", "alac", "ape", "aiff", "dsf", "dff", "mka", "mp2",
     };
+
+    /// <summary>
+    ///     Read-only view of the recognized video extensions (no leading dot, case-insensitive).
+    ///     Shared with code that classifies files by extension without the encoder's
+    ///     <c>[snacks]</c> exclusion, so both always agree on what counts as video.
+    /// </summary>
+    public static IReadOnlySet<string> VideoExtensions => _videoExtensions;
+
+    /// <summary>
+    ///     Read-only view of the recognized music extensions (no leading dot, case-insensitive).
+    ///     See <see cref="VideoExtensions"/>.
+    /// </summary>
+    public static IReadOnlySet<string> MusicExtensions => _musicExtensions;
 
     /// <summary> Maximum number of retry attempts for file operations. </summary>
     private const int MaxRetries = 10;

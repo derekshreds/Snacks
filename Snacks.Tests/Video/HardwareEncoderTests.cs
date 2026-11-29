@@ -182,6 +182,27 @@ public sealed class HardwareEncoderTests
     }
 
 
+    /// <summary>
+    ///     A hardware encoder name is mapped onto the pinned vendor by its codec family, the same
+    ///     for HEVC names (<c>hevc_*</c>) as for H.264 and AV1 ones, so a job pinned to another
+    ///     device family gets that family's encoder. Linux rows only (QSV/AMF arms are Windows-gated).
+    /// </summary>
+    [Theory]
+    [InlineData("hevc_videotoolbox", "nvidia", "hevc_nvenc")]
+    [InlineData("hevc_nvenc",        "apple",  "hevc_videotoolbox")]
+    [InlineData("hevc_qsv",          "nvidia", "hevc_nvenc")]
+    [InlineData("hevc_amf",          "intel",  "hevc_vaapi")]
+    [InlineData("h264_videotoolbox", "nvidia", "h264_nvenc")]
+    [InlineData("av1_qsv",           "nvidia", "av1_nvenc")]
+    [InlineData("hevc_nvenc",        "none",   "hevc_nvenc")]   // no vendor pinned: kept as given
+    [InlineData("my_custom_encoder", "nvidia", "my_custom_encoder")]
+    public void GetEncoder_maps_hardware_names_by_codec_family(string encoder, string hwAccel, string expected)
+    {
+        var opts = new EncoderOptions { Encoder = encoder, HardwareAcceleration = hwAccel };
+        TranscodingService.GetEncoder(opts, isWindows: false, linuxIntelQsv: false).Should().Be(expected);
+    }
+
+
     [Theory]
     [InlineData("LIBSVTAV1", "libsvtav1")]
     [InlineData("AV1_NVENC", "libsvtav1")]
@@ -456,5 +477,148 @@ public sealed class HardwareEncoderTests
     public void ReadRenderNodeVendor_missing_node_returns_null()
     {
         TranscodingService.ReadRenderNodeVendor("/dev/dri/renderD_does_not_exist_zzz").Should().BeNull();
+    }
+
+    private static HardwareDevice NvidiaCard(int index, bool explicitIndex) => new()
+    {
+        DeviceId = $"nvidia:{index}", Vendor = "nvidia", Api = "nvenc", Index = index, ExplicitIndex = explicitIndex,
+    };
+
+    /// <summary>
+    ///     Each job's commands target its card: NVIDIA names the GPU (decode device and NVENC <c>-gpu</c>) only when
+    ///     several GPUs exist, so a single-GPU host keeps its exact old command line.
+    /// </summary>
+    [Fact]
+    public void Nvidia_card_is_named_only_when_several_exist()
+    {
+        TranscodingService.GetInitFlags("nvidia", NvidiaCard(1, explicitIndex: true), isWindows: false, hwDecode: true)
+            .Should().Be("-y -hwaccel cuda -hwaccel_device 1");
+        TranscodingService.GetEncoderDeviceArgs("hevc_nvenc", NvidiaCard(1, explicitIndex: true)).Should().Be("-gpu 1 ");
+
+        TranscodingService.GetInitFlags("nvidia", NvidiaCard(0, explicitIndex: false), isWindows: false, hwDecode: true)
+            .Should().Be("-y -hwaccel cuda");
+        TranscodingService.GetEncoderDeviceArgs("hevc_nvenc", NvidiaCard(0, explicitIndex: false)).Should().BeEmpty();
+        TranscodingService.GetEncoderDeviceArgs("libx265", NvidiaCard(1, explicitIndex: true)).Should().BeEmpty();
+        // After a software fallback the job no longer runs on the card.
+        TranscodingService.GetInitFlags("none", NvidiaCard(1, explicitIndex: true), isWindows: false, hwDecode: true).Should().Be("-y");
+    }
+
+    /// <summary>
+    ///     Linux render-node cards each open their own node, and Quick Sync versus VAAPI is the card's own probe result —
+    ///     an iGPU on VAAPI next to an Arc on Quick Sync each keep theirs.
+    /// </summary>
+    [Fact]
+    public void Render_node_cards_open_their_own_node_and_api()
+    {
+        var arc  = new HardwareDevice { DeviceId = "intel:03:00.0", Vendor = "intel", Api = "qsv", DevicePath = "/dev/dri/renderD129" };
+        var igpu = new HardwareDevice { DeviceId = "intel:00:02.0", Vendor = "intel", Api = "vaapi", DevicePath = "/dev/dri/renderD128" };
+        var amd  = new HardwareDevice { DeviceId = "amd:0b:00.0", Vendor = "amd", Api = "vaapi", DevicePath = "/dev/dri/renderD130" };
+
+        TranscodingService.GetInitFlags("intel", arc, isWindows: false, hwDecode: true)
+            .Should().Be("-y -hwaccel qsv -hwaccel_output_format qsv -qsv_device /dev/dri/renderD129");
+        TranscodingService.GetInitFlags("intel", igpu, isWindows: false, hwDecode: false)
+            .Should().Be("-y -init_hw_device vaapi=hw:/dev/dri/renderD128 -filter_hw_device hw");
+        TranscodingService.GetInitFlags("amd", amd, isWindows: false, hwDecode: true)
+            .Should().Contain("vaapi=hw:/dev/dri/renderD130");
+        // A card of another vendor is never used for this vendor's flags.
+        TranscodingService.GetInitFlags("amd", arc, isWindows: false, hwDecode: false, devicePath: "/dev/dri/renderD131")
+            .Should().Be("-y -init_hw_device vaapi=hw:/dev/dri/renderD131 -filter_hw_device hw");
+    }
+
+    /// <summary> Several confirmed Intel adapters on Windows: each job opens its adapter by index. </summary>
+    [Fact]
+    public void Windows_quick_sync_card_opens_its_adapter()
+    {
+        var adapter = new HardwareDevice { DeviceId = "intel:1", Vendor = "intel", Api = "qsv", Index = 1, ExplicitIndex = true };
+
+        TranscodingService.GetInitFlags("intel", adapter, isWindows: true, hwDecode: true)
+            .Should().Be("-y -hwaccel qsv -hwaccel_output_format qsv -qsv_device 1");
+        TranscodingService.GetInitFlags("intel", adapter, isWindows: true, hwDecode: false)
+            .Should().Be("-y -init_hw_device qsv=hw:hw_any,child_device=1 -filter_hw_device hw");
+        adapter.ExplicitIndex = false;
+        TranscodingService.GetInitFlags("intel", adapter, isWindows: true, hwDecode: true)
+            .Should().Be("-y -hwaccel qsv -hwaccel_output_format qsv -qsv_device auto");
+    }
+
+    /// <summary>
+    ///     A VAAPI/Quick Sync card's ffmpeg gets the driver its probe passed with, in its own environment (removed when it
+    ///     passed with libva's own choice), so Intel and AMD jobs can run side by side; other cards get nothing.
+    /// </summary>
+    [Fact]
+    public void Vaapi_cards_carry_their_driver_in_the_child_environment()
+    {
+        TranscodingService.CardEnvironment(new HardwareDevice { Api = "vaapi", VaapiDriver = "radeonsi" })!
+            ["LIBVA_DRIVER_NAME"].Should().Be("radeonsi");
+        TranscodingService.CardEnvironment(new HardwareDevice { Api = "qsv", VaapiDriver = "" })!
+            .Should().ContainKey("LIBVA_DRIVER_NAME").WhoseValue.Should().BeNull();
+        TranscodingService.CardEnvironment(new HardwareDevice { Api = "nvenc" }).Should().BeNull();
+        TranscodingService.CardEnvironment(null).Should().BeNull();
+
+        var psi = new System.Diagnostics.ProcessStartInfo("ffmpeg");
+        psi.Environment["LIBVA_DRIVER_NAME"] = "iHD";
+        TranscodingService.ApplyProcessEnvironment(psi, TranscodingService.CardEnvironment(new HardwareDevice { Api = "vaapi", VaapiDriver = "" }));
+        psi.Environment.ContainsKey("LIBVA_DRIVER_NAME").Should().BeFalse();
+    }
+
+    /// <summary>
+    ///     Rockchip maps H.264 and HEVC to the rkmpp encoders and AV1 to SVT-AV1 (no Rockchip SoC encodes AV1); its init
+    ///     flags are plain — MPP decode is chosen per job by RockchipVideoGraph, never by the vendor alone.
+    /// </summary>
+    [Theory]
+    [InlineData("libx265", "hevc_rkmpp")]
+    [InlineData("libx264", "h264_rkmpp")]
+    [InlineData("libsvtav1", "libsvtav1")]
+    public void Rockchip_maps_codecs_to_rkmpp_encoders(string requested, string expected)
+    {
+        var options = new EncoderOptions { Encoder = requested, HardwareAcceleration = "rockchip" };
+        TranscodingService.GetEncoder(options, isWindows: false, linuxIntelQsv: false).Should().Be(expected);
+        TranscodingService.GetInitFlags("rockchip", isWindows: false, hwDecode: true).Should().Be("-y");
+    }
+
+    /// <summary>
+    ///     Every private option the Rockchip builders emit exists in that encoder's or filter's option list of the arm64
+    ///     Jellyfin FFmpeg 7.1.4 build (its <c>-h encoder=…</c> / <c>-h filter=…</c> output, trimmed to the option names).
+    ///     A failed device init can hide an unknown encoder option at runtime, so the names are pinned here.
+    /// </summary>
+    [Fact]
+    public void Rockchip_options_exist_in_the_arm64_ffmpeg_build()
+    {
+        var help = new Dictionary<string, string[]>
+        {
+            ["hevc_rkmpp"]     = ["rc_mode", "qp_init", "qp_max", "qp_min", "qp_max_i", "qp_min_i", "intra_refresh", "refresh_mode", "refresh_num", "profile", "tier", "level", "udu_sei"],
+            ["h264_rkmpp"]     = ["rc_mode", "qp_init", "qp_max", "qp_min", "qp_max_i", "qp_min_i", "intra_refresh", "refresh_mode", "refresh_num", "profile", "level", "coder", "udu_sei", "prefix_mode"],
+            ["scale_rkrga"]    = ["w", "h", "format", "force_original_aspect_ratio", "force_divisible_by", "force_yuv", "force_chroma", "core", "async_depth", "afbc"],
+            ["tonemap_opencl"] = ["tonemap", "tonemap_mode", "transfer", "t", "matrix", "m", "primaries", "p", "range", "r", "format", "apply_dovi", "tradeoff", "peak", "param", "desat", "threshold"],
+        };
+        // Generic options every encoder takes (AVCodecContext), not in the private lists.
+        string[] generic = ["g", "b:v", "maxrate", "bufsize", "minrate"];
+
+        foreach (var encoder in new[] { "hevc_rkmpp", "h264_rkmpp" })
+        {
+            var tokens = TranscodingService.RkmppCompressionFlags(48, "3500k", "5250k").Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .Concat(VideoEncoderRegistry.BuildProfileArguments(new VideoEncodingProfile
+                {
+                    Codec = encoder.StartsWith("hevc") ? "h265" : "h264", EncoderSelection = VideoEncoderSelectionMode.Explicit, Encoder = encoder,
+                    RateControl = new VideoRateControlOptions { Mode = VideoRateControlMode.Quality, Quality = 23 },
+                }, encoder));
+            foreach (var option in tokens.Where(t => t.StartsWith('-')).Select(t => t[1..]))
+                (generic.Contains(option) || help[encoder].Contains(option)).Should().BeTrue($"{encoder} has -{option}");
+        }
+
+        var filters = new[]
+        {
+            RockchipVideoGraph.Build(new Snacks.Models.Stream { CodecType = "video", CodecName = "hevc", PixFmt = "yuv420p10le", Width = 3840, Height = 2160 },
+                new HardwareDevice { RkmppDecode = true, RgaScale = true, OpenClToneMap = true }, false, null, "scale=w=-2:h=1080:flags=lanczos", null, true, false, true, "").Filter!,
+            RockchipVideoGraph.Build(new Snacks.Models.Stream { CodecType = "video", CodecName = "hevc", PixFmt = "yuv420p", Width = 3840, Height = 2160 },
+                new HardwareDevice { RkmppDecode = true, RgaScale = true }, false, null, "scale=w=-2:h=1080:flags=lanczos", null, false, false, false, "").Filter!,
+        };
+        foreach (var filter in filters.SelectMany(graph => graph.Split(',')))
+        {
+            var eq = filter.IndexOf('=');
+            var name = eq < 0 ? filter : filter[..eq];
+            if (!help.TryGetValue(name, out var options)) continue;  // core filters (hwdownload, format, …)
+            foreach (var option in filter[(eq + 1)..].Split(':').Select(kv => kv.Split('=')[0]))
+                options.Should().Contain(option, $"{name} has {option}");
+        }
     }
 }

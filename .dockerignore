@@ -67,5 +67,33 @@ data/
 # Electron app (not needed for Docker build)
 electron-app/
 
+# End-to-end harness output: run folders keep per-run cluster.json/auth.json, keys and (after a failed run) secret and
+# token files; e2e/.build is a ~0.5 GB publish. Neither belongs in a build context or the build stage's layer.
+e2e/.runs/
+e2e/.build/
+
 # Batch scripts
 *.bat
+players/
+
+# Signing material and local secrets: the Windows build machine keeps signing/ (the .pfx and its password file) in the
+# repository folder, and `COPY . .` would otherwise put it in the build stage.
+signing/
+**/*.pfx
+**/*.p12
+**/*.pem
+**/*.key
+**/.env
+**/.env.*
+**/password.txt
+
+# Tests and the e2e harness: the image builds Snacks/ only.
+Snacks.Tests/
+e2e/
+
+# Release outputs: the server tarballs and the collected release.
+dist-server/
+release-out/
+
+# Local developer tooling (never part of the image).
+.dev-local/

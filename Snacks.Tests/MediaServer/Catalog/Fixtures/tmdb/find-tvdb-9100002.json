@@ -1,0 +1,23 @@
+{
+ "movie_results": [],
+ "person_results": [],
+ "tv_results": [],
+ "tv_episode_results": [
+  {
+   "air_date": "2019-03-11",
+   "episode_number": 2,
+   "episode_type": "standard",
+   "id": 81002,
+   "name": "Carrier Wave",
+   "overview": "",
+   "production_code": "",
+   "runtime": 49,
+   "season_number": 1,
+   "show_id": 7001,
+   "still_path": "/s1e2.jpg",
+   "vote_average": 7.5,
+   "vote_count": 10
+  }
+ ],
+ "tv_season_results": []
+}

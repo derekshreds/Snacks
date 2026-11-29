@@ -1,0 +1,173 @@
+@{
+    ViewData["Title"] = "Catalog & matching";
+    ViewData["Page"]  = "media-server-catalog";
+    Layout = "~/Views/Shared/_Layout.cshtml";
+}
+
+@*
+    Media Server → Catalog & matching (optional module). Rendered by wwwroot/js/media-server/catalog.js from
+    /api/media-server/catalog/*, live-updated by the MediaServerCatalogStatus (matcher progress) and
+    MediaServerLibraryStatus (library changes) SignalR events. Every id starts with "mediaServer" (main.js
+    NON_ENCODER_ID_PREFIXES keeps the settings auto-save away from it). Artwork thumbnails come from
+    /api/media-server/artwork/{key}?w=92|185.
+*@
+<div class="media-server-page ms-catalog-page">
+
+    <div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
+        <div>
+            <h3 class="mb-0"><i class="fas fa-wand-magic-sparkles me-2 text-primary"></i>Catalog &amp; matching</h3>
+            <small class="text-muted">How your titles are recognized. Fix a wrong match, split a file that is a different title, or lock a title as it is.</small>
+        </div>
+        <div class="d-flex gap-2">
+            <button id="mediaServerCatalogReloadBtn" class="btn btn-sm btn-outline-secondary" title="Reload"><i class="fas fa-arrows-rotate"></i><span class="d-none d-sm-inline ms-1">Reload</span></button>
+            <button id="mediaServerCatalogRefreshAllBtn" class="btn btn-sm btn-primary" title="Retry unmatched titles and refresh matched ones"><i class="fas fa-cloud-arrow-down me-1"></i>Refresh all</button>
+        </div>
+    </div>
+
+    <div id="mediaServerCatalogError" class="alert alert-danger small d-none" role="alert"></div>
+
+    <!-- Shown when the media server is turned off while this page is open -->
+    <div id="mediaServerCatalogOff" class="card d-none">
+        <div class="card-body text-center py-5 px-3">
+            <div class="ms-libraries-empty-icon mb-3"><i class="fas fa-power-off"></i></div>
+            <h5 class="mb-2">The media server is off</h5>
+            <p class="text-muted mb-0">Turn it on under Settings &rarr; Media Server to match your titles.</p>
+        </div>
+    </div>
+
+    <div id="mediaServerCatalogBody">
+        <!-- Matcher state, provider and counts -->
+        <div class="card mb-3 ms-catalog-status" id="mediaServerCatalogStatus">
+            <div class="card-body">
+                <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
+                    <span class="badge text-bg-secondary" id="mediaServerCatalogState"><i class="fas fa-circle-check me-1"></i>Idle</span>
+                    <span class="small text-muted" id="mediaServerCatalogProvider"></span>
+                    <span class="small text-muted ms-auto" id="mediaServerCatalogArr"></span>
+                </div>
+                <div class="small mb-2" id="mediaServerCatalogProgress"></div>
+                <div class="alert alert-warning small py-2 mb-2 d-none" id="mediaServerCatalogWarning" role="status"></div>
+                <div class="ms-catalog-counts" id="mediaServerCatalogCounts" role="group" aria-label="Filter by match state"></div>
+            </div>
+        </div>
+
+        <!-- Filters -->
+        <div class="ms-catalog-filters mb-3">
+            <select class="form-select form-select-sm" id="mediaServerCatalogStateFilter" aria-label="Match state">
+                <option value="attention">Needs attention</option>
+                <option value="unmatched">Unmatched</option>
+                <option value="ambiguous">Ambiguous</option>
+                <option value="matched">Matched automatically</option>
+                <option value="manual">Matched by you</option>
+                <option value="locked">Locked</option>
+                <option value="all">All titles</option>
+            </select>
+            <select class="form-select form-select-sm" id="mediaServerCatalogTypeFilter" aria-label="Type">
+                <option value="movie,show">Movies &amp; shows</option>
+                <option value="movie">Movies</option>
+                <option value="show">Shows</option>
+                <option value="album">Albums</option>
+                <option value="artist">Artists</option>
+                <option value="album,artist">Albums &amp; artists</option>
+                <option value="movie,show,album,artist">All types</option>
+            </select>
+            <select class="form-select form-select-sm" id="mediaServerCatalogLibraryFilter" aria-label="Library">
+                <option value="">All libraries</option>
+            </select>
+            <input type="search" class="form-control form-control-sm" id="mediaServerCatalogSearch" placeholder="Search titles" maxlength="200" autocomplete="off" aria-label="Search titles">
+        </div>
+
+        <div id="mediaServerCatalogLoading" class="text-center text-muted py-5">
+            <div class="spinner-border spinner-border-sm" role="status"></div>
+            <div class="mt-2 small">Loading titles…</div>
+        </div>
+
+        <div id="mediaServerCatalogEmpty" class="card d-none">
+            <div class="card-body text-center py-5 px-3">
+                <div class="ms-libraries-empty-icon mb-3"><i class="fas fa-circle-check"></i></div>
+                <h5 class="mb-2" id="mediaServerCatalogEmptyTitle">Nothing needs attention</h5>
+                <p class="text-muted mb-0 mx-auto" style="max-width: 560px;" id="mediaServerCatalogEmptyText">Every title is matched or locked. New titles are matched automatically after each scan.</p>
+            </div>
+        </div>
+
+        <div id="mediaServerCatalogList" class="ms-catalog-list"></div>
+
+        <div class="d-flex align-items-center justify-content-between mt-3 flex-wrap gap-2 d-none" id="mediaServerCatalogPager">
+            <small class="text-muted" id="mediaServerCatalogPageInfo"></small>
+            <div class="btn-group btn-group-sm">
+                <button type="button" class="btn btn-outline-secondary" id="mediaServerCatalogPrevBtn"><i class="fas fa-chevron-left me-1"></i>Previous</button>
+                <button type="button" class="btn btn-outline-secondary" id="mediaServerCatalogNextBtn">Next<i class="fas fa-chevron-right ms-1"></i></button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Fix match: search TMDB (MusicBrainz for artists and albums) and choose -->
+    <div class="snacks-modal-backdrop" id="mediaServerCatalogMatchModal" style="--snacks-modal-z: 9100">
+        <div class="snacks-modal-wrapper">
+            <div class="snacks-modal-dialog" style="max-width: 720px;">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="mediaServerCatalogMatchTitle"><i class="fas fa-wand-magic-sparkles me-2"></i>Fix match</h5>
+                    <button type="button" class="btn-close" data-snacks-dismiss="mediaServerCatalogMatchModal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="small text-muted mb-2" id="mediaServerCatalogMatchCurrent"></div>
+                    <form class="ms-catalog-search-form mb-2" id="mediaServerCatalogMatchForm" novalidate>
+                        <input type="text" class="form-control form-control-sm" id="mediaServerCatalogMatchQuery" maxlength="200" placeholder="Title" aria-label="Title" autocomplete="off">
+                        <input type="text" class="form-control form-control-sm d-none" id="mediaServerCatalogMatchArtist" maxlength="200" placeholder="Artist" aria-label="Artist" autocomplete="off">
+                        <input type="number" class="form-control form-control-sm" id="mediaServerCatalogMatchYear" min="1800" max="2200" placeholder="Year" aria-label="Year">
+                        <button type="submit" class="btn btn-sm btn-primary" id="mediaServerCatalogMatchSearchBtn"><i class="fas fa-magnifying-glass me-1"></i>Search</button>
+                    </form>
+                    <div class="alert alert-danger small py-2 d-none" id="mediaServerCatalogMatchError" role="alert"></div>
+                    <ul class="list-unstyled ms-catalog-results mb-2" id="mediaServerCatalogMatchResults"></ul>
+                    <details class="small">
+                        <summary class="text-muted" id="mediaServerCatalogMatchIdHint">Know the TMDB id?</summary>
+                        <div class="d-flex gap-2 mt-2">
+                            <input type="text" class="form-control form-control-sm" id="mediaServerCatalogMatchId" placeholder="TMDB id" aria-label="Id" autocomplete="off" spellcheck="false" style="max-width: 180px;">
+                            <button type="button" class="btn btn-sm btn-outline-primary" id="mediaServerCatalogMatchIdBtn">Use this id</button>
+                        </div>
+                    </details>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-snacks-dismiss="mediaServerCatalogMatchModal">Close</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Details: files, seasons/episodes or tracks; split a file -->
+    <div class="snacks-modal-backdrop" id="mediaServerCatalogDetailModal" style="--snacks-modal-z: 9100">
+        <div class="snacks-modal-wrapper">
+            <div class="snacks-modal-dialog" style="max-width: 820px;">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="mediaServerCatalogDetailTitle"><i class="fas fa-circle-info me-2"></i>Details</h5>
+                    <button type="button" class="btn-close" data-snacks-dismiss="mediaServerCatalogDetailModal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body" id="mediaServerCatalogDetailBody"></div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-snacks-dismiss="mediaServerCatalogDetailModal">Close</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Split one file off a title -->
+    <div class="snacks-modal-backdrop" id="mediaServerCatalogSplitModal" style="--snacks-modal-z: 9200">
+        <div class="snacks-modal-wrapper">
+            <div class="snacks-modal-dialog" style="max-width: 560px;">
+                <div class="modal-header">
+                    <h5 class="modal-title"><i class="fas fa-code-branch me-2"></i>Split off a file</h5>
+                    <button type="button" class="btn-close" data-snacks-dismiss="mediaServerCatalogSplitModal" aria-label="Close"></button>
+                </div>
+                <form class="modal-body" id="mediaServerCatalogSplitForm" novalidate>
+                    <div class="small mb-3" id="mediaServerCatalogSplitFile"></div>
+                    <div id="mediaServerCatalogSplitFields"></div>
+                    <div class="form-text" id="mediaServerCatalogSplitHelp"></div>
+                    <div class="alert alert-danger small mt-3 mb-0 d-none" id="mediaServerCatalogSplitError" role="alert"></div>
+                </form>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-snacks-dismiss="mediaServerCatalogSplitModal">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="mediaServerCatalogSplitSaveBtn" form="mediaServerCatalogSplitForm"><i class="fas fa-check me-1"></i>Split</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

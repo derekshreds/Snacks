@@ -35,11 +35,31 @@ public static class VideoEncoderRegistry
         "h264_vaapi", "hevc_vaapi", "av1_vaapi",
         "h264_amf", "hevc_amf", "av1_amf",
         "h264_videotoolbox", "hevc_videotoolbox",
+        "h264_rkmpp", "hevc_rkmpp",
     ];
 
     private static readonly string[] SoftwarePresets = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"];
     private static readonly string[] HardwarePresets = ["fast", "medium", "slow"];
     private static readonly string[] CommonPixelFormats = ["yuv420p", "yuv420p10le"];
+
+    /// <summary> Rockchip MPP encodes 8-bit only: neither rkmpp encoder lists a 10-bit input format. </summary>
+    private static readonly string[] EightBitPixelFormats = ["nv12", "yuv420p"];
+
+    /// <summary>
+    ///     Hardware encoder families an FFmpeg build can carry but Snacks doesn't drive (no detection
+    ///     probe, no device). Each maps to its own device id so it is never taken for a software
+    ///     encoder — the CPU device would otherwise advertise it untested and run it with no
+    ///     hardware init.
+    /// </summary>
+    private static readonly (string Suffix, string Device)[] UndrivenHardwareSuffixes =
+    [
+        ("_v4l2m2m", "v4l2m2m"),
+        ("_vulkan", "vulkan"),
+        ("_mf", "mediafoundation"),
+        ("_d3d12va", "d3d12va"),
+        ("_mediacodec", "mediacodec"),
+        ("_omx", "omx"),
+    ];
 
     public static Descriptor Describe(string encoder, string? configuredCodec = null)
     {
@@ -67,14 +87,17 @@ public static class VideoEncoderRegistry
             return Known("amf", codec, "QP", 0, 51, "amd", ["speed", "balanced", "quality"]);
         if (value.EndsWith("_videotoolbox", StringComparison.Ordinal))
             return Known("videotoolbox", codec, "Quality", 0, 100, "apple", []);
+        if (value.EndsWith("_rkmpp", StringComparison.Ordinal))
+            return Known("rkmpp", codec, "QP", 0, 51, "rockchip", [], EightBitPixelFormats);
 
         return new Descriptor("custom", codec, "Custom", 0, 0, false, false, InferDevice(value), [], []);
     }
 
-    private static Descriptor Known(string family, string codec, string label, double min, double max, string device, IReadOnlyList<string> presets) =>
+    private static Descriptor Known(string family, string codec, string label, double min, double max, string device,
+                                    IReadOnlyList<string> presets, IReadOnlyList<string>? pixelFormats = null) =>
         new(family, codec, label, min, max, true,
             family is "x264" or "x265" or "svt-av1" or "libaom" or "nvenc",
-            device, presets, CommonPixelFormats);
+            device, presets, pixelFormats ?? CommonPixelFormats);
 
     public static string? EncoderCodec(string? encoder)
     {
@@ -84,6 +107,16 @@ public static class VideoEncoderRegistry
         if (value.Contains("264", StringComparison.Ordinal) || value.Contains("avc", StringComparison.Ordinal)) return "h264";
         return null;
     }
+
+    /// <summary>
+    ///     The codec family a job's output will be in: the encoder name decides (<c>libx265</c>,
+    ///     <c>hevc_videotoolbox</c>, <c>hevc_nvenc</c>, <c>av1_qsv</c>, <c>libsvtav1</c>, …), and a
+    ///     name that names no codec (empty, null, a custom build) falls back to the configured
+    ///     logical codec. Returns <c>"av1"</c>, <c>"h265"</c>, <c>"h264"</c>, or the normalized
+    ///     configured value when neither says which.
+    /// </summary>
+    public static string TargetCodec(string? encoder, string? configuredCodec)
+        => EncoderCodec(encoder) ?? VideoSourceFacts.NormalizeCodec(configuredCodec);
 
     public static string DefaultSoftwareEncoder(string codec) => VideoSourceFacts.NormalizeCodec(codec) switch
     {
@@ -102,6 +135,9 @@ public static class VideoEncoderRegistry
         if (value.Contains("amf")) return "amd";
         if (value.Contains("videotoolbox")) return "apple";
         if (value.Contains("vaapi")) return InferVaapiVendor(value);
+        if (value.Contains("rkmpp")) return "rockchip";
+        foreach (var (suffix, device) in UndrivenHardwareSuffixes)
+            if (value.EndsWith(suffix, StringComparison.Ordinal)) return device;
         return "cpu";
     }
 
@@ -133,7 +169,7 @@ public static class VideoEncoderRegistry
                 "libaom" => "-cpu-used",
                 "rav1e"  => "-speed",
                 "amf"     => "-quality",
-                "vaapi" or "videotoolbox" => null,
+                "vaapi" or "videotoolbox" or "rkmpp" => null,
                 _        => "-preset",
             };
             if (presetOption != null) Add(args, presetOption, profile.Preset.Trim());
@@ -164,7 +200,7 @@ public static class VideoEncoderRegistry
         if (buffer > 0) Add(args, "-bufsize", $"{buffer}k");
 
         if (descriptor.Family == "nvenc") Add(args, "-rc", rc.StrictBitrate ? "cbr" : "vbr");
-        else if (descriptor.Family == "vaapi") Add(args, "-rc_mode", rc.StrictBitrate ? "CBR" : "VBR");
+        else if (descriptor.Family is "vaapi" or "rkmpp") Add(args, "-rc_mode", rc.StrictBitrate ? "CBR" : "VBR");
         else if (descriptor.Family == "amf") Add(args, "-rc", rc.StrictBitrate ? "cbr" : "vbr_peak");
         else if (descriptor.Family == "svt-av1") Add(args, "-svtav1-params", rc.StrictBitrate ? "rc=2" : "rc=1");
     }
@@ -200,6 +236,11 @@ public static class VideoEncoderRegistry
                 break;
             case "videotoolbox":
                 Add(args, "-q:v", q);
+                break;
+            case "rkmpp":
+                // qp_init is an integer option.
+                Add(args, "-rc_mode", "CQP");
+                Add(args, "-qp_init", ((int)Math.Round(rc.Quality)).ToString(CultureInfo.InvariantCulture));
                 break;
             default:
                 Add(args, "-crf", q);

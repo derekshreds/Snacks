@@ -55,6 +55,83 @@ public sealed class FfmpegCapabilityService
         _cache = null;
         _cacheTime = DateTime.MinValue;
         _encoderHelp.Clear();
+        _filters = null;
+    }
+
+    /******************************************************************
+     *  Filters (used by the optional media server's playback engine)
+     ******************************************************************/
+
+    private readonly SemaphoreSlim _filterLock = new(1, 1);
+    private IReadOnlySet<string>? _filters;
+
+    /// <summary>
+    ///     Names of the video/audio filters the configured FFmpeg binary offers (<c>ffmpeg -filters</c>), cached after
+    ///     the first successful run. Lets callers capability-detect optional filters such as <c>zscale</c> (libzimg; the
+    ///     Homebrew build lacks it) or <c>scale_vt</c>. Never invoked by the transcoder itself; returns an empty set when
+    ///     FFmpeg cannot be run.
+    /// </summary>
+    /// <param name="cancellationToken"> Cancels the inventory. </param>
+    public async Task<IReadOnlySet<string>> GetFiltersAsync(CancellationToken cancellationToken = default)
+    {
+        if (_filters != null) return _filters;
+        await _filterLock.WaitAsync(cancellationToken);
+        try
+        {
+            if (_filters != null) return _filters;
+            var start = new ProcessStartInfo(_ffmpegPath)
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            start.ArgumentList.Add("-hide_banner");
+            start.ArgumentList.Add("-filters");
+            using var process = new Process { StartInfo = start };
+            process.Start();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(timeout.Token);
+            var stderrTask = process.StandardError.ReadToEndAsync(timeout.Token);
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                return new HashSet<string>(StringComparer.Ordinal);
+            }
+            var parsed = ParseFilterList(await stdoutTask + "\n" + await stderrTask);
+            if (parsed.Count > 0) _filters = parsed;
+            return parsed;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            Log.Debug($"FFmpeg filter inventory failed: {ex.Message}");
+            return new HashSet<string>(StringComparer.Ordinal);
+        }
+        finally
+        {
+            _filterLock.Release();
+        }
+    }
+
+    /// <summary>
+    ///     Parses <c>ffmpeg -filters</c> rows such as <c>" .S zscale            V->V       Apply resizing…"</c> into the
+    ///     set of filter names.
+    /// </summary>
+    internal static IReadOnlySet<string> ParseFilterList(string output)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var raw in (output ?? "").Split('\n'))
+        {
+            var match = Regex.Match(raw, @"^\s*[A-Z.]{2,3}\s+(?<name>[A-Za-z0-9_]+)\s+[A-Za-z|N]*->[A-Za-z|N]*\s");
+            if (match.Success) names.Add(match.Groups["name"].Value);
+        }
+        return names;
     }
 
     private async Task<IReadOnlyList<VideoEncoderCapability>> DetectAsync(CancellationToken cancellationToken)

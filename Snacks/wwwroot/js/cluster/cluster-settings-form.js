@@ -96,6 +96,8 @@ export class ClusterSettingsForm {
             if (el('clusterLocalEncoding')) el('clusterLocalEncoding').checked = config.localEncodingEnabled !== false;
             if (el('clusterMasterUrl'))     el('clusterMasterUrl').value       = config.masterUrl            || '';
             if (el('clusterNodeTempDir'))   el('clusterNodeTempDir').value     = config.nodeTempDirectory    || '';
+            if (el('clusterAcceptPlaybackChunks')) el('clusterAcceptPlaybackChunks').checked = !!config.acceptPlaybackChunks;
+            this._paintManagedPlayback(config.managedPlayback);
 
             if (el('clusterSharedStorageEnabled')) el('clusterSharedStorageEnabled').checked = !!config.sharedStorageEnabled;
             if (el('clusterSharedInputPaths'))     el('clusterSharedInputPaths').value       = (config.sharedStorageInputPaths  || []).join('\n');
@@ -117,6 +119,33 @@ export class ClusterSettingsForm {
         } catch (err) {
             console.error('Failed to load cluster config:', err);
         }
+    }
+
+
+    /**
+     * On a node the master sets playback chunks (its Hardware Devices dialog):
+     * the switch gives way to "Managed by the master (…)" and what applies
+     * here — the switch, then per device its encodes, library jobs and
+     * streams. The local switch keeps its loaded value, so a save posts it
+     * back unchanged.
+     *
+     * @param {{managedBy?: string, acceptPlaybackChunks?: boolean, devices?: Array}|undefined} managed
+     */
+    _paintManagedPlayback(managed) {
+        const local = document.getElementById('clusterPlaybackLocal');
+        const box   = document.getElementById('clusterPlaybackManaged');
+        if (!local || !box) return;
+        local.style.display = managed ? 'none' : '';
+        box.style.display   = managed ? '' : 'none';
+        if (!managed) return;
+        document.getElementById('clusterPlaybackManagedBy').textContent = managed.managedBy || 'Managed by the master';
+        const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+        const devices = (managed.devices || []).map(d =>
+            `${d.displayName || d.deviceId}: ${count(d.maxEncodes, 'encode', 'encodes')} at once · `
+            + `${count(d.libraryJobs, 'library job', 'library jobs')} · ${count(d.streams, 'stream', 'streams')}`);
+        const detail = document.getElementById('clusterPlaybackManagedDetail');
+        detail.innerHTML = `<div>Accept playback chunks ${managed.acceptPlaybackChunks ? 'on' : 'off'}.</div>`
+            + devices.map(line => `<div>${escapeHtml(line)}</div>`).join('');
     }
 
 
@@ -153,6 +182,9 @@ export class ClusterSettingsForm {
         config.masterUrl            = el('clusterMasterUrl')?.value       || '';
         config.nodeTempDirectory    = el('clusterNodeTempDir')?.value     || '';
         config.manualNodes          = this._manualNodes;
+        // Playback chunks (media server on the master): the switch only; playbackDevices / playbackEncoder ride along
+        // unchanged from the loaded config.
+        if (el('clusterAcceptPlaybackChunks')) config.acceptPlaybackChunks = !!el('clusterAcceptPlaybackChunks').checked;
 
         config.sharedStorageEnabled         = !!el('clusterSharedStorageEnabled')?.checked;
         config.sharedStorageInputPaths      = (el('clusterSharedInputPaths')?.value  || '').split('\n').map(s => s.trim()).filter(Boolean);

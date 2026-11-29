@@ -1,0 +1,92 @@
+[
+ {
+  "tmdbId": 93001,
+  "type": "tv",
+  "title": "Saltmarsh",
+  "seriesTitle": "Saltmarsh",
+  "year": 2020,
+  "overview": "A coastal town keeps a tide table nobody wrote.",
+  "genres": [
+   "Drama",
+   "Mystery"
+  ],
+  "seasonNumber": 1,
+  "episodeNumber": 1,
+  "episodeTitle": "High Water",
+  "runtimeMinutes": 55,
+  "contentRating": "TV-MA",
+  "ratingCountry": "US",
+  "posterFile": "artwork/tv-93001-poster.png",
+  "backdropFile": "artwork/tv-93001-backdrop.png",
+  "logoFile": "artwork/tv-93001-logo.png",
+  "cast": [
+   {
+    "id": 96001,
+    "name": "Edda Larch",
+    "character": "Harbourmaster"
+   }
+  ],
+  "trailers": [
+   {
+    "name": "Trailer",
+    "site": "YouTube",
+    "videoId": "SaltMsh1234"
+   }
+  ],
+  "sourceUrls": [
+   "synthetic"
+  ]
+ },
+ {
+  "tmdbId": 93002,
+  "type": "tv",
+  "title": "Paper Comets",
+  "year": 2018,
+  "overview": "Students build a planetarium out of newspaper.",
+  "genres": [
+   "Comedy"
+  ],
+  "contentRating": "TV-PG",
+  "ratingCountry": "US",
+  "tvdbId": 393002,
+  "status": "Ended",
+  "posterFile": "artwork/tv-93002-poster.png",
+  "seasons": [
+   {
+    "seasonNumber": 1,
+    "name": "Season 1",
+    "overview": "Fold one.",
+    "airDate": "2018-02-01",
+    "episodes": [
+     {
+      "episodeNumber": 1,
+      "title": "Crease",
+      "overview": "The first fold.",
+      "airDate": "2018-02-01",
+      "runtimeMinutes": 24,
+      "stillFile": "artwork/tv-93002-s1e1.png",
+      "tvdbId": 7930011
+     },
+     {
+      "episodeNumber": 2,
+      "title": "Glue",
+      "airDate": "2018-02-08",
+      "runtimeMinutes": 23
+     }
+    ]
+   },
+   {
+    "seasonNumber": 2,
+    "name": "Season 2",
+    "airDate": "2019-02-01",
+    "episodes": [
+     {
+      "episodeNumber": 1,
+      "title": "Ink",
+      "airDate": "2019-02-01"
+     }
+    ]
+   }
+  ]
+ }
+]

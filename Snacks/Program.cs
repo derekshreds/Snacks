@@ -1,6 +1,9 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Serilog;
 using Snacks.Data;
+using Snacks.MediaServer;
+using Snacks.MediaServer.Realtime.Node;
 using Snacks.Services;
 using Snacks.Hubs;
 using Snacks.Models;
@@ -44,6 +47,9 @@ Log.Logger = new LoggerConfiguration()
     // compatibility supports URL credentials, so suppress that category to keep API
     // and iframe tokens out of the rolling operation log.
     .MinimumLevel.Override("Microsoft.AspNetCore.Hosting.Diagnostics", LogEventLevel.Warning)
+    // The media server's high-rate routes (node source reads and chunk polls, player segments) skip ASP.NET's per-request
+    // Information lines; nothing else changes (MediaRequestLogFilter: those routes do not exist on a transcoder-only install).
+    .Filter.ByExcluding(MediaRequestLogFilter.IsRoutineHotPathEvent)
     .Enrich.FromLogContext()
     .WriteTo.Console()
     .WriteTo.File(
@@ -252,6 +258,9 @@ builder.Services.AddSingleton<StateTransitionService>();
 builder.Services.AddSingleton<Snacks.Services.Routing.IJobKindRouter, Snacks.Services.Routing.VideoJobRouter>();
 builder.Services.AddSingleton<Snacks.Services.Routing.IJobKindRouter, Snacks.Services.Routing.MusicJobRouter>();
 builder.Services.AddSingleton<Snacks.Services.Routing.JobKindRouters>();
+// Playback-chunk advertisement of this instance as a cluster node: a dependency-free holder ClusterService reads into
+// its capabilities payload; empty (nothing advertised) unless the node playback gate below opens.
+builder.Services.AddSingleton<Snacks.Services.Cluster.ClusterPlaybackAdvertisement>();
 builder.Services.AddSingleton<ClusterService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ClusterService>());
 // SlotLedger is owned by ClusterService; expose the same instance via DI so
@@ -271,6 +280,50 @@ builder.Services.AddSingleton<LoginThrottle>();
 builder.Services.AddSingleton<AutoScanService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AutoScanService>());
 builder.Services.AddHostedService<LogRetentionService>();
+
+// Release check (standalone and master only; a worker follows its master's policy). Its client sends no cookies and no
+// trace headers: the request carries a generic User-Agent and nothing that identifies the user, host or install.
+builder.Services.AddHttpClient(Snacks.Services.Updates.UpdateCheckService.HttpClientName)
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        UseCookies                = false,
+        AllowAutoRedirect         = false,
+        ActivityHeadersPropagator = null,
+        AutomaticDecompression    = System.Net.DecompressionMethods.None,
+    });
+builder.Services.AddSingleton<Snacks.Services.Updates.UpdateCheckService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<Snacks.Services.Updates.UpdateCheckService>());
+// The in-container updater (Docker and Unraid images whose entrypoint supervises the app; inert everywhere else). Its
+// release downloads follow GitHub's redirect to the asset host (HTTPS only: .NET never follows HTTPS → HTTP), with no
+// cookies and no tracing headers.
+builder.Services.AddHttpClient(Snacks.Services.Updates.ContainerUpdateService.HttpClientName)
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        UseCookies                = false,
+        AllowAutoRedirect         = true,
+        MaxAutomaticRedirections  = 5,
+        ActivityHeadersPropagator = null,
+        AutomaticDecompression    = System.Net.DecompressionMethods.None,
+    });
+builder.Services.AddSingleton<Snacks.Services.Updates.ContainerUpdateService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<Snacks.Services.Updates.ContainerUpdateService>());
+
+// Transcoder-owned extension points for the optional media server: file-change events and
+// playback leases. No-ops unless the media server module replaces them.
+builder.Services.TryAddSingleton<IMediaFileEvents, NullMediaFileEvents>();
+builder.Services.TryAddSingleton<IPlaybackLeaseRegistry, NullPlaybackLeaseRegistry>();
+builder.Services.TryAddSingleton<IBatchProcessPriority, NullBatchProcessPriority>();
+
+// Playback chunks on cluster nodes: registered on their own, independent of the media server switch (always off on
+// nodes) and gated by cluster role + "accept playback chunks" (cluster.json, default off) + the cluster secret. Inert while
+// that gate is closed. After ClusterService's hosted service, so its runtime starts with the cluster configuration loaded.
+builder.Services.AddClusterPlaybackNode();
+
+// Optional media server (off by default; toggled at runtime from Settings → Media Server).
+// Must stay after ClusterService's hosted-service registration: hosted services start in
+// registration order and the cluster role (worker nodes never run the media server) is loaded
+// in ClusterService.StartAsync.
+builder.AddSnacksMediaServer();
 
 var app = builder.Build();
 
@@ -301,16 +354,7 @@ app.Use(async (ctx, next) =>
 
 // Snacks never decompresses request bodies. Refuse encoded ones outright so no current or
 // future middleware can hand client data to a decoder (Brotli: CVE-2026-111497).
-app.Use(async (ctx, next) =>
-{
-    var encoding = ctx.Request.Headers.ContentEncoding.ToString();
-    if (encoding.Length > 0 && !encoding.Equals("identity", StringComparison.OrdinalIgnoreCase))
-    {
-        ctx.Response.StatusCode = StatusCodes.Status415UnsupportedMediaType;
-        return;
-    }
-    await next();
-});
+app.UseRequestEncodingGuard();
 
 app.UseStaticFiles(new StaticFileOptions
 {

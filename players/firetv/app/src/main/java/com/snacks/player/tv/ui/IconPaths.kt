@@ -1,0 +1,85 @@
+package com.snacks.player.tv.ui
+
+/**
+ * The desktop icon set (renderer/js/components/icons.js), as path data on its 24-unit grid. Generated from that file;
+ * kind 0 is stroked, 1 filled, 2 a knockout stroke drawn in the colour behind the icon. [numeral] icons carry "10".
+ */
+object IconPaths {
+    class Part(val d: String, val kind: Int)
+
+    val FILLED = setOf("play", "pause", "previous", "next", "star", "more", "more-vertical")
+
+    val NUMERAL = setOf("back-ten", "forward-ten")
+
+    val ALL: Map<String, List<Part>> = mapOf(
+        "home" to listOf(Part("m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z", 0)),
+        "library" to listOf(Part("M4.5 19.5v-15m4.5 15v-15", 0), Part("M13 4.5h2a1 1 0 0 1 1 1v13a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1v-13a1 1 0 0 1 1 -1z", 0), Part("m18.2 5.4 2.9 13.6", 0), Part("M3 20.5h18", 0)),
+        "search" to listOf(Part("M4 11a7 7 0 1 0 14 0a7 7 0 1 0 -14 0z", 0), Part("M16 16l5 5", 0)),
+        "bookmark" to listOf(Part("M6 4h12v17l-6-4-6 4z", 0)),
+        "tv" to listOf(Part("M4 4h16a2 2 0 0 1 2 2v9a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2v-9a2 2 0 0 1 2 -2z", 0), Part("M8 21h8M12 17v4", 0)),
+        "film" to listOf(Part("M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2z", 0), Part("M7 4v16m10-16v16M3 9h4m-4 6h4m10-6h4m-4 6h4", 0)),
+        "music" to listOf(Part("M9 18V5l11-2v13M9 9l11-2", 0), Part("M3 18a3 2.5 0 1 0 6 0a3 2.5 0 1 0 -6 0z", 0), Part("M14 16a3 2.5 0 1 0 6 0a3 2.5 0 1 0 -6 0z", 0)),
+        "settings" to listOf(Part("M9.66 5.19 L9.92 2.22 L14.08 2.22 L14.34 5.19 L16.72 6.57 L19.43 5.31 L21.51 8.91 L19.07 10.63 L19.07 13.37 L21.51 15.09 L19.43 18.69 L16.72 17.43 L14.34 18.81 L14.08 21.78 L9.92 21.78 L9.66 18.81 L7.28 17.43 L4.57 18.69 L2.49 15.09 L4.93 13.37 L4.93 10.63 L2.49 8.91 L4.57 5.31 L7.28 6.57Z", 0), Part("M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z", 0)),
+        "chevron-left" to listOf(Part("M15 5l-7 7 7 7", 0)),
+        "chevron-right" to listOf(Part("M9 5l7 7-7 7", 0)),
+        "chevron-down" to listOf(Part("M5 9l7 7 7-7", 0)),
+        "chevron-up" to listOf(Part("M5 15l7-7 7 7", 0)),
+        "arrow-right" to listOf(Part("M4 12h16m-6-6 6 6-6 6", 0)),
+        "arrow-left" to listOf(Part("M20 12H4m6-6-6 6 6 6", 0)),
+        "play" to listOf(Part("M8 5.27v13.46a1 1 0 0 0 1.52.85l11.05-6.73a1 1 0 0 0 0-1.7L9.52 4.42A1 1 0 0 0 8 5.27z", 0)),
+        "pause" to listOf(Part("M7.5 4h1a1.5 1.5 0 0 1 1.5 1.5v13a1.5 1.5 0 0 1 -1.5 1.5h-1a1.5 1.5 0 0 1 -1.5 -1.5v-13a1.5 1.5 0 0 1 1.5 -1.5z", 0), Part("M15.5 4h1a1.5 1.5 0 0 1 1.5 1.5v13a1.5 1.5 0 0 1 -1.5 1.5h-1a1.5 1.5 0 0 1 -1.5 -1.5v-13a1.5 1.5 0 0 1 1.5 -1.5z", 0)),
+        "info" to listOf(Part("M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0z", 0), Part("M12 11v6", 0), Part("M10.75 7.5a1.25 1.25 0 1 0 2.5 0a1.25 1.25 0 1 0 -2.5 0z", 1)),
+        "close" to listOf(Part("m6 6 12 12M18 6 6 18", 0)),
+        "plus" to listOf(Part("M12 5v14M5 12h14", 0)),
+        "minus" to listOf(Part("M5 12h14", 0)),
+        "check" to listOf(Part("M5 12l5 5L19 7", 0)),
+        "check-circle" to listOf(Part("M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0z", 0), Part("m8 12.3 2.7 2.7L16 9.5", 0)),
+        "check-circle-solid" to listOf(Part("M2.5 12a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0z", 1), Part("m8 12.3 2.7 2.7L16 9.5", 2)),
+        "link" to listOf(Part("m9 15 6-6m-5-3 2-2a5 5 0 0 1 7 7l-2 2M7 11l-2 2a5 5 0 0 0 7 7l2-2", 0)),
+        "shield" to listOf(Part("m12 3 8 3v5c0 5-4 8-8 10-4-2-8-5-8-10V6z", 0), Part("m8 12 3 3 5-6", 0)),
+        "lock" to listOf(Part("M6.5 10.5h11a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-11a2 2 0 0 1 -2 -2v-6a2 2 0 0 1 2 -2z", 0), Part("M8 10.5V7.5a4 4 0 0 1 8 0v3", 0)),
+        "expand" to listOf(Part("M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5", 0)),
+        "shrink" to listOf(Part("M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5", 0)),
+        "volume" to listOf(Part("M4 9h4l5-4v14l-5-4H4z", 0), Part("M16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12", 0)),
+        "muted" to listOf(Part("M4 9h4l5-4v14l-5-4H4z", 0), Part("M16 9l5 6M21 9l-5 6", 0)),
+        "back-ten" to listOf(Part("M12 5a8 8 0 1 1-8 8", 0), Part("M12 2L9 5l3 3", 0)),
+        "forward-ten" to listOf(Part("M12 5a8 8 0 1 0 8 8", 0), Part("M12 2l3 3-3 3", 0)),
+        "alert" to listOf(Part("m12 3.5 9.5 16.5h-19z", 0), Part("M12 10v4.5m0 3v.1", 0)),
+        "previous" to listOf(Part("M5 5h0.5a1 1 0 0 1 1 1v12a1 1 0 0 1 -1 1h-0.5a1 1 0 0 1 -1 -1v-12a1 1 0 0 1 1 -1z", 0), Part("M20 5.83v12.34a1 1 0 0 1-1.55.83l-9.25-6.17a1 1 0 0 1 0-1.66l9.25-6.17A1 1 0 0 1 20 5.83z", 0)),
+        "next" to listOf(Part("M18.5 5h0.5a1 1 0 0 1 1 1v12a1 1 0 0 1 -1 1h-0.5a1 1 0 0 1 -1 -1v-12a1 1 0 0 1 1 -1z", 0), Part("M4 5.83v12.34a1 1 0 0 0 1.55.83l9.25-6.17a1 1 0 0 0 0-1.66L5.55 5a1 1 0 0 0-1.55.83z", 0)),
+        "shuffle" to listOf(Part("M3 6h3c5 0 7 12 12 12h3m-4-4 4 4-4 4M3 18h3c2 0 3-2 5-5m2-4c2-3 3-3 5-3h3m-4-4 4 4-4 4", 0)),
+        "repeat" to listOf(Part("m17 2 4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4m14-1v2a3 3 0 0 1-3 3H3", 0)),
+        "repeat-one" to listOf(Part("m17 2 4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4m14-1v2a3 3 0 0 1-3 3H3m8-9 1-1v5", 0)),
+        "queue" to listOf(Part("M3 5h17M3 10h17M3 15h9m4-1 5 3-5 3z", 0)),
+        "spark" to listOf(Part("m12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7z", 0)),
+        "user" to listOf(Part("M8 8a4 4 0 1 0 8 0a4 4 0 1 0 -8 0z", 0), Part("M4 21a8 8 0 0 1 16 0", 0)),
+        "users" to listOf(Part("M5.5 8a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0z", 0), Part("M2.5 20a6.5 6.5 0 0 1 13 0", 0), Part("M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14a6.5 6.5 0 0 1 3.5 6", 0)),
+        "sign-out" to listOf(Part("M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3", 0), Part("m10 8-4 4 4 4M6 12h10", 0)),
+        "server" to listOf(Part("M5 4h14a2 2 0 0 1 2 2v3a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-3a2 2 0 0 1 2 -2z", 0), Part("M5 13h14a2 2 0 0 1 2 2v3a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-3a2 2 0 0 1 2 -2z", 0), Part("M7 7.5h.01M7 16.5h.01", 0)),
+        "wifi" to listOf(Part("M2 8.8a15 15 0 0 1 20 0M5 12.6a10 10 0 0 1 14 0M8.5 16.4a5 5 0 0 1 7 0M12 20h.01", 0)),
+        "wifi-off" to listOf(Part("m2 2 20 20M8.5 16.4a5 5 0 0 1 7 0M5 12.6a10 10 0 0 1 4-2.4m6 0a10 10 0 0 1 4 2.4M2 8.8a15 15 0 0 1 4.4-2.9m4.4-1a15 15 0 0 1 11.2 3.9M12 20h.01", 0)),
+        "refresh" to listOf(Part("M20 11a8 8 0 0 0-14.6-4.5L4 8", 0), Part("M4 3v5h5M4 13a8 8 0 0 0 14.6 4.5L20 16", 0), Part("M20 21v-5h-5", 0)),
+        "trash" to listOf(Part("M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3", 0)),
+        "backspace" to listOf(Part("M21 5H9l-6 7 6 7h12z", 0), Part("m12 9 6 6m0-6-6 6", 0)),
+        "keyboard" to listOf(Part("M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2z", 0), Part("M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M10 13h4M7 16h10", 0)),
+        "sliders" to listOf(Part("M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1", 0), Part("M13 7a2 2 0 1 0 4 0a2 2 0 1 0 -4 0z", 0), Part("M7 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0z", 0), Part("M15 17a2 2 0 1 0 4 0a2 2 0 1 0 -4 0z", 0)),
+        "captions" to listOf(Part("M5 5h14a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-14a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3z", 0), Part("M10.5 10H9a1.5 1.5 0 0 0-1.5 1.5v1A1.5 1.5 0 0 0 9 14h1.5M17 10h-1.5a1.5 1.5 0 0 0-1.5 1.5v1a1.5 1.5 0 0 0 1.5 1.5H17", 0)),
+        "audio" to listOf(Part("M4 10v4m4-7v10m4-13v16m4-13v10m4-7v4", 0)),
+        "pip" to listOf(Part("M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2z", 0), Part("M13 11h5a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1z", 1)),
+        "speed" to listOf(Part("M12 21a9 9 0 1 1 9-9", 0), Part("m12 12 4.5-4.5M21 16v5h-5", 0)),
+        "stats" to listOf(Part("M4 20V10m6 10V4m6 16v-7m4 7H2", 0)),
+        "eye" to listOf(Part("M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z", 0), Part("M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z", 0)),
+        "eye-off" to listOf(Part("m3 3 18 18M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6A17 17 0 0 0 2 12s3.6 7 10 7a10 10 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2", 0)),
+        "more" to listOf(Part("M3.7 12a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0z", 0), Part("M10.7 12a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0z", 0), Part("M17.7 12a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0z", 0)),
+        "more-vertical" to listOf(Part("M10.7 5a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0z", 0), Part("M10.7 12a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0z", 0), Part("M10.7 19a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0z", 0)),
+        "star" to listOf(Part("m12 3 2.8 5.8 6.2.9-4.5 4.4 1.1 6.2L12 17.4l-5.6 2.9 1.1-6.2L3 9.7l6.2-.9z", 0)),
+        "calendar" to listOf(Part("M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2z", 0), Part("M3 10h18M8 3v4m8-4v4", 0)),
+        "clock" to listOf(Part("M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0z", 0), Part("M12 7v5l3 2", 0)),
+        "globe" to listOf(Part("M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0z", 0), Part("M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18", 0)),
+        "external" to listOf(Part("M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5", 0)),
+        "sparkles" to listOf(Part("M12 3v4m0 10v4M3 12h4m10 0h4M6 6l2 2m8 8 2 2M6 18l2-2m8-8 2-2", 0)),
+        "remove" to listOf(Part("M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0z", 0), Part("m9 9 6 6m0-6-6 6", 0)),
+        "history" to listOf(Part("M3 12a9 9 0 1 0 3-6.7L3 8", 0), Part("M3 3v5h5M12 7v5l3 2", 0)),
+        "devices" to listOf(Part("M3.5 4h11a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1 -1.5 1.5h-11a1.5 1.5 0 0 1 -1.5 -1.5v-7a1.5 1.5 0 0 1 1.5 -1.5z", 0), Part("M6 18h6M9 14v4", 0), Part("M18 8h3a1 1 0 0 1 1 1v10a1 1 0 0 1 -1 1h-3a1 1 0 0 1 -1 -1v-10a1 1 0 0 1 1 -1z", 0)),
+    )
+}

@@ -66,6 +66,13 @@ public sealed class QueueController : ControllerBase
         var activePaths = new HashSet<string>(
             processingItems.Select(w => w.NormalizedPath), StringComparer.OrdinalIgnoreCase);
 
+        // A job stopped for a stream says so on its pending tile: the reason lives on its hydrated in-memory copy, the
+        // tile is DB-sourced.
+        var waits = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var w in memoryItems)
+            if (w.Status == WorkItemStatus.Pending && w.WaitReason == Snacks.Services.Slots.StreamPreemption.Reason)
+                waits.TryAdd(w.NormalizedPath, w.WaitReason);
+
         // Pending comes from the DB — the authoritative queue. The in-memory
         // registry only holds the hydrated window (whose rows are still Queued in
         // the DB), so memory Pending items are deliberately excluded here to avoid
@@ -96,7 +103,7 @@ public sealed class QueueController : ControllerBase
             var (rows, pendingTotal) = await _mediaFileRepo.GetQueuedPageAsync(skip, limit ?? int.MaxValue, _transcodingService.QueueNewestFirst);
             return new JsonResult(new
             {
-                items = rows.Where(r => !activePaths.Contains(r.FilePath)).Select(ToPendingDto).ToList(),
+                items = rows.Where(r => !activePaths.Contains(r.FilePath)).Select(r => ToPendingDto(r, waits)).ToList(),
                 total = pendingTotal,
                 processing = processingItems,
             });
@@ -120,7 +127,7 @@ public sealed class QueueController : ControllerBase
         if (skip < dbPending && take > 0)
         {
             var (rows, _) = await _mediaFileRepo.GetQueuedPageAsync(skip, Math.Min(take, dbPending - skip), _transcodingService.QueueNewestFirst);
-            items.AddRange(rows.Where(r => !activePaths.Contains(r.FilePath)).Select(ToPendingDto));
+            items.AddRange(rows.Where(r => !activePaths.Contains(r.FilePath)).Select(r => ToPendingDto(r, waits)));
         }
         int remaining = take - items.Count;
         if (remaining > 0)
@@ -137,18 +144,19 @@ public sealed class QueueController : ControllerBase
     ///     the row-addressed form (<c>mf-{rowId}</c>) — cancel/stop/prioritize accept
     ///     it directly, reaching the hydrated window copy when one exists.
     /// </summary>
-    private static object ToPendingDto(MediaFile row) => new
+    private static object ToPendingDto(MediaFile row, IReadOnlyDictionary<string, string> waits) => new
     {
-        id        = $"mf-{row.Id}",
-        fileName  = row.FileName,
-        path      = row.FilePath,
-        size      = row.FileSize,
-        bitrate   = row.Bitrate,
-        length    = row.Duration,
-        status    = "Pending",
-        kind      = row.Kind.ToString(),
-        priority  = row.Priority,
-        createdAt = row.CreatedAt,
+        id         = $"mf-{row.Id}",
+        fileName   = row.FileName,
+        path       = row.FilePath,
+        size       = row.FileSize,
+        bitrate    = row.Bitrate,
+        length     = row.Duration,
+        status     = "Pending",
+        kind       = row.Kind.ToString(),
+        priority   = row.Priority,
+        createdAt  = row.CreatedAt,
+        waitReason = waits.TryGetValue(row.FilePath, out var reason) ? reason : null,
     };
 
     /// <summary> Returns aggregate counts of work items by status. </summary>

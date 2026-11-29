@@ -351,18 +351,10 @@ async function saveNode(nodeId, section) {
     // the next debounce tick re-saves with the row included.
     const filtered = windows.filter(w => w.Days && w.Days.length > 0);
 
-    // Merge into the cached full NodeSettings so we don't clobber other
-    // per-node settings (only4K, exclude4K, encoding overrides, devices).
-    const cached = settingsCache[nodeId] || {};
-    const payload = {
-        nodeId,
-        displayName:        cached.displayName       ?? cached.DisplayName       ?? null,
-        only4K:             cached.only4K            ?? cached.Only4K            ?? null,
-        exclude4K:          cached.exclude4K         ?? cached.Exclude4K         ?? null,
-        encodingOverrides:  cached.encodingOverrides ?? cached.EncodingOverrides ?? null,
-        deviceSettings:     cached.deviceSettings    ?? cached.DeviceSettings    ?? null,
-        schedule:           filtered,
-    };
+    // Only the schedule is sent: the server merges it into the stored NodeSettings, so
+    // the other per-node settings (4K rules, encoding overrides, devices, playback
+    // chunks) keep whatever they are now — never this panel's possibly stale copy.
+    const payload = { nodeId, schedule: filtered };
 
     try {
         await clusterApi.saveNodeSettings(payload);

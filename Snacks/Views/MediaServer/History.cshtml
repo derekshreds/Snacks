@@ -1,0 +1,115 @@
+@{
+    ViewData["Title"] = "History";
+    ViewData["Page"]  = "media-server-history";
+    Layout = "~/Views/Shared/_Layout.cshtml";
+}
+
+@*
+    Media Server → History (optional module). Rendered by wwwroot/js/media-server/history.js from
+    GET /api/media-server/history (paged, newest first; filters profile, device and a date range). The first page refreshes
+    when the MediaServerPlaybackStatus SignalR event says a playback ended. Every id starts with "mediaServer" (main.js
+    NON_ENCODER_ID_PREFIXES keeps the settings auto-save away from it). Titles, profile and device names are untrusted text:
+    the script escapes all of it.
+         *@
+<div class="media-server-page ms-history-page">
+
+    <div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
+        <div>
+            <h3 class="mb-0"><i class="fas fa-clock-rotate-left me-2 text-primary"></i>History</h3>
+            <small class="text-muted">Everything played through the Snacks Player: who, on which device, how it was delivered and how much was watched.</small>
+        </div>
+        <div class="d-flex gap-2">
+            <button id="mediaServerHistoryRefreshBtn" class="btn btn-sm btn-outline-secondary" title="Refresh"><i class="fas fa-arrows-rotate"></i><span class="d-none d-sm-inline ms-1">Refresh</span></button>
+        </div>
+    </div>
+
+    @* History is a lasting log of every profile's viewing, so the API answers admin_auth_required while
+       control-panel sign-in is off (the owner's parental-controls precedent); this card says why and where to turn it on.                  *@
+    <div id="mediaServerHistoryAuthOff" class="card d-none">
+        <div class="card-body text-center py-5 px-3">
+            <div class="ms-libraries-empty-icon mb-3"><i class="fas fa-lock"></i></div>
+            <h5 class="mb-2">History needs control-panel sign-in</h5>
+            <p class="text-muted mb-3 mx-auto" style="max-width: 560px;">
+                It is a lasting record of what every profile watched, kids included. With sign-in off anyone on your network could read
+                it, so it stays hidden until sign-in is on. Now playing still shows what is playing right now.
+            </p>
+            <button type="button" class="btn btn-sm btn-primary" id="mediaServerHistorySecurityLink"><i class="fas fa-shield-halved me-1"></i>Turn sign-in on under Settings &rarr; System &rarr; Security</button>
+        </div>
+    </div>
+
+    <div id="mediaServerHistoryError" class="alert alert-danger small d-none" role="alert"></div>
+
+    <div id="mediaServerHistoryOff" class="card d-none">
+        <div class="card-body text-center py-5 px-3">
+            <div class="ms-libraries-empty-icon mb-3"><i class="fas fa-power-off"></i></div>
+            <h5 class="mb-2">The media server is off</h5>
+            <p class="text-muted mb-0">Turn it on under Settings &rarr; Media Server to see playback history.</p>
+        </div>
+    </div>
+
+    <div id="mediaServerHistoryContent">
+        <form class="card mb-3" id="mediaServerHistoryFilters" autocomplete="off">
+            <div class="card-body py-2">
+                <div class="row g-2 align-items-end">
+                    <div class="col-12 col-sm-6 col-lg-3">
+                        <label class="form-label small mb-1" for="mediaServerHistoryProfile">Profile</label>
+                        <select class="form-select form-select-sm" id="mediaServerHistoryProfile"><option value="">All profiles</option></select>
+                    </div>
+                    <div class="col-12 col-sm-6 col-lg-3">
+                        <label class="form-label small mb-1" for="mediaServerHistoryDevice">Device</label>
+                        <select class="form-select form-select-sm" id="mediaServerHistoryDevice"><option value="">All devices</option></select>
+                    </div>
+                    <div class="col-6 col-lg-2">
+                        <label class="form-label small mb-1" for="mediaServerHistoryFrom">From</label>
+                        <input type="date" class="form-control form-control-sm" id="mediaServerHistoryFrom">
+                    </div>
+                    <div class="col-6 col-lg-2">
+                        <label class="form-label small mb-1" for="mediaServerHistoryTo">To</label>
+                        <input type="date" class="form-control form-control-sm" id="mediaServerHistoryTo">
+                    </div>
+                    <div class="col-12 col-lg-2 d-flex gap-2">
+                        <button type="button" class="btn btn-sm btn-outline-secondary flex-grow-1" id="mediaServerHistoryClearBtn"><i class="fas fa-xmark me-1"></i>Clear</button>
+                    </div>
+                </div>
+            </div>
+        </form>
+
+        <div class="card">
+            <div class="card-body p-0 position-relative">
+                <div id="mediaServerHistoryLoading" class="ms-history-loading text-center text-muted py-5">
+                    <div class="spinner-border spinner-border-sm" role="status"></div>
+                    <div class="mt-2 small">Loading history…</div>
+                </div>
+                <div id="mediaServerHistoryEmpty" class="text-center text-muted py-5 px-3 d-none">
+                    <div class="ms-libraries-empty-icon mb-3"><i class="fas fa-clock-rotate-left"></i></div>
+                    <h5 class="mb-2 text-body" id="mediaServerHistoryEmptyTitle">Nothing played yet</h5>
+                    <p class="mb-0 mx-auto small" style="max-width: 520px;" id="mediaServerHistoryEmptyText">
+                        Each playback in the Snacks Player is recorded here when it ends, with the profile, device, how it was
+                        delivered and how much was watched.
+                    </p>
+                </div>
+                <div class="table-responsive d-none" id="mediaServerHistoryTableWrap">
+                    <table class="table table-sm table-hover align-middle mb-0 ms-history-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">When</th>
+                                <th scope="col">Title</th>
+                                <th scope="col" class="d-none d-md-table-cell">Profile &amp; device</th>
+                                <th scope="col">How</th>
+                                <th scope="col" class="text-end">Watched</th>
+                            </tr>
+                        </thead>
+                        <tbody id="mediaServerHistoryRows"></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="card-footer d-flex align-items-center justify-content-between gap-2 flex-wrap">
+                <span class="small text-muted" id="mediaServerHistoryRange" aria-live="polite">&nbsp;</span>
+                <div class="btn-group btn-group-sm" role="group" aria-label="Pages">
+                    <button type="button" class="btn btn-outline-secondary" id="mediaServerHistoryPrevBtn" disabled><i class="fas fa-chevron-left me-1"></i>Newer</button>
+                    <button type="button" class="btn btn-outline-secondary" id="mediaServerHistoryNextBtn" disabled>Older<i class="fas fa-chevron-right ms-1"></i></button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

@@ -29,13 +29,18 @@ echo [2/4] Checking for FFmpeg...
 if not exist "electron-app\ffmpeg\ffmpeg.exe" (
     echo FFmpeg not found in electron-app/ffmpeg/
     echo Download ffmpeg-8.1.x-full_build.zip ^(8.1.2 or newer^) from https://github.com/GyanD/codexffmpeg/releases
-    echo Place ffmpeg.exe and ffprobe.exe in electron-app/ffmpeg/
+    echo Place bin\ffmpeg.exe, bin\ffprobe.exe and the zip's LICENSE and README.txt in electron-app/ffmpeg/
     pause
     exit /b 1
 )
 node scripts\validate-ffmpeg-version.mjs electron-app\ffmpeg\ffmpeg.exe
 if %errorlevel% neq 0 (
     echo ERROR: FFmpeg is unpatched for PixelSmash ^(CVE-2026-8461^) or lacks zscale / libvorbis.
+    pause
+    exit /b 1
+)
+call electron-app\scripts\ffmpeg-notices-win.bat
+if %errorlevel% neq 0 (
     pause
     exit /b 1
 )
@@ -58,7 +63,7 @@ echo.
 REM Step 4: Build Electron app
 echo [4/4] Building Electron app...
 pushd electron-app
-call npx electron-builder --win --x64
+call npx electron-builder --win --x64 --publish never
 if %errorlevel% neq 0 (
     popd
     echo ERROR: Electron build failed.

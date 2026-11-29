@@ -1,0 +1,383 @@
+@inject Snacks.MediaServer.MediaServerFeature MediaServerFeature
+@*
+    Settings → Media Server tab (optional module). Every input id starts with "mediaServer" so the
+    settings modal's encoder auto-save ignores it (main.js NON_ENCODER_ID_PREFIXES); the pane saves
+    through PUT /api/media-server/settings (wwwroot/js/settings/panels/media-server-panel.js).
+    A page rendered while the media server is off carries an empty pane; the first time the
+    tab is shown, wwwroot/js/media-server/loader.js fills it from GET /media-server/fragments.
+             *@
+@if (!MediaServerFeature.IsEnabled && ViewData["MediaServerFragments"] is not true)
+{
+    return;
+}
+<div id="mediaServerSettingsPanel">
+    <div class="alert alert-secondary small mb-3">
+        <i class="fas fa-circle-info me-2"></i>
+        <strong>Optional.</strong> Besides transcoding, Snacks can serve your movies, shows and music to the
+        Snacks Player app, with watch progress, profiles and parental controls. When this is off (the default)
+        Snacks is purely a transcoder: no media-server database is created, nothing runs in the background, and
+        players are told the media server is disabled. Turning it on or off takes effect immediately; no restart
+        is needed and transcoding is never affected.
+    </div>
+
+    <div class="encoder-panel rounded mb-3">
+        <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
+            <div class="form-check form-switch mb-0">
+                <input class="form-check-input" type="checkbox" role="switch" id="mediaServerEnabled">
+                <label class="form-check-label fw-semibold" for="mediaServerEnabled">Enable the media server</label>
+            </div>
+            <span class="badge text-bg-secondary" id="mediaServerStateBadge">Off</span>
+        </div>
+        <div class="small text-muted mt-2" id="mediaServerStateDetail"></div>
+        <div class="alert alert-danger small mt-2 mb-0 d-none" id="mediaServerError" role="alert"></div>
+    </div>
+
+    <div class="encoder-panel rounded mb-3">
+        <h6 class="fw-bold mb-3"><i class="fas fa-tower-broadcast me-2 text-primary"></i>Access</h6>
+        <div class="mb-3">
+            <label class="form-label" for="mediaServerServerName">Server name</label>
+            <input type="text" class="form-control form-control-sm" id="mediaServerServerName" maxlength="64" placeholder="Snacks">
+            <div class="form-text">Shown in the Snacks Player when it connects.</div>
+        </div>
+        <div class="form-check form-switch mb-1">
+            <input class="form-check-input" type="checkbox" role="switch" id="mediaServerAllowRemotePlayers">
+            <label class="form-check-label" for="mediaServerAllowRemotePlayers">Allow players outside my local network</label>
+        </div>
+        <div class="form-text">
+            Off (recommended): players must be on your local network. On: players may also connect from the
+            internet, but only while control-panel sign-in is enabled (Settings &rarr; System &rarr; Security), and
+            they should reach Snacks through your own HTTPS reverse proxy. Every player still signs in with its own
+            player account; player accounts can never manage this server.
+        </div>
+        <div class="alert alert-warning small mt-2 mb-0 d-none" id="mediaServerRemoteWarning">
+            <i class="fas fa-triangle-exclamation me-1"></i>
+            Control-panel sign-in is off, so remote players stay blocked until you enable it under System &rarr; Security.
+        </div>
+    </div>
+
+    @* The player sign-in, PIN renewal and PIN lockout settings.                                                                          *@
+    <div class="encoder-panel rounded mb-3" id="mediaServerSignInSettings">
+        <h6 class="fw-bold mb-3"><i class="fas fa-user-lock me-2 text-primary"></i>Player sign-in &amp; PIN</h6>
+        <p class="small text-muted mb-3">
+            A player stays signed in to a profile for the sign-in lifetime; a profile with a PIN asks for it again when that runs out.
+            While a title is playing, Snacks renews a PIN profile's sign-in without the PIN, so a film is never interrupted &mdash; when it
+            is paused, the PIN is asked again once the sign-in runs out. Changes apply at once, to sign-ins and attempts from then on.
+        </p>
+        <div class="row g-3">
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerAccessTokenLifetimeMinutes">Sign-in lifetime (minutes)</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerAccessTokenLifetimeMinutes" min="3" max="10080" step="1">
+                <div class="form-text">Default 720 (12 hours). Applies to sign-ins made after saving.</div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerPinRenewedTokenLifetimeMinutes">Renewal while playing (minutes)</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerPinRenewedTokenLifetimeMinutes" min="3" max="1440" step="1">
+                <div class="form-text">Default 30. How long each renewal of a PIN profile lasts: it locks at most this long after playback stops.</div>
+            </div>
+            <div class="col-12">
+                <div class="form-check form-switch mb-1">
+                    <input class="form-check-input" type="checkbox" role="switch" id="mediaServerPinRenewalRequiresPlaying">
+                    <label class="form-check-label" for="mediaServerPinRenewalRequiresPlaying">Renew only while a title is playing</label>
+                </div>
+                <div class="form-text">On by default. A paused or stalled player renews nothing, so the profile locks when its sign-in runs out. Off: any open playback renews it, paused or not.</div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerPinRenewalPlayingWindowMinutes">Playing means within the last (minutes)</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerPinRenewalPlayingWindowMinutes" min="1" max="120" step="1">
+                <div class="form-text">Default 10. A renewal needs the title to have moved on while playing within this time, and the player not to be paused.</div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerPinRenewalHorizonHours">Renew for at most (hours after the PIN)</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerPinRenewalHorizonHours" min="1" max="168" step="1">
+                <div class="form-text">Default 24. Renewals while playing stop this long after the PIN was entered, whatever plays. It limits renewals only: a sign-in with the PIN lasts the sign-in lifetime above, even when that is longer.</div>
+            </div>
+            <div class="col-12">
+                <div class="form-check form-switch mb-1">
+                    <input class="form-check-input" type="checkbox" role="switch" id="mediaServerPinRenewalCapToRuntime">
+                    <label class="form-check-label" for="mediaServerPinRenewalCapToRuntime">End renewals with the title</label>
+                </div>
+                <div class="form-text">Off by default. On: a renewal never lasts past the title's end (watched straight through) plus 30 minutes, so a long pause asks for the PIN sooner.</div>
+            </div>
+            <div class="col-md-4">
+                <label class="form-label" for="mediaServerPinLockoutFreeFailures">Wrong PINs before a lock</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerPinLockoutFreeFailures" min="0" max="20" step="1">
+                <div class="form-text">Default 3: the third wrong PIN starts the first lock. 0 and 1 both lock at the first wrong PIN.</div>
+            </div>
+            <div class="col-md-4">
+                <label class="form-label" for="mediaServerPinLockoutInitialSeconds">First lock (seconds)</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerPinLockoutInitialSeconds" min="1" max="3600" step="1">
+                <div class="form-text">Default 5. Each further wrong PIN doubles it.</div>
+            </div>
+            <div class="col-md-4">
+                <label class="form-label" for="mediaServerPinLockoutMaxMinutes">Longest lock (minutes)</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerPinLockoutMaxMinutes" min="1" max="1440" step="1">
+                <div class="form-text">Default 15.</div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerTokenRequestBurst">Sign-in requests per device at once</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerTokenRequestBurst" min="1" max="1000" step="1">
+                <div class="form-text">Default 10: profile switches, PIN prompts and renewals a device may make in a burst before it is asked to wait.</div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerTokenRequestRefillSeconds">One more request every (seconds)</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerTokenRequestRefillSeconds" min="1" max="3600" step="1">
+                <div class="form-text">Default 6 (10 a minute).</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="encoder-panel rounded mb-3">
+        <h6 class="fw-bold mb-3"><i class="fas fa-gauge-high me-2 text-primary"></i>Limits</h6>
+        <div class="row g-3">
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerMaxSessionsPerAccount">Simultaneous streams per account</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerMaxSessionsPerAccount" min="1" max="50">
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerTranscodeThroughputPercent">Encoder share for playback (%)</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerTranscodeThroughputPercent" min="10" max="100">
+                <div class="form-text">How much of each encoder's measured capacity playback transcodes may use before new players are offered a lower quality (or asked to try again). Players already watching keep theirs.</div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerTranscodeCacheMaxGb">Transcode cache size (GB)</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerTranscodeCacheMaxGb" min="1" max="100000">
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerPlaybackLocalMaxConcurrency">Simultaneous playback encodes</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerPlaybackLocalMaxConcurrency" min="1" max="16">
+                <div class="form-text">Video transcodes for players this server runs at once; more wait their turn. One per CPU or hardware encoder starts fastest. While someone watches, batch transcodes run at a lower priority — on Windows, and on Linux or macOS only where Snacks may raise it again afterwards (root with CAP_SYS_NICE; in Docker add <code>cap_add: [SYS_NICE]</code>); elsewhere their priority is left as it is.</div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerPlaybackLocalMaxCopyRuns">Simultaneous playback copy runs</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerPlaybackLocalMaxCopyRuns" min="1" max="64">
+                <div class="form-text">Remuxes and audio conversions for players writing ahead at once (counted separately from encodes). Each fills its player's buffer in a few seconds and then waits for the player, which no longer counts here.</div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerPlaybackLocalMaxResidentRuns">Live playback copy runs</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerPlaybackLocalMaxResidentRuns" min="1" max="4096">
+                <div class="form-text">Remux and audio processes kept open for players, waiting ones included: one per player this server streams to (two for a remuxed stream on Windows), about 10 MB each. At the limit the one waiting longest stops (it restarts where needed), and new players are asked to try again later. Cluster nodes do not take these.</div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerPlaybackLeaseWaitSeconds">Wait for players before replacing a file (seconds)</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerPlaybackLeaseWaitSeconds" min="0" max="1800">
+                <div class="form-text">When an encode finishes (or Library Health deletes a file) while someone is watching it, Snacks waits up to this long for the player to stop, then replaces the file and ends that playback.</div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerPlaybackEgressLimitMbps">Playback upload limit (Mb/s)</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerPlaybackEgressLimitMbps" min="0" max="100000">
+                <div class="form-text">Total bandwidth players may use (0 = unlimited). New players are offered a lower quality once it is reached; players already watching keep theirs.</div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerArtworkCacheMaxMb">Artwork cache size (MB)</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerArtworkCacheMaxMb" min="64" max="1048576">
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerPlaybackLeaseSeconds">Playback ends after no word from a player for (seconds)</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerPlaybackLeaseSeconds" min="30" max="600" step="1">
+                <div class="form-text">Default 60. Players report every 10 seconds; one that goes silent this long (closed, crashed, offline) has its playback ended and its encoders freed.</div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerPlaybackStallTimeoutSeconds">Restart a stalled encode after (seconds)</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerPlaybackStallTimeoutSeconds" min="10" max="600" step="1">
+                <div class="form-text">Default 30 (more for long segments). A playback encode that writes nothing for this long is stopped and started again.</div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerPlaybackLeadGraceSeconds">Keep a left quality's far-start decode for (seconds)</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerPlaybackLeadGraceSeconds" min="0" max="1800" step="1">
+                <div class="form-text">Default 120; 0 = never. When a player switches quality while a far start is still decoding, the decode is kept this long so switching back finds it done. It always gives way to a start someone is waiting for.</div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerClusterNodeSegmentTimeoutSeconds">Wait for a cluster node's next segment (seconds)</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerClusterNodeSegmentTimeoutSeconds" min="5" max="300" step="1">
+                <div class="form-text">Default 10, on top of twice the segment's expected encode time (that part is capped at about 3 minutes; this is added in full). Raise it for slow or busy nodes, so their chunks are not handed to another node too soon.</div>
+            </div>
+            <div class="col-12">
+                <div class="form-check form-switch mb-1">
+                    <input class="form-check-input" type="checkbox" role="switch" id="mediaServerArtworkPrerenderEnabled">
+                    <label class="form-check-label" for="mediaServerArtworkPrerenderEnabled">Prepare Home's artwork sizes in the background</label>
+                </div>
+                <div class="form-text">On by default: as artwork arrives (a library scan), its Home sizes are made ahead, so a first Home opens without waiting for them. It pauses while a playback starts. Off: each size is made the first time a player asks for it.</div>
+            </div>
+            <div class="col-12">
+                <div class="form-check form-switch mb-1">
+                    <input class="form-check-input" type="checkbox" role="switch" id="mediaServerPlaybackEncodeAheadLowerRung">
+                    <label class="form-check-label" for="mediaServerPlaybackEncodeAheadLowerRung">Also prepare the next lower quality</label>
+                </div>
+                <div class="form-text">While playback encoders are otherwise idle, also encode ahead the quality just below the one being watched, so a player that drops to it on a slow connection finds it ready. Uses encoder time most sessions never need.</div>
+            </div>
+            <div class="col-12">
+                <div class="form-check form-switch mb-1">
+                    <input class="form-check-input" type="checkbox" role="switch" id="mediaServerPlaybackLocalEncodingEnabled">
+                    <label class="form-check-label" for="mediaServerPlaybackLocalEncodingEnabled">Encode playback on this server</label>
+                </div>
+                <div class="form-text">On by default. Turn it off to send every playback transcode to the Snacks cluster nodes that accept playback chunks (see Cluster settings), keeping this machine's encoders for batch work. With no such node online, players that need a transcode are asked to try again. Direct Play, Direct Stream and audio always stay here.</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="encoder-panel rounded mb-3">
+        <h6 class="fw-bold mb-3"><i class="fas fa-images me-2 text-primary"></i>Thumbnails, previews &amp; resume frames</h6>
+        <p class="small text-muted mb-3">
+            Made in the background on this server's CPU at the lowest priority, below batch encodes and playback, and never while you
+            wait: <strong>seek thumbnails</strong> when a title is first played or opened, <strong>motion previews</strong> (short
+            muted clips) for the titles Home shows, and a <strong>resume frame</strong> (the picture where someone stopped) when a
+            playback ends. They pause while players need the encoders. Progress and failures are under
+            Media Server &rarr; Background jobs.
+        </p>
+        <div class="row g-3">
+            <div class="col-12">
+                <div class="form-check form-switch mb-1">
+                    <input class="form-check-input" type="checkbox" role="switch" id="mediaServerPreviewsEnabled">
+                    <label class="form-check-label" for="mediaServerPreviewsEnabled">Motion previews on Home</label>
+                </div>
+                <div class="form-text">On by default. About 20 seconds of a title, without sound, at up to 1920&times;1080 and at most about 11 MB each, chosen to skip intros, credits and dark or still pictures. Off: no previews are made and Home shows the still picture.</div>
+            </div>
+            <div class="col-12">
+                <div class="form-check form-switch mb-1">
+                    <input class="form-check-input" type="checkbox" role="switch" id="mediaServerPreviewsBackfill">
+                    <label class="form-check-label" for="mediaServerPreviewsBackfill">Also make previews for the rest of the library while idle</label>
+                </div>
+                <div class="form-text">On by default: newest titles first, until previews use 80&nbsp;% of their size limit. Off: only the titles Home shows and recent additions get one.</div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerPreviewCacheMaxGb">Motion previews size limit (GB)</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerPreviewCacheMaxGb" min="1" max="100000">
+                <div class="form-text">Default 10 GB (about 900 previews). The least recently shown are removed beyond it.</div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerTrickplayCacheMaxGb">Seek thumbnails size limit (GB)</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerTrickplayCacheMaxGb" min="1" max="100000">
+                <div class="form-text">Default 20 GB (about 9–25 MB per two-hour film). The least recently used titles' thumbnails are removed beyond it, never those of a title someone is playing.</div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerMediaJobConcurrency">Made at the same time</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerMediaJobConcurrency" min="1" max="4">
+                <div class="form-text">Default 1 (one CPU core or two at idle priority). Applies the next time the media server starts.</div>
+            </div>
+            <div class="col-md-6">
+                <div class="form-check form-switch mb-1 mt-md-4">
+                    <input class="form-check-input" type="checkbox" role="switch" id="mediaServerMediaJobsPaused">
+                    <label class="form-check-label" for="mediaServerMediaJobsPaused">Pause background work</label>
+                </div>
+                <div class="form-text">Queued work waits. Thumbnails for a title someone starts playing are still made, so seeking shows pictures.</div>
+            </div>
+        </div>
+        <div class="form-text mt-2">A library can also make seek thumbnails for every title in advance: Media Server &rarr; Libraries &rarr; Edit.</div>
+    </div>
+
+    <div class="encoder-panel rounded mb-3">
+        <h6 class="fw-bold mb-3"><i class="fas fa-film me-2 text-primary"></i>Metadata</h6>
+        <div class="row g-3">
+            <div class="col-12">
+                <div class="form-check form-switch mb-1">
+                    <input class="form-check-input" type="checkbox" role="switch" id="mediaServerFetchTmdbMetadata">
+                    <label class="form-check-label" for="mediaServerFetchTmdbMetadata">Fetch titles and artwork from TMDB</label>
+                </div>
+                <div class="form-text">Off keeps everything local: titles use their folder and file names, with no posters, descriptions or cast. Uses Snacks' built-in TMDB key unless you enter your own under Settings &rarr; Connections &rarr; TMDb.</div>
+            </div>
+            <div class="col-12">
+                <div class="form-check form-switch mb-1">
+                    <input class="form-check-input" type="checkbox" role="switch" id="mediaServerFetchMusicMetadata">
+                    <label class="form-check-label" for="mediaServerFetchMusicMetadata">Fetch music info and artwork online</label>
+                </div>
+                <div class="form-text">Artist photos, biographies, genres and missing album covers from MusicBrainz, Cover Art Archive, Wikipedia and fanart.tv. Artist and album names are sent to these services. Off keeps music local: names and covers come from your files.</div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerMetadataLanguage">Metadata language</label>
+                <input type="text" class="form-control form-control-sm" id="mediaServerMetadataLanguage" maxlength="5"
+                       list="mediaServerMetadataLanguageOptions" placeholder="en-US" autocomplete="off" spellcheck="false">
+                <datalist id="mediaServerMetadataLanguageOptions">
+                    <option value="en-US">English (US)</option>
+                    <option value="en-GB">English (UK)</option>
+                    <option value="de-DE">Deutsch</option>
+                    <option value="fr-FR">Français</option>
+                    <option value="es-ES">Español</option>
+                    <option value="it-IT">Italiano</option>
+                    <option value="nl-NL">Nederlands</option>
+                    <option value="pt-BR">Português (Brasil)</option>
+                    <option value="sv-SE">Svenska</option>
+                    <option value="ja-JP">日本語</option>
+                </datalist>
+                <div class="form-text">
+                    Titles, descriptions and title logos are fetched from TMDB in this language, with English where a
+                    translation is missing.
+                </div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerRatingCountry">Content ratings from</label>
+                <select class="form-select form-select-sm" id="mediaServerRatingCountry">
+                    <option value="US">United States</option>
+                    <option value="GB">United Kingdom</option>
+                    <option value="CA">Canada</option>
+                    <option value="AU">Australia</option>
+                    <option value="NZ">New Zealand</option>
+                    <option value="IE">Ireland</option>
+                    <option value="DE">Germany</option>
+                    <option value="FR">France</option>
+                    <option value="NL">Netherlands</option>
+                </select>
+                <div class="form-text">
+                    The certifications parental controls compare against. Titles without one for this country use
+                    their US rating.
+                </div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerHomeMinGenreRowItems">Fewest titles in a Home genre row</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerHomeMinGenreRowItems" min="1" max="20">
+                <div class="form-text">Players' Home shows a genre as a row only when it has at least this many titles; thinner genres make way for the next one.</div>
+            </div>
+        </div>
+        <div class="tmdb-credit">
+            <img src="~/images/tmdb.svg" alt="The Movie Database (TMDB)" width="108" height="14">
+            <div class="form-text">This product uses the TMDB API but is not endorsed or certified by TMDB.</div>
+        </div>
+        <div class="form-text mt-1">Music data from MusicBrainz (genres under CC BY-NC-SA 3.0), covers from the Cover Art Archive, biographies from Wikipedia (CC BY-SA 4.0), photos from Wikimedia Commons and fanart.tv.</div>
+    </div>
+
+    <div class="encoder-panel rounded mb-3">
+        <h6 class="fw-bold mb-3"><i class="fas fa-folder-tree me-2 text-primary"></i>Library defaults</h6>
+        <div class="row g-3">
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerDefaultScanIntervalMinutes">Scan interval for new libraries (minutes)</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerDefaultScanIntervalMinutes" min="0" max="10080">
+                <div class="form-text">0 = scan only when asked.</div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerProbeParallelism">Files probed in parallel</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerProbeParallelism" min="1" max="16">
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerMissingFileGraceDays">Keep missing files for (days)</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerMissingFileGraceDays" min="1" max="365">
+                <div class="form-text">Watch progress is never deleted with a file; it stays on the title.</div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="mediaServerMissingFileGuardPercent">Missing-file safety guard (%)</label>
+                <input type="number" class="form-control form-control-sm" id="mediaServerMissingFileGuardPercent" min="1" max="100">
+                <div class="form-text">A scan that would mark more of a library missing than this (an unmounted share, say) changes nothing and warns instead.</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="encoder-panel rounded mb-3">
+        <h6 class="fw-bold mb-3"><i class="fas fa-hard-drive me-2 text-primary"></i>Storage</h6>
+        <div class="mb-3">
+            <label class="form-label" for="mediaServerMetadataPath">Metadata folder</label>
+            <input type="text" class="form-control form-control-sm" id="mediaServerMetadataPath" maxlength="1024">
+            <div class="form-text">Artwork, subtitle and keyframe caches. Leave empty for the default inside the config folder, which Docker/Unraid setups already persist.</div>
+            <div class="small mt-1" id="mediaServerMetadataPathStatus"></div>
+        </div>
+        <div class="mb-3">
+            <label class="form-label" for="mediaServerTranscodeCachePath">Transcode cache folder</label>
+            <input type="text" class="form-control form-control-sm" id="mediaServerTranscodeCachePath" maxlength="1024">
+            <div class="form-text">Short-lived video segments. Use an empty folder that holds nothing else (old files are deleted to stay within the size limit); a fast disk works best. Leave empty for the default in the work folder.</div>
+            <div class="small mt-1" id="mediaServerTranscodeCachePathStatus"></div>
+        </div>
+        <div class="small text-muted" id="mediaServerDatabaseStatus"></div>
+    </div>
+
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+        <button type="button" class="btn btn-primary btn-sm" id="mediaServerSaveBtn"><i class="fas fa-save me-1"></i> Save Media Server Settings</button>
+        <span class="small" id="mediaServerSaveStatus" aria-live="polite"></span>
+    </div>
+</div>

@@ -1,0 +1,49 @@
+@{
+    ViewData["Title"] = "Media Server";
+    ViewData["Page"]  = "media-server";
+    Layout = "~/Views/Shared/_Layout.cshtml";
+}
+
+@*
+    Media Server overview (optional module). Filled by wwwroot/js/media-server/overview.js from
+    GET /api/media-server/status. Later phases add their own pages next to this one.
+*@
+<div class="media-server-page">
+
+    <div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
+        <div>
+            <h3 class="mb-0"><i class="fas fa-circle-play me-2 text-primary"></i>Media Server</h3>
+            <small class="text-muted">Serves your libraries to the Snacks Player app. Optional; transcoding works the same either way.</small>
+        </div>
+        <div class="d-flex gap-2">
+            <button id="mediaServerOverviewSettingsBtn" class="btn btn-sm btn-outline-secondary"><i class="fas fa-cog me-1"></i>Settings</button>
+            <button id="mediaServerOverviewRefreshBtn" class="btn btn-sm btn-outline-secondary"><i class="fas fa-arrows-rotate me-1"></i>Refresh</button>
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header d-flex justify-content-between align-items-center">
+            <h6 class="mb-0"><i class="fas fa-power-off me-2"></i>Status</h6>
+            <span class="badge text-bg-secondary" id="mediaServerOverviewState">Loading…</span>
+        </div>
+        <div class="card-body">
+            <div id="mediaServerOverviewSummary" class="mb-2"></div>
+            <div id="mediaServerOverviewError" class="alert alert-danger small d-none mb-0" role="alert"></div>
+        </div>
+    </div>
+
+    <div class="row g-3">
+        <div class="col-12 col-lg-6">
+            <div class="card h-100">
+                <div class="card-header"><h6 class="mb-0"><i class="fas fa-chart-simple me-2"></i>Contents</h6></div>
+                <div class="card-body" id="mediaServerOverviewCounts"><span class="text-muted small">—</span></div>
+            </div>
+        </div>
+        <div class="col-12 col-lg-6">
+            <div class="card h-100">
+                <div class="card-header"><h6 class="mb-0"><i class="fas fa-hard-drive me-2"></i>Storage</h6></div>
+                <div class="card-body" id="mediaServerOverviewStorage"><span class="text-muted small">—</span></div>
+            </div>
+        </div>
+    </div>
+</div>

@@ -1,69 +1,82 @@
 @echo off
-REM Snacks - Build and Push to Docker Hub
-REM Builds the Docker image and pushes to derekshreds/snacks-docker
+REM Snacks - multi-arch Docker image (linux/amd64 + linux/arm64)
+REM
+REM   build-and-export.bat          Step 1: build both architectures (nothing is pushed).
+REM   build-and-export.bat push     Step 2 (PUSHES): publish both architectures to Docker Hub as
+REM                                 derekshreds/snacks-docker and derekshreds/snacksweb, tags
+REM                                 :latest and :VERSION. Asks for confirmation first.
+REM
+REM Builds run in the buildx builder "snacks-builder" (set SNACKS_BUILDX_BUILDER to use another),
+REM a docker-container builder as multi-platform builds need, created on first use. Step 2 reuses
+REM Step 1's cache, so it only uploads. Mirrors build-and-export.sh.
 
-set VERSION=2.20.1
+set VERSION=3.0.0
+set PLATFORMS=linux/amd64,linux/arm64
+if "%SNACKS_BUILDX_BUILDER%"=="" (set BUILDER=snacks-builder) else (set BUILDER=%SNACKS_BUILDX_BUILDER%)
+set TAGS=--tag derekshreds/snacks-docker:latest --tag derekshreds/snacks-docker:%VERSION% --tag derekshreds/snacksweb:latest --tag derekshreds/snacksweb:%VERSION%
 
-echo Snacks - Build and Push (v%VERSION%)
-echo ==========================
+echo Snacks Docker image v%VERSION%
+echo ===============================
 echo.
-echo This will tag and push BOTH :latest AND :%VERSION% to:
-echo   - derekshreds/snacks-docker
-echo   - derekshreds/snacksweb
-echo.
-set /p CONFIRM="Type YES to continue, anything else to abort: "
-if /i not "%CONFIRM%"=="YES" (
-    echo Aborted.
-    pause
-    exit /b 1
+
+docker buildx inspect %BUILDER% >nul 2>&1
+if %errorlevel% neq 0 (
+    echo Creating buildx builder "%BUILDER%" ^(docker-container driver^)...
+    docker buildx create --name %BUILDER% --driver docker-container >nul
+    if errorlevel 1 (
+        echo ERROR: could not create the buildx builder.
+        pause
+        exit /b 1
+    )
 )
-echo.
 
-REM Build the image with both :latest and pinned version tags
-echo [1/2] Building Docker image (tags: latest, %VERSION%)...
-docker buildx build --tag derekshreds/snacks-docker:latest --tag derekshreds/snacks-docker:%VERSION% --load --provenance=false --sbom=false -f Snacks/Dockerfile .
+if /i "%~1"=="push" goto push
+
+REM ---------------------------------------------------------------------------
+REM Step 1: build both architectures (cache only, nothing leaves this machine)
+REM ---------------------------------------------------------------------------
+echo [Step 1] Building %PLATFORMS% (nothing is pushed)...
+docker buildx build --builder %BUILDER% --platform %PLATFORMS% %TAGS% --provenance=false --sbom=false --output type=cacheonly -f Snacks/Dockerfile .
 if %errorlevel% neq 0 (
     echo ERROR: Docker build failed.
     pause
     exit /b 1
 )
-echo Build complete.
 echo.
+echo Build complete for %PLATFORMS%.
+echo.
+echo   Step 2 (publishes to Docker Hub - run it yourself when ready):
+echo     build-and-export.bat push
+echo.
+pause
+exit /b 0
 
-REM Push to Docker Hub (both image names, both tags)
-echo [2/3] Pushing derekshreds/snacks-docker (latest, %VERSION%)...
-docker push derekshreds/snacks-docker:latest
+REM ---------------------------------------------------------------------------
+REM Step 2: PUSH both architectures to Docker Hub
+REM ---------------------------------------------------------------------------
+:push
+echo Step 2 PUSHES %PLATFORMS% to Docker Hub with these tags:
+echo   derekshreds/snacks-docker:latest
+echo   derekshreds/snacks-docker:%VERSION%
+echo   derekshreds/snacksweb:latest
+echo   derekshreds/snacksweb:%VERSION%
+echo.
+set /p CONFIRM="Type PUSH to continue, anything else to abort: "
+if not "%CONFIRM%"=="PUSH" (
+    echo Aborted.
+    pause
+    exit /b 1
+)
+echo.
+docker buildx build --builder %BUILDER% --platform %PLATFORMS% %TAGS% --provenance=false --sbom=false --push -f Snacks/Dockerfile .
 if %errorlevel% neq 0 (
     echo ERROR: Docker push failed. Make sure you are logged in:
     echo   docker login
     pause
     exit /b 1
 )
-docker push derekshreds/snacks-docker:%VERSION%
-if %errorlevel% neq 0 (
-    echo ERROR: Push of snacks-docker:%VERSION% failed.
-    pause
-    exit /b 1
-)
-echo Push complete.
-echo.
-
-echo [3/3] Pushing derekshreds/snacksweb (latest, %VERSION%)...
-docker tag derekshreds/snacks-docker:latest derekshreds/snacksweb:latest
-docker tag derekshreds/snacks-docker:%VERSION% derekshreds/snacksweb:%VERSION%
-docker push derekshreds/snacksweb:latest
-if %errorlevel% neq 0 (
-    echo ERROR: Push of snacksweb:latest failed.
-    pause
-    exit /b 1
-)
-docker push derekshreds/snacksweb:%VERSION%
-if %errorlevel% neq 0 (
-    echo ERROR: Push of snacksweb:%VERSION% failed.
-    pause
-    exit /b 1
-)
-echo Push complete.
+echo Push complete. Verify with:
+echo   docker buildx imagetools inspect derekshreds/snacks-docker:%VERSION%
 echo.
 
 echo Done! Now on your NAS:

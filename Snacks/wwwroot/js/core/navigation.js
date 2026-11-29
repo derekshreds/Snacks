@@ -17,6 +17,15 @@
 /** @type {Map<string, { mount?: () => void, unmount?: () => void }>} */
 const PAGES = new Map();
 
+/**
+ * Loaders of pages whose module is imported on demand (the optional media
+ * server's pages): each returns the import promise for a page name it owns,
+ * else null.
+ *
+ * @type {Array<(name: string) => Promise<unknown> | null>}
+ */
+const LOADERS = [];
+
 /** Currently-mounted page name (matches `#page-content[data-page]`). */
 let currentPage = null;
 
@@ -50,9 +59,43 @@ export function registerPage(name, hooks) {
 
 
 /**
+ * Registers a loader for pages whose module is imported only when one of them
+ * is shown, so a page set that is not in use costs no download. The loader
+ * returns the module's import promise for a page name it owns, or null; the
+ * module registers its page with {@link registerPage} as it loads, and the
+ * shell mounts it once the import resolves.
+ *
+ * @param {(name: string) => Promise<unknown> | null} loader
+ */
+export function registerPageLoader(loader) {
+    LOADERS.push(loader);
+}
+
+
+/**
+ * Imports the module of page `name` when none is registered yet and a loader
+ * owns the name. Resolves once it is registered (or no loader owns it).
+ *
+ * @param {string} name
+ * @returns {Promise<void>}
+ */
+async function ensurePage(name) {
+    if (!name || PAGES.has(name)) return;
+    for (const loader of LOADERS) {
+        const pending = loader(name);
+        if (pending) {
+            await pending;
+            return;
+        }
+    }
+}
+
+
+/**
  * Initializes the SPA shell. Wires the click interceptor and `popstate`
  * handler, and fires the initial page's mount if a module was registered
- * before the shell started.
+ * before the shell started — or imports it when a page loader owns it (its
+ * registration then mounts it, see {@link registerPage}).
  */
 export function initNavigation() {
     document.addEventListener('click', onLinkClick);
@@ -67,6 +110,8 @@ export function initNavigation() {
         currentPage = initial;
         try { PAGES.get(initial).mount?.(); }
         catch (err) { console.error(`Page mount failed (${initial}):`, err); }
+    } else if (initial && currentPage === null) {
+        ensurePage(initial).catch((err) => console.error(`Page module failed to load (${initial}):`, err));
     }
 }
 
@@ -132,6 +177,15 @@ export async function navigateTo(url, { push = true } = {}) {
         if (push) history.pushState({}, '', url);
 
         currentPage = root.dataset.page || null;
+
+        // A page whose module loads on demand: import it first. If the user
+        // navigated on meanwhile, that navigation mounts its own page.
+        const name = currentPage;
+        if (name && !PAGES.has(name)) {
+            try { await ensurePage(name); }
+            catch (err) { console.error(`Page module failed to load (${name}):`, err); }
+            if (currentPage !== name) return;
+        }
 
         // Mount the incoming page.
         const incoming = PAGES.get(currentPage);

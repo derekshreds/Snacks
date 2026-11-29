@@ -688,4 +688,19 @@ public sealed class RateControlAndScaleTests
         if (expected is null) actual.Should().BeNull();
         else actual.Should().BeApproximately(expected.Value, 0.001);
     }
+
+    /// <summary>
+    ///     Rockchip MPP rate control is VBR through <c>-rc_mode</c> under the usual ceiling and buffer, on both the main
+    ///     and the filter-forced re-encode paths: no <c>-minrate</c>, no preset (the rkmpp encoders have none).
+    /// </summary>
+    [Fact]
+    public void Rkmpp_rate_control_is_vbr_without_minrate_or_preset()
+    {
+        var flags = TranscodingService.RkmppCompressionFlags(48, "3500k", "5250k");
+        flags.Should().Be("-g 48 -rc_mode VBR -b:v 3500k -maxrate 5250k -bufsize 10500k ");
+        TranscodingService.GetForcedReencodeCompressionFlags("hevc_rkmpp", useVaapi: false, isSvtAv1: false,
+                "3500k", "1750k", "5250k", useConservativeHwFlags: false, gop: 48)
+            .Should().Be(flags);
+        flags.Should().NotContain("-minrate").And.NotContain("-preset");
+    }
 }

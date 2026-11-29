@@ -61,6 +61,9 @@ public sealed class EncoderOptionsJsonContractTests
     [InlineData("SubtitleLanguagesToKeep")]
     [InlineData("ExtractSubtitlesToSidecar")]
     [InlineData("SidecarSubtitleFormat")]
+    [InlineData("SidecarLanguageTag")]
+    [InlineData("SidecarBestTrackPerLanguage")]
+    [InlineData("SkipExistingSidecars")]
     [InlineData("ConvertImageSubtitlesToSrt")]
     [InlineData("PassThroughImageSubtitlesMkv")]
     // Video pipeline
@@ -71,6 +74,10 @@ public sealed class EncoderOptionsJsonContractTests
     // Output / scratch
     [InlineData("DeleteOriginalFile")]
     [InlineData("RetryOnFail")]
+    [InlineData("CheckOutputDuration")]
+    [InlineData("CheckOutputSize")]
+    [InlineData("MinOutputSizePercent")]
+    [InlineData("MaxOutputSizePercent")]
     public void Serialized_default_options_contain_expected_top_level_property(string propertyName)
     {
         var json = JsonSerializer.Serialize(new EncoderOptions(), Opts);

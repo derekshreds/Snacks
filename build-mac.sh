@@ -148,7 +148,7 @@ echo
 # Step 5: electron-builder
 # ---------------------------------------------------------------------------
 echo "[5/5] Building DMG..."
-( cd electron-app && npx electron-builder --mac --arm64 )
+( cd electron-app && npx electron-builder --mac --arm64 --publish never )
 echo
 
 echo "  ==================================="

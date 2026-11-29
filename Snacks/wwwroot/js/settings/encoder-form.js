@@ -33,6 +33,16 @@ const ENCODER_MAP = {
 };
 
 /**
+ * The "AAC profiles to copy" checkboxes: [profile name the server stores, element id
+ * suffix]. None checked means any AAC profile copies.
+ */
+const AAC_PROFILE_BOXES = [
+    ['LC',       'CopyAacProfileLc'],
+    ['HE-AAC',   'CopyAacProfileHeAac'],
+    ['HE-AACv2', 'CopyAacProfileHeAacV2'],
+];
+
+/**
  * Returns the music codec string for a given music container format. The
  * server's MusicEncoderArgs.ResolveEncoder maps these onward to ffmpeg
  * encoder names (libmp3lame, aac, libopus, libvorbis, flac).
@@ -94,6 +104,7 @@ const LEGACY_SELECT_VALUES = {
         vaapi: 'auto',
         qsv:   'intel',
         amf:   'amd',
+        rkmpp: 'rockchip',
     },
 };
 
@@ -313,6 +324,7 @@ export function getEncoderOptions(prefix = 'settings', persist = true) {
     const options = {
         // Container + codec + hardware.
         Format:  sel('Format', 'mkv'),
+        TagHevcAsHvc1: bool('TagHevcAsHvc1'),
         Codec:   codec,
         Encoder: ENCODER_MAP[codec] || 'libx265',
         HardwareAcceleration: sel('HardwareAcceleration', 'auto'),
@@ -322,6 +334,10 @@ export function getEncoderOptions(prefix = 'settings', persist = true) {
         RemoveBlackBorders:     bool('RemoveBlackBorders'),
         DeleteOriginalFile:     bool('DeleteOriginalFile'),
         RetryOnFail:            bool('RetryOnFail', true),
+        CheckOutputDuration:    bool('CheckOutputDuration', true),
+        CheckOutputSize:        bool('CheckOutputSize'),
+        MinOutputSizePercent:   Math.max(0, num('MinOutputSizePercent', 5)),
+        MaxOutputSizePercent:   Math.max(0, num('MaxOutputSizePercent', 101)),
         StrictBitrate:          bool('StrictBitrate'),
         FourKBitrateMultiplier: num('FourKBitrateMultiplier', 4),
         Skip4K:                 bool('Skip4K'),
@@ -340,12 +356,17 @@ export function getEncoderOptions(prefix = 'settings', persist = true) {
         OriginalLanguageProvider: sel('OriginalLanguageProvider', 'None'),
         PreserveOriginalAudio:    bool('PreserveOriginalAudio', true),
         AudioOutputs:             readAudioOutputs(prefix),
+        ReencodeMatchingAudioAboveBitrate: bool('ReencodeMatchingAudioAboveBitrate'),
+        CopyAacProfiles:          AAC_PROFILE_BOXES.filter(([, id]) => el(prefix, id)?.checked).map(([profile]) => profile),
         AutoSetDefaultTrack:      bool('AutoSetDefaultTrack'),
 
         // Subtitles.
         SubtitleLanguagesToKeep:      chips('SubtitleLanguagesToKeep') ?? ['en'],
         ExtractSubtitlesToSidecar:    bool('ExtractSubtitlesToSidecar'),
         SidecarSubtitleFormat:        sel('SidecarSubtitleFormat', 'srt'),
+        SidecarLanguageTag:           sel('SidecarLanguageTag', 'ThreeLetter'),
+        SidecarBestTrackPerLanguage:  bool('SidecarBestTrackPerLanguage'),
+        SkipExistingSidecars:         bool('SkipExistingSidecars'),
         ConvertImageSubtitlesToSrt:   bool('ConvertImageSubtitlesToSrt'),
         PassThroughImageSubtitlesMkv: bool('PassThroughImageSubtitlesMkv'),
         ExcludeSdhSubtitles:          bool('ExcludeSdhSubtitles'),
@@ -571,6 +592,7 @@ export function applyEncoderOptionsToForm(prefix, saved) {
 
         // Container + codec + hardware.
         set('Format',               pick('Format'));
+        set('TagHevcAsHvc1',        pick('TagHevcAsHvc1'));
         set('Codec',                pick('Codec'));
         set('HardwareAcceleration', pick('HardwareAcceleration'));
 
@@ -579,6 +601,10 @@ export function applyEncoderOptionsToForm(prefix, saved) {
         set('RemoveBlackBorders',     pick('RemoveBlackBorders'));
         set('DeleteOriginalFile',     pick('DeleteOriginalFile'));
         set('RetryOnFail',            pick('RetryOnFail'));
+        set('CheckOutputDuration',    pick('CheckOutputDuration'));
+        set('CheckOutputSize',        pick('CheckOutputSize'));
+        set('MinOutputSizePercent',   pick('MinOutputSizePercent'));
+        set('MaxOutputSizePercent',   pick('MaxOutputSizePercent'));
         set('StrictBitrate',          pick('StrictBitrate'));
         set('FourKBitrateMultiplier', pick('FourKBitrateMultiplier'));
         set('Skip4K',                 pick('Skip4K'));
@@ -606,10 +632,19 @@ export function applyEncoderOptionsToForm(prefix, saved) {
             ensureAudioOutputAddBound(prefix);
             setAudioOutputs(prefix, audioOutputs ?? []);
         }
+        set('ReencodeMatchingAudioAboveBitrate', pick('ReencodeMatchingAudioAboveBitrate'));
+        const aacProfiles = pick('CopyAacProfiles');
+        if (aacProfiles !== undefined) {
+            const wanted = (aacProfiles ?? []).map((p) => String(p).toLowerCase());
+            for (const [profile, id] of AAC_PROFILE_BOXES) set(id, wanted.includes(profile.toLowerCase()));
+        }
 
         // Subtitles.
         set('ExtractSubtitlesToSidecar',    pick('ExtractSubtitlesToSidecar'));
         set('SidecarSubtitleFormat',        or(pick('SidecarSubtitleFormat'), 'srt'));
+        set('SidecarLanguageTag',           or(pick('SidecarLanguageTag'), 'ThreeLetter'));
+        set('SidecarBestTrackPerLanguage',  pick('SidecarBestTrackPerLanguage'));
+        set('SkipExistingSidecars',         pick('SkipExistingSidecars'));
         set('ConvertImageSubtitlesToSrt',   pick('ConvertImageSubtitlesToSrt'));
         set('PassThroughImageSubtitlesMkv', pick('PassThroughImageSubtitlesMkv'));
         set('ExcludeSdhSubtitles',          pick('ExcludeSdhSubtitles'));

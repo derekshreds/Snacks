@@ -15,6 +15,12 @@ public sealed class AudioStreamSummary
     [JsonPropertyName("c")]  public string? CodecName { get; set; }
     [JsonPropertyName("ch")] public int     Channels  { get; set; }
     [JsonPropertyName("t")]  public string? Title     { get; set; }
+
+    /// <summary> Track bit rate in kb/s (<c>br</c>), when the probe knew it; rows written before it was stored have none. </summary>
+    [JsonPropertyName("br")] public long?   BitrateKbps { get; set; }
+
+    /// <summary> Codec profile (<c>p</c>), e.g. <c>LC</c> or <c>HE-AAC</c> for AAC. </summary>
+    [JsonPropertyName("p")]  public string? Profile   { get; set; }
 }
 
 /// <summary> Minimal subtitle-track summary. See <see cref="AudioStreamSummary" />. </summary>

@@ -1,20 +1,24 @@
 {
   "name": "snacks",
-  "version": "2.20.1",
+  "desktopName": "snacks.desktop",
+  "version": "3.0.0",
   "description": "Snacks - Automated media transcoding",
+  "homepage": "https://snacksvideo.com",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "build": "electron-builder",
-    "build:win": "electron-builder --win",
-    "build:mac": "electron-builder --mac --arm64",
+    "build": "electron-builder --publish never",
+    "build:win": "electron-builder --win --publish never",
+    "build:mac": "electron-builder --mac --arm64 --publish never",
     "test": "node --test tests/*.test.cjs",
     "check": "npm run check:syntax && npm run check:version && npm test",
-    "check:syntax": "node --check main.js && node --check scripts/notarize.js",
+    "check:syntax": "node --check main.js && node --check updater.js && node --check update-decision.js && node --check windows-signature.js && node --check linux-sandbox.js && node --check electron-builder.linux.cjs && node --check scripts/notarize.js && node --check scripts/third-party-notices.mjs && node --check scripts/ffmpeg-notices-mac.mjs",
     "check:version": "node ../scripts/sync-version.mjs --check",
-    "sync:version": "node ../scripts/sync-version.mjs"
+    "sync:version": "node ../scripts/sync-version.mjs",
+    "notices": "node scripts/third-party-notices.mjs"
   },
   "dependencies": {
+    "electron-updater": "6.8.12",
     "tree-kill": "^1.2.2"
   },
   "devDependencies": {
@@ -23,10 +27,24 @@
     "electron-builder": "^26.15.3"
   },
   "author": "Derek Morris",
+  "snacksUpdater": {
+    "windowsSelfUpdate": true,
+    "windowsSignerThumbprints": []
+  },
   "build": {
     "appId": "com.snacks.transcoder",
     "productName": "Snacks",
-    "publish": null,
+    "toolsets": {
+      "appimage": "1.0.3"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "derekshreds",
+        "repo": "Snacks",
+        "releaseType": "draft"
+      }
+    ],
     "win": {
       "target": "nsis",
       "icon": "icons/snacks.ico",
@@ -36,7 +54,14 @@
     },
     "mac": {
       "target": [
-        { "target": "dmg", "arch": "arm64" }
+        {
+          "target": "dmg",
+          "arch": "arm64"
+        },
+        {
+          "target": "zip",
+          "arch": "arm64"
+        }
       ],
       "icon": "icons/snacks.icns",
       "category": "public.app-category.video",
@@ -48,12 +73,64 @@
         "LSMinimumSystemVersion": "11.0"
       }
     },
+    "linux": {
+      "syncDesktopName": true,
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "tar.gz",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "icons/snacks.png",
+      "category": "AudioVideo",
+      "maintainer": "Derek Morris",
+      "synopsis": "Automated media transcoding",
+      "artifactName": "Snacks-${version}-linux-${arch}.${ext}"
+    },
+    "deb": {
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0",
+        "libasound2t64 | libasound2",
+        "libgbm1",
+        "libfontconfig1",
+        "libfreetype6"
+      ],
+      "recommends": [
+        "libtesseract5"
+      ]
+    },
     "dmg": {
       "title": "Snacks ${version}",
       "icon": "icons/snacks.icns"
     },
     "afterSign": "scripts/notarize.js",
     "nsis": {
+      "artifactName": "Snacks-Setup-${version}.${ext}",
       "oneClick": false,
       "perMachine": true,
       "allowToChangeInstallationDirectory": true,
@@ -79,10 +156,18 @@
         "filter": [
           "**/*"
         ]
+      },
+      {
+        "from": "THIRD-PARTY-NOTICES.txt",
+        "to": "THIRD-PARTY-NOTICES.txt"
       }
     ],
     "files": [
       "main.js",
+      "updater.js",
+      "update-decision.js",
+      "windows-signature.js",
+      "linux-sandbox.js",
       "icons/**/*",
       "scripts/**/*"
     ]

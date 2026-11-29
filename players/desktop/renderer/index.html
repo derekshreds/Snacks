@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en" data-booting>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- Mirrors the shell's header CSP (frame-ancestors only works as a header). Styles are strict:
+       never bind a `style` attribute from a template; use the vars() directive (CSSOM) instead. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; font-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="color-scheme" content="dark">
+  <title>Snacks Player</title>
+  <link rel="icon" href="assets/snacks-mark.png">
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/layout.css">
+  <link rel="stylesheet" href="css/components.css">
+  <!-- One file per area; each phase owns its own file so nobody edits this list. -->
+  <link rel="stylesheet" href="css/views/onboarding.css">
+  <link rel="stylesheet" href="css/views/settings.css">
+  <link rel="stylesheet" href="css/views/home.css">
+  <link rel="stylesheet" href="css/views/browse.css">
+  <link rel="stylesheet" href="css/views/detail.css">
+  <link rel="stylesheet" href="css/views/search.css">
+  <link rel="stylesheet" href="css/player.css">
+  <link rel="stylesheet" href="css/music.css">
+  <link rel="stylesheet" href="css/tv.css">
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <!-- Persistent layers, bottom to top. Key arbitration (js/core/keys.js) mirrors this order. -->
+  <div id="app" class="app">
+    <div class="boot-splash" aria-hidden="true"><img src="assets/snacks-mark.png" alt="" width="72" height="72"></div>
+  </div>
+  <div id="layer-search" class="layer layer-search"></div>
+  <div id="layer-overlay" class="layer layer-overlay"></div>
+  <div id="layer-player" class="layer layer-player" hidden>
+    <video id="video" playsinline preload="none"></video>
+  </div>
+  <div id="layer-modal" class="layer layer-modal"></div>
+  <div id="layer-toast" class="layer layer-toast" role="status" aria-live="polite"></div>
+  <audio id="audio" preload="auto"></audio>
+</body>
+</html>

@@ -10,7 +10,8 @@
 
 <p align="center">
   An open-source, self-hosted transcoder for video and music libraries.<br>
-  Scan, analyze, remux, encode, verify, and automate from one polished interface.
+  Scan, analyze, remux, encode, verify, and automate from one polished interface.<br>
+  Optionally, stream the library to the Snacks Player app with the built-in media server.
 </p>
 
 <p align="center">
@@ -35,6 +36,9 @@
   </a>
 </p>
 
+> [!NOTE]
+> **New in 3.0:** an optional **media server** streams your movies, shows, and music to **Snacks Player**, the new desktop app, and **Snacks for Fire TV**. It brings profiles and PINs, Direct Play, adaptive quality, HDR, subtitles, and transcodes spread across your cluster. It is off by default, and a transcoder-only install works exactly as before. See **Optional media server** below and the [v3.0.0 release notes](release-notes/v3.0.0.md).
+
 ## The library handles itself
 
 Point Snacks at a video or music library, choose a preset, and let it do the repetitive work. It evaluates each file against the selected targets, skips media that is already suitable, and remuxes or transcodes everything else using the best available hardware path.
@@ -51,6 +55,10 @@ Point Snacks at a video or music library, choose a preset, and let it do the rep
   <tr>
     <td><b>Recover instead of giving up</b><br>Snacks validates outputs and can retry through progressively safer decode, subtitle, and software fallbacks.</td>
     <td><b>Scale beyond one machine</b><br>Run standalone or distribute jobs across an authenticated cluster with automatic node discovery.</td>
+  </tr>
+  <tr>
+    <td><b>Watch it too</b><br>The optional media server plays the library in Snacks Player, with profiles, PINs, and parental controls.</td>
+    <td><b>Play anything, anywhere in the house</b><br>Direct Play when the device can, Direct Stream or a transcode when it can't, with adaptive quality, HDR, and subtitles.</td>
   </tr>
 </table>
 
@@ -82,10 +90,21 @@ Point Snacks at a video or music library, choose a preset, and let it do the rep
 
 ## Install Snacks
 
-| Docker / NAS | Windows | macOS |
-|---|---|---|
-| QNAP, Synology, Unraid, and Linux hosts | Native installer for Windows 10/11 | Native Apple silicon DMG for macOS 11+ |
-| [Docker Hub](https://hub.docker.com/r/derekshreds/snacks-docker) · [Setup guide](https://snacksvideo.com/docs/#quick-start) | [Download latest](https://github.com/derekshreds/Snacks/releases/latest) | [Download latest](https://github.com/derekshreds/Snacks/releases/latest) |
+| Docker / NAS | Windows | macOS | Linux desktop |
+|---|---|---|---|
+| QNAP, Synology, Unraid, and Linux hosts (amd64 and arm64) | Native installer for Windows 10/11 | Native Apple silicon DMG for macOS 11+ | AppImage, .deb and tar.gz for x64 and arm64 |
+| [Docker Hub](https://hub.docker.com/r/derekshreds/snacks-docker) · [Setup guide](https://snacksvideo.com/docs/#quick-start) | [Download latest](https://github.com/derekshreds/Snacks/releases/latest) | [Download latest](https://github.com/derekshreds/Snacks/releases/latest) | [Download latest](https://github.com/derekshreds/Snacks/releases/latest) |
+
+**Snacks Player**, the desktop app for the optional media server, is on the same [releases page](https://github.com/derekshreds/Snacks/releases/latest) for Windows, macOS and Linux. So is **Snacks for Fire TV**, an APK you sideload onto a Fire TV. Both need Snacks v3.0.0 or later with the media server turned on.
+
+New releases show a notice in the apps. Turn on **Install updates automatically** (off by default) in Settings and the signed macOS app, the Windows app, the AppImage and the .deb update themselves (the .deb asks for your password; on Windows you click **Restart** and approve the administrator prompt, and only updates signed with the same certificate as your install are accepted). The Linux tar.gz shows the notice with a download link instead. Before an update installs, Snacks finishes the encodes that are running and starts no new ones; the queue carries on after the restart.
+
+**Linux: AppImage and AppArmor.** Ubuntu 24.04 and later block the user namespaces Chromium's sandbox needs unless an app has an AppArmor profile. The .deb installs one and runs sandboxed. The AppImage cannot, so on those systems it starts without the sandbox and says so once. To run it sandboxed, use the .deb, or allow the AppImage where you keep it (replace the path; repeat for Snacks Player):
+
+```bash
+printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile snacks-appimage /home/*/Applications/Snacks-*.AppImage flags=(unconfined) {\n  userns,\n}\n' \
+  | sudo tee /etc/apparmor.d/snacks-appimage && sudo apparmor_parser -r /etc/apparmor.d/snacks-appimage
+```
 
 <details>
 <summary><strong>Docker Compose quick start</strong></summary>
@@ -118,6 +137,7 @@ Then open `http://YOUR-SERVER-IP:6767`.
 - NVIDIA in Docker requires the NVIDIA Container Toolkit and runtime configuration.
 - Host networking allows automatic cluster discovery across the LAN.
 - Until sign-in is enabled (**Settings → Security**), Snacks only answers clients on local-network addresses. Enable it before port-forwarding or reverse-proxying Snacks to the internet.
+- Update with `docker compose pull && docker compose up -d`, or turn on **Install updates automatically** under **Settings → System → Updates**: the container then downloads signed server releases into `/app/work/app` (mount it, as the compose file does, to keep them when the container is recreated) and, after you click **Restart**, finishes its running encodes and restarts into them. If an update does not start, it goes back to the previous version. A release that needs a new image still asks for `docker compose pull`. Nothing gets the Docker socket. `SNACKS_CONTAINER_UPDATES=false` turns it off. The release check is anonymous and can be turned off there too.
 
 See the [complete Docker/NAS guide](https://snacksvideo.com/docs/#quick-start) or the included [`deploy-compose.yml`](deploy-compose.yml). Unraid users can start with [`unraid/snacks.xml`](unraid/snacks.xml).
 
@@ -152,6 +172,8 @@ See the [complete Docker/NAS guide](https://snacksvideo.com/docs/#quick-start) o
 - Homarr dashboards through either a compact Snacks iFrame tile or the native Media Transcoding widget via a read-only Tdarr adapter
 - Webhook, Discord, ntfy, and Apprise notifications
 - API-key authentication, environment-variable configuration, OpenAPI, and health endpoints
+- Optional media server (off by default): video and music libraries with TMDB metadata, profiles, households, PINs and parental controls, Direct Play, Direct Stream, and transcoding with adaptive quality, HDR, subtitles, seek thumbnails, and cluster playback
+- Snacks Player, the desktop app for the media server
 
 <details>
 <summary><strong>Advanced Video policies</strong></summary>
@@ -175,7 +197,10 @@ Advanced Video is opt-in and disabled by default — upgrading never changes exi
 | Intel | VAAPI | QSV | — |
 | AMD | VAAPI | AMF | — |
 | Apple VideoToolbox | — | — | H.264 / HEVC |
+| Rockchip RK35xx (experimental, arm64) | MPP: H.264 / HEVC | — | — |
 | Software | x264, x265, SVT-AV1 | x264, x265, SVT-AV1 | x264, x265, SVT-AV1 |
+
+Every GPU in a machine is used (several NVIDIA cards, an iGPU next to a dedicated card); turn cards on or off with the **Hardware** button (or, on a cluster master, the gear) on the node's card in the Queue page's **Cluster** panel.
 
 Apple silicon can use VideoToolbox for AV1 decoding where supported, but FFmpeg does not currently expose an AV1 VideoToolbox encoder. Snacks therefore pairs hardware decoding with SVT-AV1 software encoding for that path.
 
@@ -233,6 +258,25 @@ The [development and verification handbook](https://snacksvideo.com/docs/#develo
 the shorter day-to-day workflow.
 
 Bug reports and focused pull requests are welcome through [GitHub Issues](https://github.com/derekshreds/Snacks/issues).
+
+</details>
+
+<details>
+<summary><strong>Optional media server</strong></summary>
+
+Snacks can also stream your movies, shows, and music to the Snacks Player desktop app. It comes with profiles, households, PINs, parental controls, watch progress, adaptive quality, HDR passthrough or tone mapping, and subtitles.
+
+- **Off by default:** a transcoder-only install creates no media database and runs no media work. Transcoded output is the same whether the media server is on or off; while it is on, replacing or deleting a file someone is watching waits up to `PlaybackLeaseWaitSeconds`, and batch encodes may yield the CPU to playback (see the [in-app guide](Snacks/wwwroot/docs/index.html#media-server)).
+- **Turning it on:** use **Settings → Media Server**, or pin it with `SNACKS_MEDIA_Enabled=true`. Any other media setting can be pinned with `SNACKS_MEDIA_<Property>`.
+- **Players** use the same port as the web UI (6767) and are limited to the local network unless you allow remote players behind your own HTTPS proxy.
+- **Docker:** add [`docker-compose.media.yml`](docker-compose.media.yml), which pins the module on and maps a transcode-cache volume.
+- **Unraid:** use [`unraid/snacks-media-server.xml`](unraid/snacks-media-server.xml).
+- **Seek thumbnails, motion previews and resume frames** are made in the background on the CPU at the lowest priority (nice 19), one at a time, pausing while players need the encoders; they never touch the batch queue or its slots, and stay within their own disk limits (20 GB and 10 GB by default). **Media Server → Now playing, History, Encoders and Background jobs** show what plays, what played, how the encoders tested and what the background work does. See the [in-app guide](Snacks/wwwroot/docs/index.html#media-server).
+- **Cluster playback:** cluster nodes can encode the media server's streams too, so a cluster serves many more simultaneous transcodes than one machine. Turn on **Accept playback chunks** on a node (off by default); batch encoding is unaffected, and a node never runs the media server itself. When a node freezes while a viewer waits on it, the master gives that video to another encoder instead of waiting out the node's timeouts. Upgrade the master and its nodes together. See the [in-app guide](Snacks/wwwroot/docs/index.html#cluster-playback).
+- **Snacks Player** is the desktop app for macOS, Windows, and Linux. Download it from the [releases page](https://github.com/derekshreds/Snacks/releases/latest), enter `http://YOUR-SERVER-IP:6767`, and sign in with a player account created under **Media Server → Players & households**. It shows a cinema-style Home with Continue watching and My list, and handles profiles and PINs, adaptive HDR playback with subtitles, and music.
+- **Snacks for Fire TV** is the TV app, for Amazon Fire TV (Fire OS 6 or later). On the Fire TV, turn on **ADB debugging** and **Apps from Unknown Sources** under **Settings → My Fire TV → Developer options**. Then install the APK from the [releases page](https://github.com/derekshreds/Snacks/releases/latest), either with `adb connect <tv-ip>:5555` followed by `adb install -r <apk>`, or with the Downloader app and the APK's link. Open Snacks, enter `http://YOUR-SERVER-IP:6767`, and sign in with a player account.
+
+The [in-app guide](Snacks/wwwroot/docs/index.html#media-server) documents every setting and [API route](Snacks/wwwroot/docs/index.html#api-media-server).
 
 </details>
 

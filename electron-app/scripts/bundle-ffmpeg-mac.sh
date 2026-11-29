@@ -144,6 +144,10 @@ for f in "$TARGET"/*.dylib "${EXES[@]/#/$TARGET/}"; do
     fi
 done
 
+# The licence notices that travel with the binaries (LICENSE.txt, SOURCE.txt and licenses/ beside them; packed into
+# Snacks.app/Contents/Resources/ffmpeg/ with the rest of this folder): electron-app/scripts/ffmpeg-notices-mac.mjs.
+node "$(cd "$(dirname "$0")" && pwd)/ffmpeg-notices-mac.mjs" "$TARGET"
+
 count=$(find "$TARGET" -maxdepth 1 -name '*.dylib' | wc -l | tr -d ' ')
 echo "  bundled $count dylibs into $TARGET (ffmpeg/ffprobe deps relocated)"
 if (( fail )); then

@@ -1,0 +1,777 @@
+/* ==========================================================================
+   Home: the stage — "Footlights" (views/home.js).
+   Back to front: colour field (ambient A/B) · stage art (A/B, native aspect) · dip · tinted scrims (ambient
+   A/B) · decision panel · footlight · rail. Every size comes from views/home-geometry.js as px custom
+   properties (--g-*, set on .home-stage; the rail's own on .rail): Home never uses rem, so every box is even CSS
+   px and lands on whole device pixels at DPR 1, 1.5 and 2. Only transform and opacity animate; nothing here uses
+   backdrop-filter or filter. The window never scrolls on Home.
+   ========================================================================== */
+
+html[data-route="home"] { overflow: hidden; }
+html[data-route="home"] .view-outlet { padding-bottom: 0; }
+.view[data-route="home"] { height: 100vh; min-height: 0; overflow: clip; }
+
+.home-stage {
+  --stage-accent: #9a8cf0;
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: clip;
+  background: var(--c-canvas);
+  contain: strict;
+}
+.home-error { padding-top: calc(var(--topbar-h) + var(--space-8)); }
+
+/* ---- Ambient colour (core/ambient.js): small gradient layers scaled to the window ---- */
+.stage-field, .stage-scrim { position: absolute; inset: 0; pointer-events: none; }
+.stage-field { z-index: 0; }
+.stage-scrim { z-index: 3; }
+.ambient-layer {
+  --tone: #0d0b18;
+  --tone-deep: color-mix(in oklab, var(--tone) 46%, #05060a);
+  --tone-floor: color-mix(in oklab, var(--tone) 24%, #05060a);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 240px;
+  height: 135px;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+/* The field: the title's own colour, deepening toward the rail. A faint accent bloom sits where the art ends. */
+.ambient-field {
+  background:
+    radial-gradient(60% 46% at 70% 62%, color-mix(in oklab, var(--tone-accent, #9a8cf0) 12%, transparent), transparent 70%),
+    linear-gradient(180deg, color-mix(in oklab, var(--tone) 80%, #05060a) 0%, color-mix(in oklab, var(--tone) 64%, #05060a) 30%,
+      var(--tone-deep) 58%, color-mix(in oklab, var(--tone) 34%, #05060a) 78%, var(--tone-floor) 100%);
+}
+/* The scrims over the art: left under the panel (the title's deep tone at ≥ 0.86 behind the text, so white
+   clears 4.5:1 on any art), bottom under the rail, a soft one under the top bar. */
+.ambient-scrim {
+  --a: var(--tone-deep);
+  --b: var(--tone-floor);
+  background:
+    linear-gradient(to top,
+      var(--b) 0%, color-mix(in oklab, var(--b) 97%, transparent) 20%, color-mix(in oklab, var(--b) 90%, transparent) 26%,
+      color-mix(in oklab, var(--b) 78%, transparent) 32%, color-mix(in oklab, var(--b) 62%, transparent) 38%,
+      color-mix(in oklab, var(--b) 45%, transparent) 44%, color-mix(in oklab, var(--b) 29%, transparent) 50%,
+      color-mix(in oklab, var(--b) 17%, transparent) 55%, color-mix(in oklab, var(--b) 8%, transparent) 59%,
+      color-mix(in oklab, var(--b) 3%, transparent) 62%, transparent 65%),
+    linear-gradient(to right,
+      color-mix(in oklab, var(--a) 95%, transparent) 0%, color-mix(in oklab, var(--a) 90%, transparent) 30%,
+      color-mix(in oklab, var(--a) 86%, transparent) 43%, color-mix(in oklab, var(--a) 72%, transparent) 48%,
+      color-mix(in oklab, var(--a) 52%, transparent) 53%, color-mix(in oklab, var(--a) 33%, transparent) 58%,
+      color-mix(in oklab, var(--a) 19%, transparent) 63%, color-mix(in oklab, var(--a) 9%, transparent) 68%,
+      color-mix(in oklab, var(--a) 3%, transparent) 73%, transparent 78%),
+    linear-gradient(to bottom,
+      rgb(5 6 10 / 0.62) 0%, rgb(5 6 10 / 0.42) 6%, rgb(5 6 10 / 0.22) 11%, rgb(5 6 10 / 0.09) 16%, rgb(5 6 10 / 0.02) 20%, transparent 23%);
+}
+html[data-tv] .ambient-scrim {
+  background:
+    linear-gradient(to top,
+      var(--b) 0%, color-mix(in oklab, var(--b) 97%, transparent) 20%, color-mix(in oklab, var(--b) 90%, transparent) 26%,
+      color-mix(in oklab, var(--b) 78%, transparent) 32%, color-mix(in oklab, var(--b) 62%, transparent) 38%,
+      color-mix(in oklab, var(--b) 45%, transparent) 44%, color-mix(in oklab, var(--b) 29%, transparent) 50%,
+      color-mix(in oklab, var(--b) 17%, transparent) 55%, color-mix(in oklab, var(--b) 8%, transparent) 59%,
+      color-mix(in oklab, var(--b) 3%, transparent) 62%, transparent 65%),
+    linear-gradient(to right,
+      color-mix(in oklab, var(--a) 95%, transparent) 0%, color-mix(in oklab, var(--a) 90%, transparent) 36%,
+      color-mix(in oklab, var(--a) 87%, transparent) 53%, color-mix(in oklab, var(--a) 72%, transparent) 58%,
+      color-mix(in oklab, var(--a) 52%, transparent) 63%, color-mix(in oklab, var(--a) 33%, transparent) 68%,
+      color-mix(in oklab, var(--a) 18%, transparent) 73%, color-mix(in oklab, var(--a) 7%, transparent) 78%, transparent 85%),
+    linear-gradient(to bottom, rgb(5 6 10 / 0.62) 0%, rgb(5 6 10 / 0.42) 6%, rgb(5 6 10 / 0.22) 11%, rgb(5 6 10 / 0.09) 16%, rgb(5 6 10 / 0.02) 20%, transparent 23%);
+}
+/* A static 3 % noise tile keeps the dark gradients from banding (not scaled, not animated). */
+.ambient-noise {
+  position: absolute;
+  inset: 0;
+  background: url("../../assets/noise-128.png") repeat;
+  background-size: 128px 128px;
+  opacity: 0.03;
+}
+
+/* ---- Stage art (components/stage.js) ---- */
+.stage-art { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.stage-layer { position: absolute; left: 0; top: 0; }
+.stage-layer .stage-image { display: block; width: 100%; height: 100%; }
+/* Wide art (2.4:1) ends above the rail: its bottom feathers into the colour field. Narrow art feathers left. */
+.stage-layer { --feather: 160px; }
+html[data-tv] .stage-layer { --feather: 200px; }
+.stage-layer[data-fit="wide"],
+.stage-layer[data-fit="full"] {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--feather)), rgb(0 0 0 / 0.82) calc(100% - var(--feather) * 0.72),
+    rgb(0 0 0 / 0.5) calc(100% - var(--feather) * 0.45), rgb(0 0 0 / 0.2) calc(100% - var(--feather) * 0.2), transparent);
+}
+.stage-layer[data-fit="narrow"] {
+  mask-image: linear-gradient(to right, transparent, rgb(0 0 0 / 0.2) 40px, rgb(0 0 0 / 0.5) 90px, rgb(0 0 0 / 0.82) 150px, #000 200px);
+}
+/* A title without a backdrop: its poster as a plate at its served size on the right of the stage; the listening room's cover the same way. */
+.stage-layer[data-fit="plate"] .stage-image,
+.stage-layer[data-fit="cover"] .stage-image {
+  border-radius: var(--r-2);
+  box-shadow: 0 40px 90px -30px rgb(0 0 0 / 0.75), 0 0 0 1px rgb(255 255 255 / 0.06);
+}
+/* The one preview video: above the still, in the same box as 16:9 art, feathered into the field the same way. Its
+   poster (the clip's frame 0, stage.js) sits in the same box right under it: the still the title's picture crossfades
+   to before the clip starts on that very frame. */
+.stage-preview-poster,
+.stage-preview {
+  position: absolute;
+  z-index: 1;
+  left: calc(var(--g-art-w) / -102);
+  top: -1%;
+  width: var(--g-art-w);
+  max-width: none; /* base.css caps media at 100 %: the art box is 2 % wider than the window */
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: transparent;
+  opacity: 0;
+  pointer-events: none;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 160px), rgb(0 0 0 / 0.82) calc(100% - 115px),
+    rgb(0 0 0 / 0.5) calc(100% - 72px), rgb(0 0 0 / 0.2) calc(100% - 32px), transparent);
+}
+.stage-dip { position: absolute; inset: 0; z-index: 2; background: var(--c-canvas); opacity: 0; pointer-events: none; }
+
+.stage-front { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
+
+/* ---- Decision panel (components/stage-panel.js): fixed slots, never moved by content ---- */
+.stage-panel { position: absolute; inset: 0; pointer-events: none; color: var(--c-text); }
+.stage-slot {
+  position: absolute;
+  left: var(--g-gutter);
+  width: var(--g-panel-w);
+  transition: opacity var(--t-text-in) var(--ease-out);
+}
+/* Travel: the panel goes quiet within 90 ms and stays empty while you move fast. */
+.stage-panel[data-quiet] .stage-slot { opacity: 0; transition: opacity 60ms var(--ease-in); }
+
+/* A row with no reason or progress on any title closes those slots: title and facts move down to the premise. By
+   `translate` (whole, even px; not a layer): a row change by the wheel is not "recent input" to the Layout
+   Instability API, and a `top` change there would count as a layout shift. It composes with the slots' own
+   transform animations (rise), which never touch `translate`. */
+.stage-panel[data-collapse] :is(.stage-title, .stage-facts) { translate: 0 var(--g-collapse); }
+.stage-panel[data-collapse] :is(.stage-reason, .stage-progress) { visibility: hidden; }
+.stage-title {
+  top: var(--g-title-y);
+  width: var(--g-title-w);
+  height: var(--g-title-h);
+  display: flex;
+  align-items: flex-end;
+  pointer-events: auto;
+}
+.stage-title-text {
+  font-family: var(--font-sans);
+  font-size: var(--title-fs, 64px);
+  font-weight: var(--fw-bold);
+  line-height: 1.02;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  padding-bottom: 0.06em; /* descenders inside the clamp */
+}
+.stage-title[data-logo] .stage-title-text { opacity: 0; }
+.stage-logo { position: absolute; left: 0; bottom: 0; opacity: 0; }
+.stage-logo img { display: block; }
+
+.stage-facts {
+  top: var(--g-facts-y);
+  height: var(--g-facts-lh);
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+  overflow: hidden;
+  font-size: var(--g-facts-fs);
+  line-height: var(--g-facts-lh);
+  font-weight: var(--fw-medium);
+  color: rgb(240 242 247 / 0.82);
+  font-variant-numeric: tabular-nums;
+}
+.stage-fact + .stage-fact::before { content: "·"; margin: 0 0.42em; color: rgb(240 242 247 / 0.5); }
+.stage-fact--ends { color: var(--c-text); font-weight: var(--fw-semibold); }
+/* Chips: the shared .fact-chip recipe (components.css), the same as the title pages'. */
+.stage-fact--rating + .stage-fact::before,
+.stage-fact--badge + .stage-fact::before { margin-left: 0.5em; }
+.stage-fact--rating::before, .stage-fact--badge::before { display: none; }
+.stage-fact--rating, .stage-fact--badge { margin-left: 0.5em; }
+.stage-fact:first-child { margin-left: 0; }
+.stage-fact--badge + .stage-fact--badge { margin-left: 0.36em; }
+.stage-preview-chip {
+  margin-left: 0.8em;
+  font-size: 0.8em;
+  color: rgb(240 242 247 / 0.7);
+}
+
+/* The reason line: one positive line in the title's own colour, after a small dot. */
+.stage-reason {
+  top: var(--g-reason-y);
+  height: var(--g-reason-lh);
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  font-size: var(--g-reason-fs);
+  line-height: var(--g-reason-lh);
+  font-weight: var(--fw-semibold);
+  color: color-mix(in oklab, var(--stage-accent) 82%, #ffffff);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.stage-reason::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--stage-accent);
+}
+.stage-reason[data-empty] { visibility: hidden; }
+
+.stage-progress {
+  top: var(--g-progress-y);
+  width: var(--g-progress-w);
+  height: 4px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.stage-progress-bar {
+  position: relative;
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 0.22);
+  overflow: hidden;
+}
+.stage-progress-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--c-progress-fill);
+  transform-origin: left center;
+  transform: scaleX(var(--progress, 0));
+}
+/* Chapter ticks on the Continue timeline (the title's chapters): 2 px gaps cut into the bar, above its fill. */
+.stage-progress-ticks { position: absolute; inset: 0; z-index: 1; }
+.stage-progress-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--at) * 100% - 1px);
+  width: 2px;
+  background: rgb(7 8 12 / 0.85);
+}
+.stage-progress:not([data-timeline]) .stage-progress-ticks { display: none; }
+.stage-progress[data-empty] { visibility: hidden; }
+.stage-progress[data-timeline] { width: var(--g-timeline-w); }
+.stage-progress-time { flex: none; font-size: calc(var(--g-facts-fs) * 0.78); font-weight: var(--fw-semibold); color: rgb(240 242 247 / 0.8); font-variant-numeric: tabular-nums; }
+
+/* "Previously" on the Continue pick-up stage (components/filmstrip.js): right-aligned at the gutter, ending just above
+   the rail heading, over the picture's feathered foot. Frames are cut from trickplay sheets at a 2:1 or larger
+   reduction (never upscaled); a frame lifts under the pointer like a tile (no frame style). Pointer only: the hover look
+   is gated on pointer modality like every other, so a resting mouse never lights a frame beside the
+   keyboard's current control; not in TV mode (a remote can't reach it, home.js). */
+.stage-filmstrip {
+  position: absolute;
+  right: var(--strip-right);
+  bottom: var(--strip-bottom);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(var(--strip-gap) * 0.6);
+  pointer-events: none;
+}
+.stage-filmstrip[hidden] { display: none; }
+.stage-filmstrip-label {
+  font-size: var(--strip-fs);
+  line-height: var(--strip-lh);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.02em;
+  color: var(--c-text);
+  text-shadow: 0 1px 6px rgb(0 0 0 / 0.6);
+}
+.stage-filmstrip-frames { display: flex; align-items: flex-end; gap: var(--strip-gap); }
+.stage-filmstrip-frame {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--strip-gap) * 0.4);
+  pointer-events: auto;
+  cursor: pointer;
+  transition: transform var(--t-focus-out) var(--ease-out);
+}
+html[data-input="pointer"] .stage-filmstrip-frame:hover { transform: translateY(-4px); transition-duration: var(--t-focus-in); }
+.stage-filmstrip-picture {
+  position: relative;
+  width: var(--frame-w);
+  height: var(--frame-h);
+  overflow: hidden;
+  border-radius: var(--r-1);
+  background: rgb(10 11 16 / 0.6);
+  box-shadow: var(--shadow-2);
+}
+.stage-filmstrip-picture img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--sheet-w);
+  height: var(--sheet-h);
+  max-width: none;
+  transform: translate(var(--sheet-x), var(--sheet-y));
+}
+.stage-filmstrip-still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+/* The stop is the emphasised frame; the frames before it sit a step back. */
+.stage-filmstrip-frame:not([data-stop]) .stage-filmstrip-picture { opacity: 0.82; }
+.stage-filmstrip-frame[data-stop] .stage-filmstrip-time { color: var(--c-text); font-weight: var(--fw-semibold); }
+.stage-filmstrip-time {
+  font-size: calc(var(--strip-fs) * 0.86);
+  line-height: var(--strip-lh);
+  font-weight: var(--fw-medium);
+  /* Over the picture, like the panel's overview (the canvas text tokens assume the dark canvas behind them). */
+  color: rgb(240 242 247 / 0.86);
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 6px rgb(0 0 0 / 0.6);
+}
+html[data-input="pointer"] .stage-filmstrip-frame:hover .stage-filmstrip-time { color: var(--c-text); }
+/* lift = opacity only (reduced motion): the time brightens */
+html[data-input="pointer"][data-motion="reduced"] .stage-filmstrip-frame:hover { transform: none; }
+html[data-tv] .stage-filmstrip { display: none; }
+
+.stage-overview, .stage-people { opacity: 1; }
+.stage-overview[data-state="out"], .stage-people[data-state="out"] { opacity: 0; transition: opacity var(--t-text-out) var(--ease-in); }
+.stage-overview {
+  top: var(--g-overview-y);
+  font-size: var(--g-overview-fs);
+  line-height: var(--g-overview-lh);
+  color: rgb(240 242 247 / 0.86);
+  display: -webkit-box;
+  -webkit-line-clamp: var(--lines, 2);
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-wrap: pretty;
+}
+.stage-people {
+  top: var(--g-people-y);
+  font-size: var(--g-people-fs);
+  line-height: var(--g-people-lh);
+  color: rgb(240 242 247 / 0.72);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.home-stage[data-no-people] .stage-people,
+.home-stage[data-no-lower] :is(.stage-overview, .stage-people, .stage-actions, .stage-progress) { display: none; }
+
+.stage-actions {
+  top: var(--g-actions-y);
+  width: auto;
+  display: flex;
+  gap: calc(var(--g-actions-h) * 0.25);
+  pointer-events: auto;
+}
+.stage-action { --btn-h: var(--g-actions-h); font-size: calc(var(--g-actions-h) * 0.36); padding: 0 calc(var(--g-actions-h) * 0.5); }
+.stage-action.btn-icon { width: var(--g-actions-h); padding: 0; }
+.stage-action .icon { width: var(--g-action-icon); height: var(--g-action-icon); }
+
+/* Taste: the preview carries the stage; the panel steps back (nothing changes position). The premise stays readable
+   (0.85): Home is for deciding, and a 25-word overview needs longer than Taste's 2.5 s to read; the people line, the
+   actions and the top bar step back. */
+.stage-panel[data-step-back] .stage-overview { opacity: 0.85; transition: opacity 300ms var(--ease-in-out); }
+.stage-panel[data-step-back] .stage-people { opacity: 0; transition: opacity 300ms var(--ease-in-out); }
+.stage-panel[data-step-back] .stage-actions { opacity: 0.6; transition: opacity 300ms var(--ease-in-out); }
+/* TV: the actions are hidden until Up (below); Taste never shows buttons the remote can't reach. */
+html[data-tv]:not([data-home-focus="actions"]):not([data-home-focus="topbar"]) .stage-panel[data-step-back] .stage-actions { opacity: 0; }
+/* The scrims stay at full strength during Taste: the panel's remaining words (title, facts, reason) keep their
+   contrast over any clip; the preview owns the right of the stage. */
+html[data-stage-taste]:not([data-tv]) .app-chrome { opacity: 0.3; transition: opacity 300ms var(--ease-in-out); }
+/* Leaving Taste without a key (the clip's end, a pointer move): everything returns over the same 300 ms the step back
+   took (stage-panel.js / rail.js data-step-return, home.js data-stage-return; a key's Glance returns at once). */
+.stage-panel[data-step-return] :is(.stage-overview, .stage-people, .stage-actions) { transition: opacity 300ms var(--ease-in-out); }
+html[data-stage-return]:not([data-tv]) .app-chrome { transition: opacity 300ms var(--ease-in-out); }
+
+/* ---- Rail (components/rail.js) ---- */
+.rail { position: absolute; inset: 0; pointer-events: none; }
+.rail-viewport {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: var(--rail-top);
+  bottom: 0;
+  pointer-events: auto;
+  /* The row that folds away above is gone before it reaches the stage: a feathered edge, never under the panel. */
+  mask-image: linear-gradient(to bottom, transparent 0, #000 calc(var(--rail-pad) - 6px));
+}
+.rail-track { padding-top: var(--rail-pad); }
+.rail-row {
+  --row-w: var(--posters-w);
+  --row-h: var(--posters-h);
+  --row-gap-x: var(--posters-gap);
+  position: relative;
+  height: calc(var(--heading-slot) + var(--row-h) + var(--row-gap));
+  transition: opacity 300ms var(--ease-out);
+}
+.rail-row--landscape { --row-w: var(--landscape-w); --row-h: var(--landscape-h); --row-gap-x: var(--landscape-gap); }
+.rail-row--squares { --row-w: var(--squares-w); --row-h: var(--squares-h); --row-gap-x: var(--squares-gap); }
+.rail-row[data-state="above"] { opacity: 0; transition-duration: 160ms; }
+.rail-row[data-state="peek"] { opacity: 0.5; }
+.rail-row[data-state="below"] { opacity: 0; }
+/* A single Down (rail.js setActive): the whole rail rolls the drum's full spring; the departing row fades in 160 ms.
+   The arriving tile keeps its rest look (no lift, no light) until its bottom clears the window (data-unlit on the
+   active row, released on the frame clock), then lifts and lights in --t-focus-in. Row-level state attributes
+   (data-unlit, data-deep) sit on the active row, never on the rail: a rail-level toggle restyled every tile. */
+.rail-row[data-unlit][data-state="active"] .tile[data-stage-subject] .tile-art {
+  transform: scale(var(--lift-rest-scale-rail));
+  opacity: var(--recede-opacity);
+  transition-duration: 0ms;
+}
+.rail-row[data-unlit][data-state="active"] .tile[data-stage-subject]::before,
+.rail-row[data-unlit][data-state="active"] .tile[data-stage-subject]::after {
+  transform: scale(var(--lift-rest-scale-rail));
+  opacity: 0;
+  transition-duration: 0ms;
+}
+.rail-heading {
+  height: var(--heading-slot);
+  padding: 0 var(--gutter);
+  font-family: var(--font-sans);
+  font-size: var(--heading-fs);
+  line-height: 1;
+  font-weight: var(--fw-semibold);
+  letter-spacing: -0.012em;
+  color: rgb(244 245 248 / 0.94);
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6em;
+  white-space: nowrap;
+}
+/* Future AI rows: "Because you watched …", "Cozy · under 100 min" — a solid tinted chip, no blur. */
+.rail-chip {
+  font-family: var(--font-text);
+  font-size: 0.68em;
+  font-weight: var(--fw-semibold);
+  padding: 0.3em 0.7em;
+  border-radius: var(--radius-pill);
+  background: rgb(255 255 255 / 0.1);
+  color: rgb(244 245 248 / 0.82);
+}
+.rail-row-viewport {
+  position: relative;
+  height: var(--row-h);
+  overflow-x: clip;
+  overflow-clip-margin: 60px;
+}
+.rail-row-track {
+  position: relative;
+  display: flex;
+  gap: var(--row-gap-x);
+  height: 100%;
+  padding: 0 var(--gutter);
+}
+.rail-item { position: relative; flex: none; width: var(--row-w); height: var(--row-h); }
+
+/* ---- Tiles: lit, not outlined. They rest at their FOCUSED size scaled to 0.92 (never a small raster scaled up);
+   the subject lifts to 1 with a static shadow and a 1-device-px top edge fading in (opacity only). ---- */
+.tile {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--r-2);
+  color: inherit;
+  -webkit-user-drag: none;
+}
+.tile::before,
+.tile::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(var(--lift-rest-scale-rail));
+  transition: transform var(--t-focus-out) var(--ease-out), opacity var(--t-focus-out) var(--ease-out);
+}
+.tile::before { box-shadow: 0 26px 44px -18px rgb(0 0 0 / 0.8), 0 10px 18px -10px rgb(0 0 0 / 0.55); }
+.tile::after { z-index: 2; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), inset 0 0 0 1px rgb(255 255 255 / 0.08); }
+.tile-art {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  overflow: hidden;
+  background: var(--surface-e2);
+  transform: scale(var(--lift-rest-scale-rail));
+  opacity: var(--recede-opacity);
+  transition: transform var(--t-focus-out) var(--ease-out), opacity var(--t-focus-out) var(--ease-out);
+}
+.tile-art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+  pointer-events: none;
+}
+.tile[data-stage-subject] .tile-art,
+.tile[data-stage-subject]::before,
+.tile[data-stage-subject]::after {
+  transform: translateY(var(--lift-y));
+  transition-duration: var(--t-focus-in);
+}
+.tile[data-stage-subject] .tile-art { opacity: 1; }
+.tile[data-stage-subject]::before,
+.tile[data-stage-subject]::after { opacity: 1; }
+/* Settle: siblings in the active row deepen; the gutter peek stays quieter still. */
+.rail-row[data-deep][data-state="active"] .tile:not([data-stage-subject]) .tile-art { opacity: var(--recede-idle-opacity); transition-duration: 400ms; }
+.rail-item[data-gutter] .tile:not([data-stage-subject]) .tile-art { opacity: 0.35; }
+/* Taste: the other tiles fall to 35 %, the peek row fades out; leaving it they return over the same 300 ms. */
+.rail[data-step-back] .rail-row[data-state="active"] .tile:not([data-stage-subject]) .tile-art { opacity: 0.35; transition-duration: 300ms; }
+.rail[data-step-back] .rail-row[data-state="peek"] { opacity: 0; }
+.rail[data-step-return] .rail-row[data-state="active"] .tile:not([data-stage-subject]) .tile-art { transition-duration: 300ms; transition-timing-function: var(--ease-in-out); }
+.rail[data-step-return] .rail-row[data-state="peek"] { transition: opacity 300ms var(--ease-in-out); }
+.rail[data-step-return] .footlight { transition: transform var(--t-slide) var(--ease-slide), opacity 300ms var(--ease-in-out); }
+
+.tile-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity var(--t-image) var(--ease-out);
+}
+.tile-image:is([data-loaded], [data-shown]) { opacity: 1; }
+.tile-image[data-failed] { display: none; }
+
+/* Typographic tile: the title in display type on a two-stop gradient whose hue is the title's own. */
+.tile-type {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 0.5em;
+  padding: 10% 10%;
+  background:
+    radial-gradient(120% 80% at 18% 0%, oklch(0.46 0.07 var(--type-h) / 0.9), transparent 62%),
+    linear-gradient(165deg, oklch(0.38 0.06 var(--type-h)), oklch(0.26 0.05 calc(var(--type-h) + 36)));
+  color: rgb(255 255 255 / 0.94);
+  font-family: var(--font-sans);
+  font-weight: var(--fw-bold);
+  font-size: calc(var(--row-w) * 0.112);
+  line-height: 1.06;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  overflow: hidden;
+}
+.tile--landscape .tile-type { font-size: calc(var(--row-h) * 0.15); padding: 8% 7%; }
+.tile-type-title { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.tile-type .tile-type-glyph { width: 16%; max-width: 40px; height: auto; aspect-ratio: 1; opacity: 0.5; margin-top: auto; }
+
+/* Landscape tiles: Spotlight = backdrop + its logo (Apple TV style); Continue = the still + progress. */
+.tile--landscape .tile-art::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(to top, rgb(0 0 0 / 0.62), rgb(0 0 0 / 0) 58%);
+  pointer-events: none;
+}
+.tile-logo { position: absolute; left: 7%; bottom: 13%; width: 50%; height: 34%; z-index: 2; }
+.tile-logo-image { width: 100%; height: 100%; object-fit: contain; object-position: left bottom; opacity: 0; transition: opacity var(--t-image) var(--ease-out); }
+.tile-logo-image:is([data-loaded], [data-shown]) { opacity: 1; }
+/* No logo: the title's name in display type where the logo would sit (a Continue tile always names its title). */
+.tile-name {
+  position: absolute;
+  left: 7%;
+  right: 30%;
+  bottom: calc(9% + 12px);
+  z-index: 2;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: rgb(255 255 255 / 0.96);
+  font-family: var(--font-sans);
+  font-size: calc(var(--row-h) * 0.12);
+  font-weight: var(--fw-bold);
+  line-height: 1.06;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  text-shadow: 0 1px 8px rgb(0 0 0 / 0.55);
+}
+.tile-progress {
+  position: absolute;
+  left: 7%;
+  right: 7%;
+  bottom: 9%;
+  z-index: 2;
+  height: 4px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 0.28);
+  overflow: hidden;
+}
+.tile-progress::after { content: ""; position: absolute; inset: 0; background: var(--c-progress-fill); transform-origin: left; transform: scaleX(var(--progress, 0)); }
+.tile-left {
+  position: absolute;
+  right: 7%;
+  bottom: calc(9% + 12px);
+  z-index: 2;
+  font-size: calc(var(--row-h) * 0.075);
+  font-weight: var(--fw-semibold);
+  color: rgb(255 255 255 / 0.92);
+  font-variant-numeric: tabular-nums;
+}
+.tile-new {
+  position: absolute;
+  top: 6%;
+  right: 6%;
+  z-index: 2;
+  padding: 0.25em 0.6em;
+  border-radius: var(--radius-pill);
+  background: var(--c-accent-deep);
+  color: #fff;
+  font-size: calc(var(--row-w) * 0.06);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+/* See all: a normal tile at the row's end. */
+.tile--more .tile-art {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5em;
+  background: linear-gradient(165deg, var(--surface-e3), var(--surface-e1));
+  color: rgb(244 245 248 / 0.8);
+  font-family: var(--font-sans);
+  font-size: calc(var(--heading-fs) * 0.82);
+  font-weight: var(--fw-semibold);
+}
+.tile--more .icon { width: calc(var(--heading-fs) * 1.1); height: calc(var(--heading-fs) * 1.1); }
+
+/* ---- The footlight: one pool of light in the title's own colour rising from the lit tile into the stage ---- */
+/* Its y rides the drum during a roll (rail.js: a wrapper with its own driver); its x is the footlight's slide. */
+.footlight-ride { position: absolute; inset: 0; pointer-events: none; }
+.footlight {
+  position: absolute;
+  left: 0;
+  top: var(--tile-top);
+  width: var(--tile-w, var(--posters-w));
+  height: var(--tile-h, var(--posters-h));
+  pointer-events: none;
+  transition: transform var(--t-slide) var(--ease-slide), opacity 240ms var(--ease-out);
+}
+.footlight[data-instant] { transition: none; }
+.footlight-glow {
+  --light: #9a8cf0;
+  --light-a: 0.5;
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: 96px;
+  height: 96px;
+  margin: -60px 0 0 -48px; /* the anchor (50 % 62.5 %) sits on the lit tile's top edge */
+  transform-origin: 50% 62.5%;
+  transform: scale(var(--glow-sx, 6), var(--glow-sy, 6));
+  /* No permanent will-change (it would keep a layer for every tile): rail.js sets it while the light crossfades or rescales, and clears it after. */
+  opacity: 0;
+  /* A bright lip hugging the tile's top edge, and the soft pool rising from it. Every gradient ends inside the
+     box (no clipped edge); below the edge the light fades out behind and beside the tile. */
+  background:
+    radial-gradient(26% 9% at 50% 62.5%, rgb(from var(--light) r g b / calc(var(--light-a) * 1.25)) 0%, rgb(from var(--light) r g b / calc(var(--light-a) * 0.5)) 55%, transparent 100%),
+    radial-gradient(50% 37.5% at 50% 62.5%, rgb(from var(--light) r g b / var(--light-a)) 0%, rgb(from var(--light) r g b / calc(var(--light-a) * 0.55)) 28%,
+      rgb(from var(--light) r g b / calc(var(--light-a) * 0.24)) 52%, rgb(from var(--light) r g b / calc(var(--light-a) * 0.07)) 76%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 63%, rgb(0 0 0 / 0.55) 72%, rgb(0 0 0 / 0.18) 82%, transparent 92%);
+  transition: opacity 500ms var(--ease-in-out), transform var(--t-slide) var(--ease-slide);
+}
+.footlight-glow[data-on] { opacity: 1; }
+.footlight-glow[data-instant] { transition: none; }
+/* Focus in the panel or the top bar: the light holds on the tile the panel describes, at half strength. */
+.rail[data-focus-away] .footlight { opacity: 0.5; }
+.rail[data-step-back] .footlight { opacity: 0.6; }
+/* A roll: out with the departing tile (60 ms), back on the arriving one in --t-focus-in (rail.js rollLight). */
+.rail[data-light-out] .footlight { opacity: 0; transition: transform var(--t-slide) var(--ease-slide), opacity 60ms var(--ease-in); }
+.rail[data-light-in] .footlight { transition: transform var(--t-slide) var(--ease-slide), opacity var(--t-focus-in) var(--ease-out); }
+
+/* Travel: "Title · Year" in the active row's heading line, right after the row's title (rail.js places it per row,
+   instantly): it never slides, never sits over the next row's heading, and its text swaps in place per step. */
+.travel-label {
+  position: absolute;
+  left: 0;
+  top: calc(var(--rail-top) + var(--rail-pad));
+  font-size: var(--heading-fs);
+  line-height: 1;
+  font-weight: var(--fw-semibold);
+  letter-spacing: -0.012em;
+  color: var(--c-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--t-text-out) var(--ease-in);
+}
+/* A short hairline between the row's title and the lit title's name. */
+.travel-label::before { content: ""; display: inline-block; width: 1px; height: 0.8em; margin-right: 0.6em; vertical-align: -0.04em; background: rgb(244 245 248 / 0.4); }
+.travel-label[data-shown] { opacity: 1; transition: none; }
+html[data-motion="reduced"] .travel-label { transition: none; }
+
+/* Key hints: at Settle, in the active row's heading line, right-aligned, quiet. Never in pointer modality. */
+.rail-hints {
+  position: absolute;
+  right: var(--gutter);
+  top: calc(var(--rail-top) + var(--rail-pad));
+  font-size: var(--hint-fs);
+  line-height: 1;
+  font-weight: var(--fw-medium);
+  color: rgb(244 245 248 / 0.6);
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 200ms var(--ease-out);
+  pointer-events: none;
+}
+.rail-hints[data-shown] { opacity: 1; }
+html[data-input="pointer"] .rail-hints { display: none; }
+
+/* Paging arrows: pointer only, at the active row's ends. */
+.rail-arrow {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: calc(var(--gutter) - 8px);
+  display: grid;
+  place-items: center;
+  color: #fff;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 3;
+  transition: opacity var(--t-slide) var(--ease-out);
+}
+.rail-arrow .icon { width: 30px; height: 30px; stroke-width: var(--icon-stroke-lg); }
+.rail-arrow[data-dir="prev"] { left: 0; background: linear-gradient(to right, rgb(5 6 10 / 0.8), rgb(5 6 10 / 0)); }
+.rail-arrow[data-dir="next"] { right: 0; background: linear-gradient(to left, rgb(5 6 10 / 0.8), rgb(5 6 10 / 0)); }
+@media (hover: hover) and (pointer: fine) {
+  html[data-input="pointer"] .rail-row[data-state="active"]:hover .rail-arrow { opacity: 1; pointer-events: auto; }
+  html[data-input="pointer"] .rail-row[data-at-start] .rail-arrow[data-dir="prev"],
+  html[data-input="pointer"] .rail-row[data-at-end] .rail-arrow[data-dir="next"] { opacity: 0; pointer-events: none; }
+}
+html[data-tv] .rail-arrow { display: none; }
+
+/* Empty library: today's empty state on the neutral stage field. */
+.home-empty { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: auto; }
+.home-stage[data-empty] .stage-panel, .home-stage[data-empty] .rail { display: none; }
+
+/* ---- TV: the top bar slides away while focus is in the rail; the actions appear on Up ---- */
+html[data-tv][data-route="home"] .app-chrome { transition: transform 240ms var(--ease-out); }
+html[data-tv][data-route="home"][data-home-focus="rail"] .app-chrome { transform: translate3d(0, -100%, 0); }
+html[data-tv] .stage-actions { opacity: 0; transition: opacity 160ms var(--ease-out); }
+html[data-tv][data-home-focus="actions"] .stage-actions,
+html[data-tv][data-home-focus="topbar"] .stage-actions { opacity: 1; }
+
+/* ---- Reduced motion: lift becomes opacity only, light and rail jump, no settle or drift ---- */
+html[data-motion="reduced"] .tile-art,
+html[data-motion="reduced"] .tile::before,
+html[data-motion="reduced"] .tile::after { transform: none; }
+html[data-motion="reduced"] .footlight,
+html[data-motion="reduced"] .footlight-glow { transition: none; }

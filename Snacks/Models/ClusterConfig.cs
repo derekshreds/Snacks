@@ -86,7 +86,26 @@ public sealed class ClusterConfig
     ///     Unique identifier for this node (GUID format).
     ///     Used to distinguish nodes during discovery and heartbeat.
     /// </summary>
-    public string NodeId { get; set; } = Guid.NewGuid().ToString();
+    public string NodeId
+    {
+        get => _nodeId;
+        set
+        {
+            _nodeId        = value;
+            NodeIdAssigned = true;
+        }
+    }
+
+    private string _nodeId = Guid.NewGuid().ToString();
+
+    /// <summary>
+    ///     Whether <see cref="NodeId"/> was assigned after construction — by code, or by the JSON deserializer because the
+    ///     document carried a <c>nodeId</c> member. <see langword="false"/> means the value is the fresh GUID every new
+    ///     instance mints, so <c>POST /api/cluster-admin/config</c> can tell a body that omits <c>nodeId</c> (keep the stored
+    ///     identity) from one that names it. Never serialized.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool NodeIdAssigned { get; private set; }
 
     /// <summary>
     ///     Whether inter-node communication should use HTTPS.
@@ -145,6 +164,61 @@ public sealed class ClusterConfig
     public List<SharedStorageRewrite> SharedStoragePathRewrites { get; set; } = new();
 
     /// <summary>
+    ///     Whether this node runs playback transcode chunks for the master's optional media server:
+    ///     together with cluster mode (role <c>node</c>; <c>master</c> is admitted for symmetry), a configured
+    ///     <see cref="SharedSecret"/> and this switch, the node self-tests its playback encoders, advertises them in its
+    ///     heartbeat and accepts chunk work. Off by default — then nothing playback-related runs, probes or is advertised,
+    ///     and the property is not even written to <c>cluster.json</c>.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AcceptPlaybackChunks { get; set; }
+
+    /// <summary>
+    ///     Per-device playback settings keyed by <see cref="HardwareDevice.DeviceId"/>: how many playback chunks may
+    ///     run at once on the device (<c>PlaybackMaxConcurrency</c>; default 3 on a hardware device, 1 on <c>cpu</c>) and the
+    ///     device's hardware session limit (default none). Read by this instance for its own devices — the master's local
+    ///     playback encodes and, on a node, what the node advertises and enforces. Null (the default) = defaults everywhere;
+    ///     not written to <c>cluster.json</c> while null.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, PlaybackDeviceSetting>? PlaybackDevices { get; set; }
+
+    /// <summary>
+    ///     Which encoders this node offers for playback chunks: <c>auto</c> (null, the default — the validated hardware
+    ///     encoder where there is one, else libx264) or <c>software</c> (libx264 and software tone mappers only, keeping the
+    ///     GPU for batch work). Not written to <c>cluster.json</c> while null.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? PlaybackEncoder { get; set; }
+
+    /// <summary>
+    ///     <see cref="PlaybackEncoder"/> normalised: <c>software</c> when it says so (any casing), else <c>auto</c>.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string EffectivePlaybackEncoder =>
+        string.Equals(PlaybackEncoder?.Trim(), PlaybackEncoderSoftware, StringComparison.OrdinalIgnoreCase) ? PlaybackEncoderSoftware : PlaybackEncoderAuto;
+
+    /// <summary>
+    ///     A shallow copy with other playback-chunk settings — the master's settings for this node laid over its own
+    ///     (<c>ClusterCapacityPolicy.OverlayMasterPlayback</c>). Never saved: <c>cluster.json</c> keeps the node's own values.
+    /// </summary>
+    /// <param name="acceptPlaybackChunks"> <see cref="AcceptPlaybackChunks"/> of the copy. </param>
+    /// <param name="playbackDevices"> <see cref="PlaybackDevices"/> of the copy. </param>
+    internal ClusterConfig WithPlayback(bool acceptPlaybackChunks, Dictionary<string, PlaybackDeviceSetting>? playbackDevices)
+    {
+        var copy = (ClusterConfig)MemberwiseClone();
+        copy.AcceptPlaybackChunks = acceptPlaybackChunks;
+        copy.PlaybackDevices      = playbackDevices;
+        return copy;
+    }
+
+    /// <summary> <see cref="PlaybackEncoder"/> value: the validated hardware encoder where there is one. </summary>
+    public const string PlaybackEncoderAuto = "auto";
+
+    /// <summary> <see cref="PlaybackEncoder"/> value: software encoders and tone mappers only. </summary>
+    public const string PlaybackEncoderSoftware = "software";
+
+    /// <summary>
     ///     The rewrite list with the legacy single pair folded in (legacy last, so an
     ///     explicit list entry for the same prefix wins). Longest prefix first so
     ///     nested mounts resolve to the deepest match.
@@ -159,6 +233,26 @@ public sealed class ClusterConfig
             .OrderByDescending(r => r.From.Length)
             .ToList();
     }
+}
+
+/// <summary>
+///     Playback settings of one hardware device of this instance (<see cref="ClusterConfig.PlaybackDevices"/>). Both
+///     values are optional; a missing one takes its default.
+/// </summary>
+public sealed class PlaybackDeviceSetting
+{
+    /// <summary>
+    ///     Playback chunks this device runs at once (<c>PlaybackMaxConcurrency</c>, 0–32; 0 = none). Null = 3 on a hardware
+    ///     device, 1 on <c>cpu</c>. Counted separately from the batch encodes' <c>MaxConcurrency</c>.
+    /// </summary>
+    public int? MaxConcurrency { get; set; }
+
+    /// <summary>
+    ///     The device's hardware session limit (1–64): batch encodes and playback chunks together never exceed it (e.g. the
+    ///     encode-session limit of a consumer NVIDIA driver). Null = no limit beyond the two caps' sum. Never lowers the batch
+    ///     cap itself: a batch-only device keeps its batch concurrency.
+    /// </summary>
+    public int? MaxSessions { get; set; }
 }
 
 /// <summary> One master-prefix → node-prefix translation for shared-storage dispatch. </summary>

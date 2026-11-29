@@ -182,4 +182,80 @@ public sealed class VideoFilterTests
 
         FfprobeService.IsHdr(probe).Should().BeFalse();
     }
+
+    /******************************************************************
+     *  Rockchip MPP shapes (RockchipVideoGraph)
+     ******************************************************************/
+
+    private static Snacks.Models.HardwareDevice Rockchip(bool openCl = false) => new()
+    {
+        DeviceId = "rockchip:0", Vendor = "rockchip", Api = "rkmpp", RkmppDecode = true, RgaScale = true, OpenClToneMap = openCl,
+    };
+
+    private static Snacks.Models.Stream Video(string codec = "hevc", string pixFmt = "yuv420p", int width = 3840, int height = 2160) => new()
+    {
+        CodecType = "video", CodecName = codec, PixFmt = pixFmt, Width = width, Height = height,
+    };
+
+    private const string Downscale1080 = "scale=w=-2:h=1080:flags=lanczos";
+
+    /// <summary> An 8-bit SDR source with no filter decodes through MPP straight into the encoder. </summary>
+    [Fact]
+    public void Rockchip_plain_8bit_source_is_zero_copy()
+    {
+        var plan = RockchipVideoGraph.Build(Video(), Rockchip(), false, null, null, null, false, false, false, "");
+        plan.Shape.Should().Be("A");
+        plan.InitFlags.Should().Be("-y -hwaccel rkmpp -hwaccel_output_format drm_prime");
+        plan.Filter.Should().BeNull();
+        plan.UsesHardwarePath.Should().BeTrue();
+    }
+
+    /// <summary> A downscale runs on RGA with a literal even size; a 10-bit SDR source is made 8-bit on RGA too. </summary>
+    [Fact]
+    public void Rockchip_scale_and_bit_depth_run_on_rga()
+    {
+        RockchipVideoGraph.Build(Video(), Rockchip(), false, null, Downscale1080, null, false, false, false, "-vf scale=w=-2:h=1080:flags=lanczos")
+            .Should().Be(new RockchipVideoGraph.Plan("B", "-y -hwaccel rkmpp -hwaccel_output_format drm_prime", "scale_rkrga=w=1920:h=1080:format=nv12"));
+        RockchipVideoGraph.Build(Video(pixFmt: "yuv420p10le"), Rockchip(), false, null, null, null, false, false, true, "")
+            .Filter.Should().Be("scale_rkrga=format=nv12");
+        RockchipVideoGraph.OutputSize(Downscale1080, 1440, 1080).Should().Be((1440, 1080));
+        RockchipVideoGraph.OutputSize("scale=w=-2:h=720:flags=lanczos", 1998, 1080).Should().Be((1332, 720));
+        RockchipVideoGraph.OutputSize("pad=1920:1080", 3840, 2160).Should().BeNull();
+    }
+
+    /// <summary> HDR → SDR: OpenCL tone mapping after RGA when its probe passed, else the CPU chain on the downloaded, already-scaled frame. </summary>
+    [Fact]
+    public void Rockchip_hdr_tone_maps_after_rga()
+    {
+        var hdr = Video(pixFmt: "yuv420p10le");
+        var cpu = RockchipVideoGraph.Build(hdr, Rockchip(), false, null, Downscale1080, null, true, false, true, "");
+        cpu.Shape.Should().Be("C");
+        cpu.Filter.Should().Be($"scale_rkrga=w=1920:h=1080:format=p010,hwdownload,format=p010le,{VideoFilterBuilder.TonemapSwChain}");
+
+        var openCl = RockchipVideoGraph.Build(hdr, Rockchip(openCl: true), false, null, null, null, true, false, true, "");
+        openCl.InitFlags.Should().Be("-y -init_hw_device opencl=ocl -filter_hw_device ocl -hwaccel rkmpp -hwaccel_output_format drm_prime");
+        openCl.Filter.Should().StartWith("scale_rkrga=format=p010,hwdownload,format=p010le,hwupload,tonemap_opencl=tonemap=hable");
+    }
+
+    /// <summary>
+    ///     Anything MPP or RGA can't do — a crop, VC-1, 4:2:2, a rotated source, a scale beyond RGA's ratio, or the
+    ///     software-decode retry — decodes in software through the usual chain, ending 8-bit 4:2:0.
+    /// </summary>
+    [Fact]
+    public void Rockchip_falls_back_to_software_decode_with_an_8bit_ending()
+    {
+        const string chain = "-vf crop=1920:800:0:140,scale=w=-2:h=1080:flags=lanczos";
+        RockchipVideoGraph.Build(Video(), Rockchip(), false, "crop=1920:800:0:140", Downscale1080, null, false, false, false, chain)
+            .Should().Be(new RockchipVideoGraph.Plan("D", "-y", "crop=1920:800:0:140,scale=w=-2:h=1080:flags=lanczos,format=nv12"));
+        RockchipVideoGraph.Build(Video(codec: "vc1"), Rockchip(), false, null, null, null, false, false, false, "").Filter.Should().Be("format=nv12");
+        RockchipVideoGraph.Build(Video(pixFmt: "yuv422p10le"), Rockchip(), false, null, null, null, false, false, true, "").Shape.Should().Be("D");
+        RockchipVideoGraph.Build(Video(), Rockchip(), forceSoftwareDecode: true, null, null, null, false, false, false, "").Shape.Should().Be("D");
+        RockchipVideoGraph.Build(Video(width: 7680, height: 4320), Rockchip(), false, null, "scale=w=-2:h=480:flags=lanczos", null, false, false, false, "-vf scale=w=-2:h=480:flags=lanczos")
+            .Shape.Should().Be("D", "a 9× downscale is beyond one RGA pass");
+
+        var rotated = Video();
+        rotated.SideDataList = [new Snacks.Models.StreamSideData { Rotation = -90 }];
+        RockchipVideoGraph.CanDecode(rotated).Should().BeFalse();
+        RockchipVideoGraph.CanDecode(Video(codec: "h264", pixFmt: "yuv420p10le")).Should().BeFalse("High 10 has no hardware decoder");
+    }
 }

@@ -303,4 +303,65 @@ public sealed class HasSubtitleWorkTests
             subs)
         .Should().BeTrue();
     }
+
+
+    // ---------------------------------------------------------------------
+    //  Sidecar extraction with "skip languages that already have a sidecar".
+    // ---------------------------------------------------------------------
+
+    private static string Library(params string[] files)
+    {
+        var dir = Directory.CreateTempSubdirectory("snacks-sidecars-").FullName;
+        foreach (var file in files) File.WriteAllText(Path.Combine(dir, file), "x");
+        return dir;
+    }
+
+    [Fact]
+    public void Sidecar_extraction_is_work_only_for_languages_without_a_sidecar()
+    {
+        var dir = Library("Movie.mkv", "Movie.en.srt");
+        try
+        {
+            var source = Path.Combine(dir, "Movie.mkv");
+            var opts   = Opts(sidecar: true);
+            opts.SkipExistingSidecars = true;
+            var subs = new[] { Sum("subrip", "eng"), Sum("subrip", "fre") };
+
+            TranscodingService.HasSubtitleWork(opts, subs, source).Should().BeTrue("French has no sidecar yet");
+
+            File.WriteAllText(Path.Combine(dir, "Movie.fre.srt"), "x");
+            TranscodingService.HasSubtitleWork(opts, subs, source).Should().BeFalse("both languages have one");
+
+            opts.SkipExistingSidecars = false;
+            TranscodingService.HasSubtitleWork(opts, subs, source).Should().BeTrue("without the option sidecars are always extracted");
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public void A_kept_snacks_output_sidecar_counts_and_a_forced_only_one_does_not()
+    {
+        var dir = Library("Movie.mkv", "Movie [snacks].eng.srt", "Movie.fre.forced.srt");
+        try
+        {
+            var opts = Opts(sidecar: true);
+            opts.SkipExistingSidecars = true;
+
+            TranscodingService.HasSubtitleWork(opts, new[] { Sum("subrip", "eng") }, Path.Combine(dir, "Movie.mkv")).Should().BeFalse();
+            TranscodingService.HasSubtitleWork(opts, new[] { Sum("subrip", "fre") }, Path.Combine(dir, "Movie.mkv")).Should().BeTrue();
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public void Existing_sidecar_languages_are_read_from_two_and_three_letter_names()
+    {
+        var dir = Library("Movie.mkv", "Movie.eng.srt", "Movie.de.2.ass", "Movie.spa.sdh.vtt", "Movie.ita.forced.srt",
+                          "Movie.srt", "Movie.Part2.jpn.srt", "Other.fre.srt", "Movie.eng.txt");
+        try
+        {
+            ExistingSidecars.Languages(dir, "Movie").Should().BeEquivalentTo("en", "de", "es");
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
 }

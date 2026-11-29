@@ -168,4 +168,89 @@ public sealed class VideoJobRouterScoreTests
         cpu.Encoders.Remove("libaom-av1");
         Router.ScoreSlot(node, cpu, item, options, Ctx()).Should().BeLessThanOrEqualTo(0);
     }
+
+    private static HardwareDevice Card(string id, params string[] codecs) => new()
+    {
+        DeviceId = id,
+        Vendor = Snacks.Services.Hardware.HardwareCards.VendorOf(id),
+        SupportedCodecs = codecs.ToList(),
+        DefaultConcurrency = 1,
+        IsHardware = true,
+    };
+
+    /// <summary>
+    ///     Cards score as their vendor: an explicit "intel" selects every Intel card, a card id pins one card, and an
+    ///     NVIDIA card is the wrong family for an Intel preference.
+    /// </summary>
+    [Fact]
+    public void Vendor_preference_selects_each_card_of_the_vendor()
+    {
+        var igpu = Card("intel:00:02.0", "h264", "h265");
+        var arc  = Card("intel:03:00.0", "h264", "h265", "av1");
+        var gpu  = Card("nvidia:0", "h264", "h265");
+        var node = NodeWith(igpu, arc, gpu, Cpu());
+
+        Score(node, igpu, "intel", "h265").Should().BeGreaterThan(0);
+        Score(node, arc, "intel", "h265").Should().BeGreaterThan(0);
+        Score(node, gpu, "intel", "h265").Should().BeLessThanOrEqualTo(0);
+        Score(node, Cpu(), "intel", "h265").Should().BeLessThanOrEqualTo(0, "a usable Intel card keeps the job off the CPU");
+        Score(node, arc, "intel:03:00.0", "h265").Should().BeGreaterThan(0);
+        Score(node, igpu, "intel:03:00.0", "h265").Should().BeLessThanOrEqualTo(0);
+    }
+
+    /// <summary> With two cards of one vendor, the one with more free slots scores higher, so jobs spread. </summary>
+    [Fact]
+    public void Free_slots_spread_jobs_across_cards()
+    {
+        var first  = Card("nvidia:0", "h265");
+        var second = Card("nvidia:1", "h265");
+        var node = NodeWith(first, second, Cpu());
+        var ctx = new ScoreContext
+        {
+            IsDeviceEnabled         = (_, _) => true,
+            UsedDeviceSlots         = (_, id) => id == "nvidia:0" ? 1 : 0,
+            EffectiveDeviceCapacity = (_, _) => 2,
+            GetNodeSettings         = _ => null,
+        };
+        var item = new WorkItem();
+        var options = new EncoderOptions { Codec = "h265", HardwareAcceleration = "auto" };
+
+        Router.ScoreSlot(node, second, item, options, ctx).Should().BeGreaterThan(Router.ScoreSlot(node, first, item, options, ctx));
+    }
+
+    /// <summary>
+    ///     Rockchip MPP is 8-bit only: an HDR source with tone mapping off never goes there, and CPU (libx265, which keeps
+    ///     HDR10) takes it instead. With tone mapping on, or an SDR source, the card is used.
+    /// </summary>
+    [Fact]
+    public void Hdr_without_tone_mapping_skips_rockchip_for_the_cpu()
+    {
+        var rk = Card("rockchip:0", "h264", "h265");
+        var node = NodeWith(rk, Cpu());
+        int ScoreFor(HardwareDevice device, bool hdr, bool tonemap) => Router.ScoreSlot(node, device,
+            new WorkItem { SourceIsHdr = hdr },
+            new EncoderOptions { Codec = "h265", HardwareAcceleration = "auto", TonemapHdrToSdr = tonemap }, Ctx());
+
+        ScoreFor(rk, hdr: true, tonemap: false).Should().BeLessThanOrEqualTo(0);
+        ScoreFor(Cpu(), hdr: true, tonemap: false).Should().BeGreaterThan(0);
+        ScoreFor(rk, hdr: true, tonemap: true).Should().BeGreaterThan(0);
+        ScoreFor(rk, hdr: false, tonemap: false).Should().BeGreaterThan(0);
+        ScoreFor(Cpu(), hdr: false, tonemap: false).Should().BeLessThanOrEqualTo(0);
+
+        // A pinned rkmpp encoder stays on the card: the CPU can never offer it, so the job would otherwise wait forever.
+        rk.Encoders = ["h264_rkmpp", "hevc_rkmpp"];
+        node.Capabilities!.AdvancedVideoProtocolVersion = VideoJobPlan.CurrentProtocolVersion;
+        var pinned = new WorkItem
+        {
+            SourceIsHdr = true,
+            VideoPlan = new VideoJobPlan
+            {
+                Action = AdvancedVideoAction.TranscodeWithProfile,
+                ExplicitEncoder = "hevc_rkmpp",
+                Profile = new VideoEncodingProfile { Codec = "h265", Encoder = "hevc_rkmpp", EncoderSelection = VideoEncoderSelectionMode.Explicit },
+            },
+        };
+        Router.ScoreSlot(node, rk, pinned, new EncoderOptions { Codec = "h265", HardwareAcceleration = "rockchip", TonemapHdrToSdr = false }, Ctx())
+            .Should().BeGreaterThan(0);
+    }
 }

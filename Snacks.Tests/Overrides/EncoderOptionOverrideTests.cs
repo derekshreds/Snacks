@@ -397,4 +397,20 @@ public sealed class EncoderOptionOverrideTests
         original.AudioLanguagesToKeep.Should().BeEquivalentTo(new[] { "en" });
         original.SubtitleLanguagesToKeep.Should().BeEquivalentTo(new[] { "en" });
     }
+
+
+    [Fact]
+    public void Clone_carries_the_sidecar_choices_to_workers()
+    {
+        var original = BaseOptions();
+        original.SidecarBestTrackPerLanguage = true;
+        original.SidecarLanguageTag          = "TwoLetter";
+        original.SkipExistingSidecars        = true;
+
+        var clone = original.Clone();
+
+        clone.SidecarBestTrackPerLanguage.Should().BeTrue();
+        clone.SidecarLanguageTag.Should().Be("TwoLetter");
+        clone.SkipExistingSidecars.Should().BeTrue();
+    }
 }

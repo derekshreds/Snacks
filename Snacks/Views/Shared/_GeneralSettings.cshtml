@@ -44,6 +44,12 @@
                 <div class="form-text">MKV preserves every stream; MP4 is more broadly compatible but drops some subtitle types. WebM plays natively in browsers and forces AV1 video + Opus audio (subtitles stripped).</div>
             </div>
 
+            <div class="form-check mb-3">
+                <input class="form-check-input" type="checkbox" id="@(formPrefix)TagHevcAsHvc1" name="TagHevcAsHvc1">
+                <label class="form-check-label" for="@(formPrefix)TagHevcAsHvc1"><i class="fas fa-tag me-1"></i> Tag HEVC as hvc1 for Apple devices</label>
+                <div class="form-text">MP4 output: an HEVC file tagged <code>hev1</code> (no picture on Apple TV, iPhone, Safari) gets a quick retag-only remux to <code>hvc1</code>, even when nothing else needs doing; the video is copied, not re-encoded. Checked when a file is scanned or processed: run Process Directory on an existing library to retag it.</div>
+            </div>
+
             <div class="mb-3">
                 <label for="@(formPrefix)Codec" class="form-label"><i class="fas fa-microchip me-1"></i> Video Codec</label>
                 <select class="form-select" id="@(formPrefix)Codec" name="Codec">
@@ -62,6 +68,7 @@
                     <option value="amd">AMD Advanced Media Framework (AMF)</option>
                     <option value="nvidia">NVIDIA NVENC</option>
                     <option value="apple">Apple VideoToolbox (macOS)</option>
+                    <option value="rockchip">Rockchip MPP (experimental)</option>
                     <option value="none">Software Only</option>
                 </select>
                 <div class="form-text">Use the GPU when available for faster encodes. Auto-detect uses every GPU found at startup in parallel — open the cluster device panel to enable, disable, or cap individual cards.</div>
@@ -124,6 +131,24 @@
                 <input class="form-check-input" type="checkbox" id="@(formPrefix)RetryOnFail" name="RetryOnFail" checked>
                 <label class="form-check-label" for="@(formPrefix)RetryOnFail"><i class="fas fa-redo me-1"></i> Retry on Failure</label>
                 <div class="form-text">Re-queue failed files so the next auto-scan picks them up again.</div>
+            </div>
+
+            <div class="form-check mb-3">
+                <input class="form-check-input" type="checkbox" id="@(formPrefix)CheckOutputDuration" name="CheckOutputDuration" checked>
+                <label class="form-check-label" for="@(formPrefix)CheckOutputDuration"><i class="fas fa-stopwatch me-1"></i> Check Output Duration</label>
+                <div class="form-text">Before an output replaces or joins its original, its duration must match the source within 0.5% (2 seconds for short files). A failing output is deleted, the original is kept, and the job fails with the reason.</div>
+            </div>
+
+            <div class="form-check mb-2">
+                <input class="form-check-input" type="checkbox" id="@(formPrefix)CheckOutputSize" name="CheckOutputSize">
+                <label class="form-check-label" for="@(formPrefix)CheckOutputSize"><i class="fas fa-weight-scale me-1"></i> Check Output Size</label>
+                <div class="form-text">Also reject an output whose size falls outside this share of the source's. 101% lets retag-only remuxes through.</div>
+            </div>
+            <div class="input-group input-group-sm mb-3" id="@(formPrefix)OutputSizeRangeWrapper">
+                <input type="number" class="form-control" id="@(formPrefix)MinOutputSizePercent" name="MinOutputSizePercent" min="0" max="100" value="5" aria-label="Smallest accepted output size, percent of the source">
+                <span class="input-group-text">% to</span>
+                <input type="number" class="form-control" id="@(formPrefix)MaxOutputSizePercent" name="MaxOutputSizePercent" min="0" max="1000" value="101" aria-label="Largest accepted output size, percent of the source">
+                <span class="input-group-text">% of the source</span>
             </div>
 
             <div class="form-check mb-3">
