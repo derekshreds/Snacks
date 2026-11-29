@@ -164,18 +164,19 @@ mkdir -p "$OUT"
 # ---------------------------------------------------------------------------
 REPORT=()
 SAMPLER=""
-trap '[[ -n "$SAMPLER" ]] && kill "$SAMPLER" 2>/dev/null; true' EXIT
+LOWFILE=""
+trap '[[ -n "$SAMPLER" ]] && kill "$SAMPLER" 2>/dev/null; [[ -n "$LOWFILE" ]] && rm -f "$LOWFILE"; true' EXIT
 run_step() { # run_step <name> <function>
     local name="$1" fn="$2" start before low sampler
     echo; echo "  ----- $name -----"
     start=$(date +%s); before="$(free_gb)"
-    low="$(mktemp "${TMPDIR:-/tmp}/snacks-release-low.XXXXXX")"; echo "$before" > "$low"
+    low="$(mktemp "${TMPDIR:-/tmp}/snacks-release-low.XXXXXX")"; LOWFILE="$low"; echo "$before" > "$low"
     ( while sleep 10; do f="$(free_gb)"; (( f < $(cat "$low") )) && echo "$f" > "$low"; done ) &
     sampler=$!; SAMPLER=$sampler
     "$fn"
     kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null || true; SAMPLER=""
     REPORT+=("$(printf '%-9s %6ss   peak disk use %s GB' "$name" "$(( $(date +%s) - start ))" "$(( before - $(cat "$low") ))")")
-    rm -f "$low"
+    rm -f "$low"; LOWFILE=""
 }
 
 move_out() { # move_out <file>... : into release-out/<version>/
