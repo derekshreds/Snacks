@@ -1,7 +1,8 @@
 // Unit tests for the pure display logic in wwwroot/js/settings/advanced-video.js:
 // the plain-language sentence formatter the decision flow renders, byte
-// humanization in the impact legend, and the id remapping applied to imported
-// or user-saved policies. Same zero-dependency style as the sibling validators.
+// humanization in the impact legend, the id remapping applied to imported or
+// user-saved policies, and the ids the editor mints. Same zero-dependency style
+// as the sibling validators.
 //
 // Usage: node scripts/test-advanced-video-ui.mjs
 import { fileURLToPath } from 'node:url';
@@ -19,6 +20,7 @@ globalThis.window = globalThis;
 
 const {
     describeCondition, describeRule, actionPhrase, fmtBytes, materializePolicy, formatConditionValue,
+    ADVANCED_VIDEO_TEMPLATES,
 } = await import(new URL(`file://${join(repoRoot, 'Snacks/wwwroot/js/settings/advanced-video.js')}`));
 
 let failures = 0;
@@ -104,6 +106,44 @@ check('dangling references become null instead of pointing nowhere',
     materialized.rules[1].profileId, null);
 check('default profile reference remaps too',
     materialized.defaultProfileId === materialized.profiles[0].id, true);
+
+// --- minted ids ----------------------------------------------------------------
+// The server binds profile and rule ids as System.Guid, and System.Text.Json
+// reads only the 8-4-4-4-12 form: any other shape fails the whole request body
+// with a 400 before validation runs. Browsers expose crypto.randomUUID only in
+// secure contexts (HTTPS or localhost), so a server opened over plain HTTP on a
+// LAN address mints ids without it — every context must yield real GUIDs.
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const realCrypto = globalThis.crypto;
+const plainHttpCrypto = { getRandomValues: array => realCrypto.getRandomValues(array) };
+const withCrypto = (crypto, fn) => {
+    Object.defineProperty(globalThis, 'crypto', { value: crypto, configurable: true, writable: true });
+    try { return fn(); } finally {
+        Object.defineProperty(globalThis, 'crypto', { value: realCrypto, configurable: true, writable: true });
+    }
+};
+const mintedIds = policy => [
+    ...policy.profiles.map(profile => profile.id),
+    ...policy.rules.map(rule => rule.id),
+    ...policy.rules.map(rule => rule.profileId).filter(id => id != null),
+    ...(policy.defaultProfileId == null ? [] : [policy.defaultProfileId]),
+];
+const contexts = [['secure context', realCrypto], ['plain HTTP', plainHttpCrypto], ['no Web Crypto', undefined]];
+for (const [context, crypto] of contexts) {
+    withCrypto(crypto, () => {
+        for (const template of ADVANCED_VIDEO_TEMPLATES) {
+            const built = template.build();
+            const ids = mintedIds(built);
+            check(`${context}: template ${template.key} mints only GUIDs`,
+                ids.filter(id => !GUID.test(String(id))), []);
+            const own = [...built.profiles, ...built.rules].map(item => item.id);
+            check(`${context}: template ${template.key} ids are unique`, new Set(own).size, own.length);
+        }
+        const reloaded = materializePolicy(stored);
+        check(`${context}: reloaded policy mints only GUIDs`,
+            mintedIds(reloaded).filter(id => !GUID.test(String(id))), []);
+    });
+}
 
 if (failures) {
     console.error(`${failures} failure(s).`);
