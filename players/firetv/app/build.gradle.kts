@@ -17,8 +17,8 @@ android {
         minSdk = 25
         targetSdk = 35
         // Raised for a build the TV gets, so the launcher re-reads the tile (name, icon) on an update.
-        versionCode = 4
-        versionName = "1.0.0"
+        versionCode = 5
+        versionName = "1.1.0"
     }
 
     // The owner signs: a release is signed only when ~/.snacks-firetv-signing.properties exists
