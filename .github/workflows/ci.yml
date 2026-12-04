@@ -36,6 +36,12 @@ jobs:
         with:
           node-version: 22
 
+      # The Advanced Video editor's quick-start templates, display logic and minted ids (plain Node, nothing to install).
+      - name: Advanced Video editor checks
+        run: |
+          node scripts/validate-advanced-templates.mjs
+          node scripts/test-advanced-video-ui.mjs
+
       # The runner has no FFmpeg, and every test that needs one skips without it — the playback engine, the media server's
       # extras and the transcoder's real-encode checks would prove nothing here. Install the build the Docker image ships
       # (Jellyfin's FFmpeg 7.1; THREE PINS MOVE TOGETHER: this one, Snacks/Dockerfile's, and the Linux desktop app's in
@@ -84,6 +90,7 @@ jobs:
         run: dotnet list Snacks/Snacks.csproj package --vulnerable --include-transitive --no-restore
 
       - name: Start smoke-test server
+        id: smoke-server
         run: |
           SNACKS_WORK_DIR="${RUNNER_TEMP}/snacks-smoke" \
           ASPNETCORE_ENVIRONMENT=Production \
@@ -103,7 +110,8 @@ jobs:
           node scripts/validate-openapi.mjs http://127.0.0.1:16767/openapi/v1.json
 
       - name: Show server log after failure
-        if: failure()
+        # A failure before the server started (build, tests) has no log: this step would only add a second error.
+        if: failure() && steps.smoke-server.conclusion == 'success'
         run: cat "${RUNNER_TEMP}/snacks-server.log"
 
   frontend:
