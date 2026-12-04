@@ -27,6 +27,7 @@ public sealed class MediaPlaybackStatusBroadcaster : BackgroundService
 
     private readonly PlaybackSessionManager      _sessions;
     private readonly IHubContext<TranscodingHub> _hub;
+    private readonly Playback.Music.MusicListeningTracker? _music;
     private readonly Channel<bool> _changes = Channel.CreateBounded<bool>(new BoundedChannelOptions(64)
     {
         FullMode     = BoundedChannelFullMode.DropWrite,
@@ -36,12 +37,14 @@ public sealed class MediaPlaybackStatusBroadcaster : BackgroundService
     /// <summary> Creates the broadcaster. </summary>
     /// <param name="sessions"> Playback sessions. </param>
     /// <param name="hub"> The control panel's SignalR hub. </param>
-    public MediaPlaybackStatusBroadcaster(PlaybackSessionManager sessions, IHubContext<TranscodingHub> hub)
+    /// <param name="music"> Music streams (a track starting or ending on a device is announced too). </param>
+    public MediaPlaybackStatusBroadcaster(PlaybackSessionManager sessions, IHubContext<TranscodingHub> hub, Playback.Music.MusicListeningTracker? music = null)
     {
         ArgumentNullException.ThrowIfNull(sessions);
         ArgumentNullException.ThrowIfNull(hub);
         _sessions = sessions;
         _hub      = hub;
+        _music    = music;
     }
 
     /// <inheritdoc/>
@@ -49,6 +52,7 @@ public sealed class MediaPlaybackStatusBroadcaster : BackgroundService
     {
         _sessions.Registered += OnRegistered;
         _sessions.Finished   += OnFinished;
+        if (_music != null) _music.Changed += OnMusicChanged;
         return base.StartAsync(cancellationToken);
     }
 
@@ -57,6 +61,7 @@ public sealed class MediaPlaybackStatusBroadcaster : BackgroundService
     {
         _sessions.Registered -= OnRegistered;
         _sessions.Finished   -= OnFinished;
+        if (_music != null) _music.Changed -= OnMusicChanged;
         return base.StopAsync(cancellationToken);
     }
 
@@ -103,4 +108,6 @@ public sealed class MediaPlaybackStatusBroadcaster : BackgroundService
     private void OnRegistered(PlaybackSession session) => _changes.Writer.TryWrite(true);
 
     private void OnFinished(EndedPlaybackSession ended) => _changes.Writer.TryWrite(true);
+
+    private void OnMusicChanged() => _changes.Writer.TryWrite(true);
 }

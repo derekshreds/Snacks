@@ -1,7 +1,7 @@
 // Settings: Profile · Playback · Interface · Server · About.
 //
 // Preference ownership:
-//   server, per user  GET/PUT /me/preferences  { audioLanguage, subtitleLanguage, subtitleMode, autoplayNext }
+//   server, per user  GET/PUT /me/preferences  { audioLanguage, subtitleLanguage, subtitleMode, subtitleType, autoplayNext }
 //   device, per profile  shell.prefs profile   { quality, maxBitrate, subtitleSize, subtitleBackground }
 //   device, global       shell.prefs device    { tvMode, reduceMotion, volume, muted, dynamicRange }
 // Values (the video player reads these): quality 'auto'|'original'|'2160'|'1080'|'720'|'480'; maxBitrate bps|null;
@@ -44,6 +44,12 @@ const SUBTITLE_MODES = [
   { value: 'always', label: 'Always' },
   { value: 'forced', label: 'Forced only' },
   { value: 'never', label: 'Off' },
+];
+// Which kind of subtitle track is picked first (in the subtitle language; the other kinds there are the fallbacks).
+const SUBTITLE_TYPES = [
+  { value: 'regular', label: 'Regular' },
+  { value: 'sdh', label: 'SDH' },
+  { value: 'forced', label: 'Forced' },
 ];
 const LANGUAGES = ['eng', 'spa', 'fre', 'ger', 'ita', 'por', 'jpn', 'kor', 'chi', 'rus', 'hin', 'ara', 'dut', 'swe', 'nor', 'dan', 'fin', 'pol', 'tur'];
 const SUBTITLE_SIZES = [
@@ -310,7 +316,9 @@ export default {
             ${row({ title: 'Autoplay next episode', sub: 'Starts the next episode after a short countdown.', control: toggle('Autoplay next episode', server.autoplayNext !== false, (value) => saveServer({ autoplayNext: value })) })}
             ${row({ title: 'Audio language', sub: 'Preferred when a title has several audio tracks.', control: select('Audio language', languageOptions('Original language'), server.audioLanguage ?? null, (value) => saveServer({ audioLanguage: value })) })}
             ${row({ title: 'Subtitles', control: select('Subtitles', SUBTITLE_MODES, server.subtitleMode ?? 'foreign', (value) => saveServer({ subtitleMode: value })) })}
-            ${row({ title: 'Subtitle language', control: select('Subtitle language', languageOptions('Same as audio'), server.subtitleLanguage ?? null, (value) => saveServer({ subtitleLanguage: value })) })}`
+            ${row({ title: 'Subtitle language', control: select('Subtitle language', languageOptions('Same as audio'), server.subtitleLanguage ?? null, (value) => saveServer({ subtitleLanguage: value })) })}
+            ${row({ title: 'Preferred subtitles', sub: 'Which kind to pick in your subtitle language: regular, SDH (for the deaf and hard of hearing) or forced. The other kinds there stand in when it has none.',
+              control: select('Preferred subtitles', SUBTITLE_TYPES, server.subtitleType ?? 'regular', (value) => saveServer({ subtitleType: value })) })}`
           : state.serverError
             ? row({ title: 'Language and autoplay settings are unavailable', sub: state.serverError, control: html`<button class="btn btn-ghost btn-sm" @click=${loadServerPrefs}>Retry</button>` })
             : html`<div class="list-row"><div class="list-row-text">${skeletonLines(3)}</div></div>`}

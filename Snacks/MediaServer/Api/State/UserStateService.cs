@@ -40,13 +40,16 @@ public sealed class UserStateService
     private readonly IDbContextFactory<MediaServerDbContext> _contextFactory;
     private readonly UserStateNotifier                       _notifier;
     private readonly TimeProvider                            _clock;
+    private readonly Snacks.MediaServer.Playback.Music.MusicListeningTracker?   _listening;
     private readonly SemaphoreSlim[]                         _locks = Enumerable.Range(0, 32).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
 
     /// <summary> Creates the service. </summary>
     /// <param name="contextFactory"> mediaserver.db. </param>
     /// <param name="notifier"> <c>userState.changed</c> publisher and ETag revisions. </param>
     /// <param name="clock"> Time source. </param>
-    public UserStateService(IDbContextFactory<MediaServerDbContext> contextFactory, UserStateNotifier notifier, TimeProvider clock)
+    /// <param name="listening"> How /stream served each device's tracks (a music play's History method); absent → Direct Play. </param>
+    public UserStateService(IDbContextFactory<MediaServerDbContext> contextFactory, UserStateNotifier notifier, TimeProvider clock,
+                            Snacks.MediaServer.Playback.Music.MusicListeningTracker? listening = null)
     {
         ArgumentNullException.ThrowIfNull(contextFactory);
         ArgumentNullException.ThrowIfNull(notifier);
@@ -54,6 +57,7 @@ public sealed class UserStateService
         _contextFactory = contextFactory;
         _notifier       = notifier;
         _clock          = clock;
+        _listening      = listening;
     }
 
     /******************************************************************
@@ -202,7 +206,9 @@ public sealed class UserStateService
                 StartPosition = 0,
                 EndPosition   = secondsPlayed,
                 Completed     = true,
-                PlayMethod    = PlayMethod.DirectPlay,
+                // As /stream served it to this device: the original file, or a transcode of it.
+                PlayMethod    = _listening?.DeliveryOf(principal.DeviceId, item.Id) is Snacks.MediaServer.Playback.Music.MusicDelivery.Flac or Snacks.MediaServer.Playback.Music.MusicDelivery.Aac
+                                    ? PlayMethod.Transcode : PlayMethod.DirectPlay,
             });
             return new Touched([item.Id, .. item.Ancestors], null);
         }, cancellationToken);

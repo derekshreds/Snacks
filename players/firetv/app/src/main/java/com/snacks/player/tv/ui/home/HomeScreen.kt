@@ -1353,7 +1353,15 @@ fun HomeScreen(graph: AppGraph, navigator: Navigator) {
             exitAsked = true
         },
     )
-    Box(Modifier.fillMaxSize().onSizeChanged { screenWidth.intValue = it.width }) {
+    // Previews on Home (opt-in): a new visit may play every title again; any key on Home stops a clip.
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        StagePreviews.newVisit()
+        onDispose { }
+    }
+    Box(
+        Modifier.fillMaxSize().onSizeChanged { screenWidth.intValue = it.width }
+            .onPreviewKeyEvent { event -> if (event.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) StagePreviews.keys.tryEmit(Unit); false },
+    ) {
         // (Timing builds, `keephome`:) the stage's picture and footlight stay composed (not placed) while a tab shows.
         val homeShown = state.tab == Tab.Home
         val keepBehind = com.snacks.player.tv.PerfSwitches.keepHome
@@ -1361,11 +1369,13 @@ fun HomeScreen(graph: AppGraph, navigator: Navigator) {
         val stageDrawn = !com.snacks.player.tv.PerfSwitches.diagNoStage
         if (keepBehind) {
             if (stageDrawn) Box(Modifier.placedOnlyIf(homeShown)) { Backdrop(base, if (com.snacks.player.tv.PerfSwitches.art5) hero else stageModel) }
+            if (homeShown && stageDrawn) StagePreview(graph, stageModel)
             if (!com.snacks.player.tv.PerfSwitches.noFoot && !com.snacks.player.tv.PerfSwitches.diagNoSpot) {
                 Box(Modifier.placedOnlyIf(homeShown)) { Footlight(spot, shown = railFocused && homeShown) }
             }
         } else {
             if (homeShown && stageDrawn) Backdrop(base, if (com.snacks.player.tv.PerfSwitches.art5) hero else stageModel)
+            if (homeShown && stageDrawn) StagePreview(graph, stageModel)
             if (homeShown && !com.snacks.player.tv.PerfSwitches.noFoot && !com.snacks.player.tv.PerfSwitches.diagNoSpot) Footlight(spot, shown = railFocused)
         }
         // (Timing builds, `nounderlay`:) the stage covers the screen while Home's own tab shows and no screen fade runs.
@@ -2188,7 +2198,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStageField(tone
 }
 
 /** The stage's live scrims: its floor tone up from the bottom, its deep tone across from the right, the night under the bar. */
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStageScrims(floor: Color, deep: Color) {
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStageScrims(floor: Color, deep: Color) {
     fun stops(color: Color, list: List<Pair<Float, Float>>) = list.map { (at, a) -> at to color.copy(alpha = a) }.toTypedArray()
     drawRect(Brush.verticalGradient(*stops(floor, StageScrims.FLOOR)))
     drawRect(Brush.horizontalGradient(*stops(deep, StageScrims.DEEP)))

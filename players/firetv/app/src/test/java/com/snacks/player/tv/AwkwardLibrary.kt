@@ -341,11 +341,18 @@ class AwkwardLibrary(
 
     private fun extraShow(id: Int) = show.copy(id = id, title = "Show $id")
 
+    /** Every card but Continue watching's carries a server-made preview clip (as /home sends them when previews are on). */
+    @Volatile var previews = false
+
+    private fun withPreviews(rows: List<HomeRow>): List<HomeRow> = if (!previews) rows else rows.map { row ->
+        if (row.kind == "continue") row else row.copy(items = row.items.map { it.copy(previewUrl = "/api/media/v1/previews/clip0000000000${it.id}.mp4") })
+    }
+
     fun home(): MockResponse = json(
         HomePage.serializer(),
         HomePage(
             featured = listOf(dune, long, show, emptyShow, zero, film(1003).copy(artwork = Artwork())),
-            rows = listOf(
+            rows = withPreviews(listOf(
                 HomeRow("continue", "Continue Watching", "continue", continueWatching(homes.getAndIncrement())),
             ) + (0 until rowsAbove).map { HomeRow("added$it", "Added $it", "posters", (1100 + it * 10 until 1110 + it * 10).map { id -> film(id) }) } + listOf(
                 HomeRow("empty", "Nothing Here", "posters", emptyList()),
@@ -356,7 +363,7 @@ class AwkwardLibrary(
                 HomeRow("dup", "Twice", "posters", listOf(film(1004), film(1004))),
                 HomeRow("dup", "Twice Again", "posters", listOf(film(1005))),
                 HomeRow("odd", "", "unknown-kind", listOf(Item(id = 9999, type = "movie", title = ""))),
-            ),
+            )),
         ),
     )
 

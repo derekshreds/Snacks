@@ -223,6 +223,34 @@ public sealed class PlayerAuthApiTests
     }
 
     [Fact]
+    public async Task A_pin_profile_tells_players_how_long_its_pin_is_and_a_pin_from_before_is_learnt_at_its_next_unlock()
+    {
+        await using var h = await AccountsHarness.StartAsync();
+        await h.EnableAdminAuthAsync();
+        var kid = (await h.CreatePlayerAsync("kid", new { pin = "246810" }))["id"]!.GetValue<int>();
+        (await h.LoginAsync("kid")).Body["user"]!["pinLength"]!.GetValue<int>().Should().Be(6, "the pad unlocks at its sixth digit");
+
+        // A PIN set before the length was kept: no length until it unlocks once.
+        await using (var db = await Db(h))
+            await db.PlayerUsers.Where(u => u.Id == kid).ExecuteUpdateAsync(set => set.SetProperty(u => u.PinLength, (int?)null));
+        var again = await h.LoginAsync("kid");
+        again.Body["user"]!["pinLength"].Should().BeNull("unknown: the player keeps its Unlock key");
+        var unlocked = await h.SendAsync(HttpMethod.Post, "auth/token", body: new { refreshToken = again.RefreshToken, pin = "246810" });
+        unlocked.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await AccountsHarness.JsonAsync(unlocked))["user"]!["pinLength"]!.GetValue<int>().Should().Be(6, "learnt from the PIN just checked");
+        await using (var db = await Db(h))
+            (await db.PlayerUsers.SingleAsync(u => u.Id == kid)).PinLength.Should().Be(6);
+
+        // A new PIN brings its own length; no PIN, no length.
+        (await h.AdminAsync(HttpMethod.Put, $"/api/media-server/players/{kid}/pin", new { pin = "1357" })).IsSuccessStatusCode.Should().BeTrue();
+        (await h.LoginAsync("kid")).Body["user"]!["pinLength"]!.GetValue<int>().Should().Be(4);
+        (await h.AdminAsync(HttpMethod.Delete, $"/api/media-server/players/{kid}/pin")).IsSuccessStatusCode.Should().BeTrue();
+        var open = (await h.LoginAsync("kid")).Body["user"]!;
+        open["hasPin"]!.GetValue<bool>().Should().BeFalse();
+        open["pinLength"].Should().BeNull();
+    }
+
+    [Fact]
     public async Task The_refresh_token_is_checked_before_any_pin_hashing_and_wrong_pins_back_off()
     {
         await using var h = await AccountsHarness.StartAsync();
@@ -334,16 +362,16 @@ public sealed class PlayerAuthApiTests
         var two = (await h.LoginAsync("two")).AccessToken!;
 
         var defaults = await AccountsHarness.JsonAsync(await h.SendAsync(HttpMethod.Get, "me/preferences", one));
-        defaults.ToJsonString().Should().Be("""{"audioLanguage":null,"subtitleLanguage":null,"subtitleMode":"foreign","autoplayNext":true}""");
+        defaults.ToJsonString().Should().Be("""{"audioLanguage":null,"subtitleLanguage":null,"subtitleMode":"foreign","subtitleType":"regular","autoplayNext":true}""");
 
-        var saved = await h.SendAsync(HttpMethod.Put, "me/preferences", one, new { audioLanguage = "jpn", subtitleLanguage = "eng", subtitleMode = "always", autoplayNext = false });
+        var saved = await h.SendAsync(HttpMethod.Put, "me/preferences", one, new { audioLanguage = "jpn", subtitleLanguage = "eng", subtitleMode = "always", subtitleType = "SDH", autoplayNext = false });
         saved.StatusCode.Should().Be(HttpStatusCode.OK);
         var partial = await AccountsHarness.JsonAsync(await h.SendAsync(HttpMethod.Put, "me/preferences", one, new { subtitleLanguage = (string?)null }));
-        partial.ToJsonString().Should().Be("""{"audioLanguage":"jpn","subtitleLanguage":null,"subtitleMode":"always","autoplayNext":false}""");
+        partial.ToJsonString().Should().Be("""{"audioLanguage":"jpn","subtitleLanguage":null,"subtitleMode":"always","subtitleType":"sdh","autoplayNext":false}""");
 
-        var invalid = await h.SendAsync(HttpMethod.Put, "me/preferences", one, new { subtitleMode = "loud", audioLanguage = "japanese" });
+        var invalid = await h.SendAsync(HttpMethod.Put, "me/preferences", one, new { subtitleMode = "loud", audioLanguage = "japanese", subtitleType = "huge" });
         invalid.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        (await AccountsHarness.JsonAsync(invalid))["message"]!.GetValue<string>().Should().Contain("subtitleMode").And.Contain("audioLanguage");
+        (await AccountsHarness.JsonAsync(invalid))["message"]!.GetValue<string>().Should().Contain("subtitleMode").And.Contain("audioLanguage").And.Contain("subtitleType");
 
         (await AccountsHarness.JsonAsync(await h.SendAsync(HttpMethod.Get, "me/preferences", one)))["audioLanguage"]!.GetValue<string>().Should().Be("jpn");
         (await AccountsHarness.JsonAsync(await h.SendAsync(HttpMethod.Get, "me/preferences", two)))["audioLanguage"].Should().BeNull("preferences are per profile");

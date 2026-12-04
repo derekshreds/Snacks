@@ -23,6 +23,12 @@ public static partial class PlayerCredentialRules
     /// <summary> PINs: 4–8 digits. </summary>
     public const string PinPattern = "^[0-9]{4,8}$";
 
+    /// <summary> Shortest PIN (<see cref="PinPattern"/>). </summary>
+    public const int MinPinLength = 4;
+
+    /// <summary> Longest PIN (<see cref="PinPattern"/>). </summary>
+    public const int MaxPinLength = 8;
+
     /// <summary> Longest display name (column length). </summary>
     public const int DisplayNameMaxLength = 64;
 

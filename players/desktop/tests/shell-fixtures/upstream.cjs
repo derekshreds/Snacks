@@ -15,7 +15,7 @@ const API = '/api/media/v1/';
 const USERS = {
   1: { id: 1, username: 'alice', displayName: 'Alice', hasPin: false, restricted: false, avatar: { color: '#d9a25b', initials: 'A' } },
   10: { id: 10, username: 'family', displayName: 'Parent', hasPin: false, restricted: false, avatar: { color: '#3b82f6', initials: 'P' } },
-  11: { id: 11, username: 'kid', displayName: 'Kid', hasPin: true, restricted: true, avatar: { color: '#22c55e', initials: 'K' } },
+  11: { id: 11, username: 'kid', displayName: 'Kid', hasPin: true, pinLength: 4, restricted: true, avatar: { color: '#22c55e', initials: 'K' } },
 };
 const LOGINS = {
   alice: { password: 'alice-password', userId: 1, household: null },

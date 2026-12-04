@@ -64,6 +64,73 @@ public sealed class SubtitleRulesTests
         SubtitleDefaults.Choose(tracks, audio, subtitleLanguage, "eng", mode).Should().Be(expected);
     }
 
+    [Theory]
+    [InlineData("regular", "always",  "eng", "e3")]   // regular first
+    [InlineData("sdh",     "always",  "eng", "e4")]   // SDH first
+    [InlineData("forced",  "always",  "eng", "e5")]   // forced first
+    [InlineData("sdh",     "foreign", "fre", "e4")]   // foreign audio: a full track, SDH first
+    [InlineData("forced",  "foreign", "fre", "e5")]
+    [InlineData("sdh",     "foreign", "eng", "e5")]   // own language: still only the forced track
+    [InlineData(null,      "always",  "eng", "e3")]   // no preference: regular
+    [InlineData("loud",    "always",  "eng", "e3")]   // unknown: regular
+    public void The_preferred_type_is_picked_first_in_the_wanted_language(string? type, string mode, string audio, string expected)
+    {
+        var tracks = new List<StoredSubtitleStream>
+        {
+            new() { Id = "e3", Source = "embedded", Index = 3, Codec = "subrip", Language = "eng" },
+            new() { Id = "e4", Source = "embedded", Index = 4, Codec = "subrip", Language = "en", HearingImpaired = true },
+            new() { Id = "e5", Source = "embedded", Index = 5, Codec = "ass", Language = "eng", Forced = true },
+            new() { Id = "e7", Source = "embedded", Index = 7, Codec = "subrip", Language = "fre", HearingImpaired = true },
+        };
+        SubtitleDefaults.Choose(tracks, audio, "eng", null, mode, type: type).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("sdh",     "e3")]   // no SDH in English: regular, then forced
+    [InlineData("forced",  "e3")]   // no forced in English: regular first
+    [InlineData("regular", "e3")]
+    public void A_missing_type_falls_back_through_the_others_in_the_wanted_language(string type, string expected)
+    {
+        var tracks = new List<StoredSubtitleStream>
+        {
+            new() { Id = "e3", Source = "embedded", Index = 3, Codec = "subrip", Language = "eng" },
+            new() { Id = "e8", Source = "embedded", Index = 8, Codec = "subrip", Language = "fre", HearingImpaired = true },
+            new() { Id = "e9", Source = "embedded", Index = 9, Codec = "subrip", Language = "fre", Forced = true },
+        };
+        SubtitleDefaults.Choose(tracks, "jpn", "eng", null, "always", type: type).Should().Be(expected, "the wanted language before any other");
+        var onlyForced = new List<StoredSubtitleStream> { new() { Id = "e5", Source = "embedded", Index = 5, Codec = "subrip", Language = "eng", Forced = true } };
+        SubtitleDefaults.Choose(onlyForced, "jpn", "eng", null, "always", type: type).Should().Be("e5", "the last kind left in the wanted language");
+    }
+
+    [Theory]
+    [InlineData("forced")]
+    [InlineData("always")]
+    [InlineData("foreign")]
+    public void A_wanted_language_without_a_track_means_none_never_another_language(string mode)
+    {
+        // Japanese audio, English wanted; the file has only Japanese and French tracks (a forced Japanese one among them).
+        var tracks = new List<StoredSubtitleStream>
+        {
+            new() { Id = "j1", Source = "embedded", Index = 1, Codec = "subrip", Language = "jpn" },
+            new() { Id = "j2", Source = "embedded", Index = 2, Codec = "subrip", Language = "jpn", Forced = true, Default = true },
+            new() { Id = "f3", Source = "embedded", Index = 3, Codec = "subrip", Language = "fre", Default = true },
+        };
+        foreach (var type in new[] { "regular", "sdh", "forced" })
+            SubtitleDefaults.Choose(tracks, "jpn", "eng", null, mode, type: type).Should().BeNull($"{mode}, {type}: no English track");
+    }
+
+    [Fact]
+    public void With_no_language_set_the_audio_s_language_is_the_only_one_never_the_file_s_default_in_another()
+    {
+        var tracks = new List<StoredSubtitleStream>
+        {
+            new() { Id = "f3", Source = "embedded", Index = 3, Codec = "subrip", Language = "fre", Default = true },
+            new() { Id = "e4", Source = "embedded", Index = 4, Codec = "subrip", Language = "eng" },
+        };
+        SubtitleDefaults.Choose(tracks, "eng", null, null, "always").Should().Be("e4", "English audio plays: English");
+        SubtitleDefaults.Choose(tracks, "jpn", null, null, "always").Should().BeNull("Japanese audio, no Japanese track: none, not the French default");
+    }
+
     [Fact]
     public void Image_tracks_are_never_a_default_in_A5a()
     {

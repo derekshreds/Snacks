@@ -160,20 +160,16 @@ export function safeColor(color, fallback = '#6a2bd9') {
 
 // ---- Title logos: never upscaled on a 4K screen -----------------------------------------------------
 
-/** A logo drawn under this share of its box at 1:1 device px reads as a mistake: the display-type title shows. */
-export const LOGO_MIN_SHARE = 0.6;
 
 /**
- * Where a title logo of `fileW`×`fileH` real pixels is drawn in a box of `boxW`×`boxH` CSS px at `dpr`: contained,
- * never wider than its file at 1:1 device px. Returns { width, height } in CSS px, or null when the largest
- * crisp drawing would fill less than LOGO_MIN_SHARE of the contained width (show the title as text instead).
- * Home's decision panel and the detail header share this rule.
+ * Where a title logo of `fileW`×`fileH` real pixels is drawn in a box of `boxW`×`boxH` CSS px: contained, at the box's
+ * size whatever the file's (as on the TV: a title that has a logo always shows it, a small file drawn a little soft rather
+ * than replaced by text). Returns { width, height } in CSS px, or null only without sizes. `dpr` is accepted for the
+ * callers' sake. Home's decision panel and the detail header share this rule.
  */
 export function logoFit({ boxW, boxH, fileW, fileH, dpr = 1 }) {
   if (!(fileW > 0 && fileH > 0 && boxW > 0 && boxH > 0)) return null;
   const aspect = fileW / fileH;
-  const containW = Math.min(boxW, boxH * aspect);
-  const width = Math.min(containW, fileW / (dpr || 1));
-  if (width < containW * LOGO_MIN_SHARE) return null;
+  const width = Math.min(boxW, boxH * aspect);
   return { width: Math.round(width), height: Math.round(width / aspect) };
 }

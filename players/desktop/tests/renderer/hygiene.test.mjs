@@ -165,7 +165,7 @@ test('the player\'s controller rules are decided in player/controller-model.js a
   // The carried choice goes into the next title's create.
   assert.match(body('playNext({ auto = false } = {}) {'), /const detail = carrying\(this\.#carry\) \? this\.#nextDetail\(next\.id\) : null;/);
   assert.match(body('#startTitle(request, item, released = null, { detail = null, playingLanguage = null } = {}) {'), /const carried = detail \? this\.#carried\(request, read, playingLanguage\) : request; this\.#request = carried; this\.#create\(carried, gen\);/);
-  assert.match(body('#carried(request, detail, playingLanguage) {'), /const created = carriedCreate\(\{ request, carry: this\.#carry, detail, playingLanguage \}\);.*return created\.request;/);
+  assert.match(body('#carried(request, detail, playingLanguage) {'), /const created = carriedCreate\(\{ request, carry: this\.#carry, detail, playingLanguage, readLanguage: this\.#readLanguage\(\) \}\);.*return created\.request;/);
 });
 
 test('Home freezes the whole stage — picture and "Previously" strip — while hidden, blurred or under the player, and the thaw swaps both without a fade', () => {

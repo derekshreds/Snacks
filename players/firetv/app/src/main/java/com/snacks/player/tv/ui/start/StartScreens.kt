@@ -272,7 +272,7 @@ class ProfilesViewModel(private val graph: AppGraph) : ViewModel() {
     fun pick(user: User, cancel: Boolean = false) {
         if (_state.value.busyId != null) return
         if (user.hasPin) {
-            _state.update { it.copy(pinFor = user, pad = PinPadModel(), error = null) }
+            _state.update { it.copy(pinFor = user, pad = PinPadModel(length = user.pinLength), error = null) }
             return
         }
         _state.update { it.copy(busyId = user.id, error = null, cancelling = cancel) }
@@ -281,7 +281,7 @@ class ProfilesViewModel(private val graph: AppGraph) : ViewModel() {
                 graph.auth.activate(user.id, null)
             } catch (error: ApiException) {
                 if (error.code == "pin_required") {
-                    _state.update { it.copy(pinFor = user.copy(hasPin = true), pad = PinPadModel()) }
+                    _state.update { it.copy(pinFor = user.copy(hasPin = true), pad = PinPadModel(length = user.pinLength)) }
                 } else {
                     _state.update { it.copy(error = error.message) }
                 }
@@ -294,7 +294,13 @@ class ProfilesViewModel(private val graph: AppGraph) : ViewModel() {
         }
     }
 
-    fun press(digit: Char) = _state.update { it.copy(pad = it.pad.press(digit, System.currentTimeMillis())) }
+    /** A digit in; the last digit of a PIN of known length submits it at once (one try per whole PIN). */
+    fun press(digit: Char) {
+        val before = _state.value.pad
+        _state.update { it.copy(pad = it.pad.press(digit, System.currentTimeMillis())) }
+        val after = _state.value.pad
+        if (after != before && after.complete) submit()
+    }
     fun erase() = _state.update { it.copy(pad = it.pad.erase()) }
     fun tick() = _state.update { it.copy(pad = it.pad.tick(System.currentTimeMillis())) }
     fun closePin() = _state.update { it.copy(pinFor = null, pad = PinPadModel()) }
@@ -310,6 +316,15 @@ class ProfilesViewModel(private val graph: AppGraph) : ViewModel() {
                 graph.auth.activate(user.id, pin)
             } catch (error: ApiException) {
                 _state.update { it.copy(pad = it.pad.failed(error.code, error.message, error.retryAfterSeconds, System.currentTimeMillis())) }
+                // A miss at a known length: the PIN may have changed length since the list was read. Read it again; a new
+                // length is the pad's from the next try.
+                if (current.pad.knownLength != null && (error.code == "pin_invalid" || error.code == "pin_required")) {
+                    graph.auth.refreshProfiles()
+                    val fresh = graph.auth.state.value.profiles.firstOrNull { it.id == user.id }
+                    if (fresh != null && fresh.pinLength != user.pinLength) {
+                        _state.update { now -> if (now.pinFor?.id == user.id) now.copy(pinFor = fresh, pad = now.pad.copy(length = fresh.pinLength)) else now }
+                    }
+                }
             }
         }
     }
@@ -415,11 +430,9 @@ private fun PickerBody(graph: AppGraph, vm: ProfilesViewModel, state: ProfilesVi
                     // The name: title-sm semibold, text-2 at rest and white when current (onboarding.css:224, 297-299).
                     CutText(user.name, style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.65.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = if (lit) Palette.Text else Palette.Text2, maxLines = 1, textAlign = TextAlign.Center)
                     // The meta line (onboarding.css:300-308): a lock and PIN for a PIN profile, a Restricted badge for a
-                    // profile with content limits.
+                    // profile with content limits. (No "Watching now": the picker only shows with nothing playing on this TV,
+                    // so it would never be true here.)
                     Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (user.id == auth.previous?.id) {
-                            Text("Watching now", style = MaterialTheme.typography.labelMedium.copy(fontSize = 9.35.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = Palette.Text2)
-                        }
                         if (user.hasPin) {
                             LockGlyph(Palette.Text2)
                             Spacer(Modifier.width(4.dp))
@@ -434,7 +447,7 @@ private fun PickerBody(graph: AppGraph, vm: ProfilesViewModel, state: ProfilesVi
                                 color = Palette.Text2,
                             )
                         }
-                        if (!user.hasPin && !user.restricted && user.id != auth.previous?.id) Text(" ", style = MaterialTheme.typography.labelMedium)
+                        if (!user.hasPin && !user.restricted) Text(" ", style = MaterialTheme.typography.labelMedium)
                     }
                     if (state.busyId == user.id) Spinner(Modifier.padding(top = 6.dp), size = 22.dp)
                 }
@@ -507,6 +520,7 @@ private fun ServerGlyph(color: Color) {
     }
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun PinPad(user: User, pad: PinPadModel, vm: ProfilesViewModel) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -559,7 +573,7 @@ private fun PinPad(user: User, pad: PinPadModel, vm: ProfilesViewModel) {
             Text("Enter your PIN", style = MaterialTheme.typography.bodyMedium, color = Palette.Text2)
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.height(10.dp)) {
-                val shown = maxOf(PinPadModel.MIN, pad.digits.length)
+                val shown = pad.knownLength ?: maxOf(PinPadModel.MIN, pad.digits.length)
                 repeat(shown) { i ->
                     val filled = i < pad.digits.length
                     Box(
@@ -580,38 +594,45 @@ private fun PinPad(user: User, pad: PinPadModel, vm: ProfilesViewModel) {
                 color = if (pad.message.isNotEmpty()) Palette.Danger else Palette.Text3,
             )
             Spacer(Modifier.height(14.dp))
-            val rows = listOf("123", "456", "789", "<0>")
+            // A PIN of known length unlocks by itself: no →, ⌫ on the right of 0 and the left place empty.
+            val rows = listOf("123", "456", "789", if (pad.knownLength != null) "_0<" else "<0>")
             rows.forEachIndexed { r, keys ->
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(bottom = 9.dp)) {
                     keys.forEachIndexed { c, key ->
-                        val label = when (key) { '<' -> "⌫"; '>' -> "→"; else -> key.toString() }
-                        val action: () -> Unit = when (key) {
-                            '<' -> vm::erase
-                            '>' -> vm::submit
-                            else -> { { vm.press(key) } }
-                        }
-                        // Keys (components.css:1404-1430): a .12 platter with a hairline ring; ⌫ quiet (no platter, text-2);
-                        // → the primary (a brighter .22 platter); the current key takes the white platter, dark label.
-                        val rest = when (key) { '<' -> Color.Transparent; '>' -> Color(0x38FFFFFF); else -> Color(0x1FFFFFFF) }
-                        // Keys never rest smaller, rise or cast a shadow: only the white platter fades in.
-                        FocusSurface(
-                            onClick = action,
-                            shape = CircleShape,
-                            restScale = 1f,
-                            lift = false,
-                            look = "key",
-                            container = rest,
-                            focusedContainer = Palette.Platter,
-                            focusedContent = Palette.OnPlatter,
-                            modifier = Modifier.size(48.dp).initialFocus(r == 0 && c == 0)
-                                .then(if (key == '<') Modifier else Modifier.border(0.5.dp, Palette.Hairline, CircleShape)),
-                        ) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                val ink = androidx.tv.material3.LocalContentColor.current
-                                when (key) {
-                                    '<' -> com.snacks.player.tv.ui.SnacksIcon("backspace", if (ink == Palette.Text) Palette.Text2 else ink, 14.dp)
-                                    '>' -> com.snacks.player.tv.ui.SnacksIcon("arrow-right", ink, 14.dp)
-                                    else -> Text(label, style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.3.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, fontFeatureSettings = "tnum"), color = ink)
+                        if (key == '_') {
+                            Box(Modifier.size(48.dp))
+                        } else {
+                            val label = when (key) { '<' -> "⌫"; '>' -> "→"; else -> key.toString() }
+                            val action: () -> Unit = when (key) {
+                                '<' -> vm::erase
+                                '>' -> vm::submit
+                                else -> { { vm.press(key) } }
+                            }
+                            // Keys (components.css:1404-1430): a .12 platter with a hairline ring; ⌫ quiet (no platter, text-2);
+                            // → the primary (a brighter .22 platter); the current key takes the white platter, dark label.
+                            val rest = when (key) { '<' -> Color.Transparent; '>' -> Color(0x38FFFFFF); else -> Color(0x1FFFFFFF) }
+                            // Keys never rest smaller, rise or cast a shadow: only the white platter fades in.
+                            FocusSurface(
+                                onClick = action,
+                                shape = CircleShape,
+                                restScale = 1f,
+                                lift = false,
+                                look = "key",
+                                container = rest,
+                                focusedContainer = Palette.Platter,
+                                focusedContent = Palette.OnPlatter,
+                                modifier = Modifier.size(48.dp).initialFocus(r == 0 && c == 0)
+                                    // (Nothing left of 0: Left from 0 goes nowhere, never up to 7.)
+                                    .then(if (key == '0' && pad.knownLength != null) Modifier.focusProperties { left = androidx.compose.ui.focus.FocusRequester.Cancel } else Modifier)
+                                    .then(if (key == '<') Modifier else Modifier.border(0.5.dp, Palette.Hairline, CircleShape)),
+                            ) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    val ink = androidx.tv.material3.LocalContentColor.current
+                                    when (key) {
+                                        '<' -> com.snacks.player.tv.ui.SnacksIcon("backspace", if (ink == Palette.Text) Palette.Text2 else ink, 14.dp)
+                                        '>' -> com.snacks.player.tv.ui.SnacksIcon("arrow-right", ink, 14.dp)
+                                        else -> Text(label, style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.3.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, fontFeatureSettings = "tnum"), color = ink)
+                                    }
                                 }
                             }
                         }

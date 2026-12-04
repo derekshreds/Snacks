@@ -4,9 +4,12 @@
 // One highlight, always: the engine owns html-wide `data-current` (+ `data-current-source`) and keeps it on
 // at most one element. Every focus look in the CSS keys on [data-current] — never :hover or :focus-visible.
 //   keyboard / remote (html[data-input="keyboard"|"remote"]): the DOM-focused element is current.
-//   pointer: the hovered focusable is current (DOM focus follows with preventScroll, so the next arrow
-//   continues from the pointer); over no focusable, nothing is. The first arrow after pointer use reveals the
-//   caret without moving; Enter / Space reveal it and activate it in the same press when it is on screen.
+//   pointer (a real move, a press or the wheel): the hovered focusable is current; over no focusable, nothing is.
+//   Hover lights, it never moves the keyboard's caret (DOM focus stays where the keys, a click or the app put it —
+//   only inside a menu or list, role=menu / listbox, is the hovered row also the selection the arrows go on from).
+//   Hover never scrolls anything (focusElement follow: false). The first arrow after pointer use reveals the caret
+//   without moving; Enter / Space reveal it and activate it in the same press when it is on screen and the pointer
+//   lights nothing else (else that press only shows it).
 // Moves (core/move-scheduler.js decides when; this module decides where, with core/focus-model.js):
 //   inside a zone by index; leaving a zone by its explicit override (data-focus-up|down|left|right =
 //   "<zone-key>"|"none"), else beam-first (no diagonal jumps); entering a zone at its memory →
@@ -1203,9 +1206,11 @@ function nudge(element, direction) {
 // ---- Focusing (API) ------------------------------------------------------------------------------
 
 /** Focuses without the browser's own scroll, then reveals by the engine's rules. */
-export function focusElement(element, { reveal = true, source = 'program' } = {}) {
+export function focusElement(element, { reveal = true, source = 'program', follow = true } = {}) {
   if (!element) return false;
-  const plan = reveal ? planReveal(element, { entering: true }) : null;
+  // follow: false — the pointer's hover: nothing scrolls, not even the item's own row track (the row must not slide
+  // under the pointer; a click, the wheel and the keys move things).
+  const plan = reveal && follow ? planReveal(element, { entering: true }) : null;
   pendingSource = source;
   try {
     element.focus({ preventScroll: true });
@@ -1216,7 +1221,7 @@ export function focusElement(element, { reveal = true, source = 'program' } = {}
   remember(element);
   if (modality() !== 'pointer' || source === 'pointer') setCurrent(element, { source });
   if (plan) applyReveal(plan);
-  else trackOf(element)?.reveal(trackOf(element).indexOf(element), { instant: true });
+  else if (follow) trackOf(element)?.reveal(trackOf(element).indexOf(element), { instant: true });
   return true;
 }
 
@@ -1313,7 +1318,10 @@ export function setNavigating(value) {
 export function revealCaret(key = 'Enter') {
   const active = doc().activeElement;
   const hidden = navigable(active) && current !== active && !isEditable(active) && !active.hasAttribute('data-stage-subject');
-  const plan = caretKeyPlan({ key, hidden, onScreen: hidden && isVisible(active) && visibleShare(active) >= 0.5 });
+  // The pointer lights another item: the press only shows the caret (activating an item nobody sees lit would start
+  // the wrong thing); the next press activates it.
+  const elsewhere = hidden && current?.dataset.currentSource === 'pointer';
+  const plan = caretKeyPlan({ key, hidden, onScreen: hidden && !elsewhere && isVisible(active) && visibleShare(active) >= 0.5 });
   if (!plan.reveal) return false;
   setCurrent(active, { source: 'key' });
   if (plan.consume) applyReveal(planReveal(active, { entering: true }));
@@ -1476,6 +1484,9 @@ export function installFocusEngine({ win = globalThis.window } = {}) {
 
   win.addEventListener('keydown', (event) => {
     const key = event.key;
+    // Typing in a text field is not navigating: a space, or the caret moved by Left / Right, keeps the pointer's look (a
+    // search typed with the mouse in hand never switches the app to the keyboard's).
+    if (isEditable(event.target) && (key === ' ' || key === 'ArrowLeft' || key === 'ArrowRight')) return;
     if (key.startsWith('Arrow') || key === 'Tab' || key === 'Enter' || key === ' ' || key === 'Escape') {
       setModality(isTvMode() ? 'remote' : 'keyboard');
       keyPointer = lastPointer;
@@ -1495,6 +1506,15 @@ export function installFocusEngine({ win = globalThis.window } = {}) {
   win.addEventListener('pointerdown', (event) => {
     if (!isTvMode()) setModality('pointer');
     pointerBlurAt = event.target?.closest?.(FOCUSABLE) ? -1 : performance.now();
+  }, { passive: true, capture: true });
+  // The wheel (a mouse's or a trackpad's) is pointer use too: the keyboard look — the key's item lit, its row or grid
+  // dimmed around it — gives way at once, so a page scrolled away from that item never stays dimmed. What is under the
+  // pointer becomes current (Home's rail keeps its own subject: it runs hover itself). Ctrl + wheel (zoom) is not use.
+  win.addEventListener('wheel', (event) => {
+    if (isTvMode() || event.ctrlKey || modality() === 'pointer') return;
+    keyPointer = null;
+    setModality('pointer');
+    hover(event.target);
   }, { passive: true, capture: true });
   win.document.addEventListener('pointerleave', () => {
     if (modality() === 'pointer' && current?.dataset.currentSource === 'pointer') setCurrent(null);
@@ -1579,7 +1599,12 @@ export function installFocusEngine({ win = globalThis.window } = {}) {
   tvWatch.observe(root, { attributes: true, attributeFilter: ['data-tv'] });
 }
 
-/** Pointer over an element: it becomes current; DOM focus follows (not into or out of a text field). */
+/**
+ * Pointer over an element: it becomes current. The keyboard's caret stays where it is — the next arrow is read from
+ * there (its first press shows it), so hovering the top bar and pressing a key never sends the keys up there and back.
+ * Inside a menu or list (role=menu / listbox) the hovered row is the selection: DOM focus follows (not into or out of a
+ * text field).
+ */
 function hover(target) {
   // Items under [data-focus-hover="intent"] (the Home rail) run their own hover intent and set current
   // themselves (a fast sweep must change nothing): the engine leaves current alone over them.
@@ -1594,6 +1619,7 @@ function hover(target) {
   setCurrent(element, { source: 'pointer' });
   const track = trackOf(element);
   if (track) track.anchorAt(track.indexOf(element));
+  if (!element.closest('[role="menu"], [role="listbox"]')) return;
   const active = doc().activeElement;
   if (active && active !== element && isEditable(active)) return;
   pendingSource = 'pointer';

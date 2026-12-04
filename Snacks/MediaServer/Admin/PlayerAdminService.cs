@@ -166,7 +166,11 @@ public sealed class PlayerAdminService
         {
             if (slot == null) return Busy();
             user.PasswordHash = _hasher.HashPassword(draft.Password!);
-            if (draft.Pin != null) user.PinHash = _hasher.HashPin(draft.Pin);
+            if (draft.Pin != null)
+            {
+                user.PinHash   = _hasher.HashPin(draft.Pin);
+                user.PinLength = draft.Pin.Length;
+            }
         }
 
         using (await _lock.EnterAsync(cancellationToken))
@@ -338,7 +342,7 @@ public sealed class PlayerAdminService
             if (slot == null) return Busy();
             hash = _hasher.HashPin(pin!);
         }
-        return await MutateAsync(id, revokeDevices: false, (user, _) => { user.PinHash = hash; return Task.CompletedTask; }, cancellationToken,
+        return await MutateAsync(id, revokeDevices: false, (user, _) => { user.PinHash = hash; user.PinLength = pin!.Length; return Task.CompletedTask; }, cancellationToken,
                                  PlayerCredentialCause.Access);
     }
 
@@ -346,7 +350,7 @@ public sealed class PlayerAdminService
     /// <param name="id"> Profile id. </param>
     /// <param name="cancellationToken"> Cancellation. </param>
     public Task<PlayerOutcome<PlayerAdminDetail>> ClearPinAsync(int id, CancellationToken cancellationToken)
-        => MutateAsync(id, revokeDevices: false, (user, _) => { user.PinHash = null; return Task.CompletedTask; }, cancellationToken,
+        => MutateAsync(id, revokeDevices: false, (user, _) => { user.PinHash = null; user.PinLength = null; return Task.CompletedTask; }, cancellationToken,
                        PlayerCredentialCause.Access);
 
     /******************************************************************
@@ -566,6 +570,7 @@ public sealed class PlayerAdminService
         AllowUnrated       = user.AllowUnrated,
         AllLibraries       = user.AllLibraries,
         PinHash            = user.PinHash,
+        PinLength          = user.PinLength,
     };
 
     private static IReadOnlyList<PlayerRatingOption> Ladder(string country, RatingSystem system)

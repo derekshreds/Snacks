@@ -6,7 +6,8 @@ namespace Snacks.MediaServer.Playback.Subtitles;
 /// <summary>
 ///     The server's default subtitle choice for a new session (<c>subtitleId: null</c>), from the profile's
 ///     preferences (<c>/me/preferences</c>: <c>subtitleLanguage</c>, else <c>audioLanguage</c>; <c>subtitleMode</c>
-///     <c>foreign</c> | <c>always</c> | <c>forced</c> | <c>never</c>) and the language of the audio track that plays.
+///     <c>foreign</c> | <c>always</c> | <c>forced</c> | <c>never</c>; <c>subtitleType</c> <c>regular</c> | <c>sdh</c> |
+///     <c>forced</c>) and the language of the audio track that plays.
 ///     Pure. Image tracks (PGS) are candidates only when the caller can burn them in (<c>burnable</c>); a text
 ///     track wins a tie over an image one (it plays without a transcode).
 /// </summary>
@@ -20,18 +21,26 @@ public static class SubtitleDefaults
     /// <param name="mode"> <c>subtitleMode</c> preference (unknown values behave like <c>foreign</c>). </param>
     /// <param name="allowImageBased"> Whether every image track may be chosen (shorthand for a <paramref name="burnable"/> that accepts all). </param>
     /// <param name="burnable"> Which image tracks may be chosen: those the server can burn in; null = none (unless <paramref name="allowImageBased"/>). </param>
+    /// <param name="type">
+    ///     <c>subtitleType</c> preference: the kind of track picked first when a full track is shown — <c>regular</c> (the
+    ///     default), <c>sdh</c> or <c>forced</c> — then the other kinds in the same language (regular, SDH, forced, in that
+    ///     order). Unknown values behave like <c>regular</c>.
+    /// </param>
     /// <remarks>
     ///     <list type="bullet">
     ///         <item><c>never</c>: none.</item>
-    ///         <item><c>always</c>: a full track in the wanted language (else the track flagged default).</item>
+    ///         <item><c>always</c>: a full track in the wanted language (no language wanted: the audio's).</item>
     ///         <item><c>foreign</c> (default): when the audio is not in the wanted language, a full track in the wanted
     ///               language; otherwise only a forced track (translations of foreign-language parts).</item>
-    ///         <item><c>forced</c>: only a forced track in the wanted (else the audio's) language.</item>
+    ///         <item><c>forced</c>: only a forced track in the wanted language (the audio's when no language is wanted).</item>
     ///     </list>
-    ///     Ties: text before image, then tracks flagged default, then not hearing-impaired, then listing order.
+    ///     A full track is picked by <paramref name="type"/>: the preferred kind in the wanted language, else the other kinds
+    ///     in that language. A wanted language that has no track means none: never another language in its place.
+    ///     Ties: text before image, then tracks flagged default, then listing order.
     /// </remarks>
     public static string? Choose(IReadOnlyList<StoredSubtitleStream> tracks, string? audioLanguage, string? preferredSubtitleLanguage,
-                                 string? preferredAudioLanguage, string? mode, bool allowImageBased = false, Func<StoredSubtitleStream, bool>? burnable = null)
+                                 string? preferredAudioLanguage, string? mode, bool allowImageBased = false, Func<StoredSubtitleStream, bool>? burnable = null,
+                                 string? type = null)
     {
         ArgumentNullException.ThrowIfNull(tracks);
         var candidates = tracks.Where(t => t.ImageBased ? allowImageBased || burnable?.Invoke(t) == true : VttService.IsConvertible(t)).ToList();
@@ -42,16 +51,41 @@ public static class SubtitleDefaults
         switch (mode)
         {
             case "always":
-                return Best(candidates, wanted, forced: false)?.Id
-                    ?? (wanted == null ? candidates.Where(t => t.Default && !t.Forced).Select(t => t.Id).FirstOrDefault() : null)
-                    ?? Best(candidates, wanted, forced: true)?.Id;
+                // No language set ("Same as audio", "Original language"): the language of the audio that plays — never the
+                // file's default track in some other language.
+                return Full(candidates, wanted ?? audio, type)?.Id;
             case "forced":
-                return Best(candidates, wanted ?? audio, forced: true)?.Id ?? (wanted != null && audio != null ? Best(candidates, audio, forced: true)?.Id : null);
+                // Only in the language the viewer reads (the audio's only when they named none): never a foreign one.
+                return Best(candidates, wanted ?? audio, forced: true)?.Id;
             default: // "foreign"
                 if (wanted != null && audio != null && audio != wanted)
-                    return Best(candidates, wanted, forced: false)?.Id ?? Best(candidates, wanted, forced: true)?.Id;
+                    return Full(candidates, wanted, type)?.Id;
                 return Best(candidates, wanted ?? audio, forced: true)?.Id;
         }
+    }
+
+    /// <summary> A track of the kinds in the preferred <paramref name="type"/>'s order, all in <paramref name="language"/>. </summary>
+    private static StoredSubtitleStream? Full(List<StoredSubtitleStream> tracks, string? language, string? type)
+    {
+        if (language == null) return null;
+        Func<StoredSubtitleStream, bool> regular = t => !t.Forced && !t.HearingImpaired;
+        Func<StoredSubtitleStream, bool> sdh = t => !t.Forced && t.HearingImpaired;
+        Func<StoredSubtitleStream, bool> forced = t => t.Forced;
+        var kinds = type switch
+        {
+            "sdh"    => new[] { sdh, regular, forced },
+            "forced" => new[] { forced, regular, sdh },
+            _        => new[] { regular, sdh, forced },
+        };
+        foreach (var kind in kinds)
+        {
+            var pick = tracks.Where(t => kind(t) && Language(t.Language) == language)
+                             .OrderBy(t => t.ImageBased)
+                             .ThenByDescending(t => t.Default)
+                             .FirstOrDefault();
+            if (pick != null) return pick;
+        }
+        return null;
     }
 
     private static StoredSubtitleStream? Best(List<StoredSubtitleStream> tracks, string? language, bool forced)

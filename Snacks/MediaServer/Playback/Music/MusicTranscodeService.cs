@@ -71,6 +71,9 @@ public sealed class MusicTranscodeService
     private readonly PlaybackEngine          _engine;
     private readonly PlaybackLeaseRegistry   _leases;
     private readonly MusicTranscodeOptions   _options;
+
+    /// <summary> The AAC transcode's bitrate (bits/s). </summary>
+    public int AacBitrate => _options.AacBitrate;
     private readonly ILogger<MusicTranscodeService> _logger;
     private readonly IPlaybackBinaries       _binaries;
     private readonly SemaphoreSlim           _slots;

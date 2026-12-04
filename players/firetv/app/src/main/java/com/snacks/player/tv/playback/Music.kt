@@ -68,7 +68,13 @@ class MusicController(
     private val serverBase: () -> String?,
     private val token: () -> String?,
     private val scope: CoroutineScope,
+    /** The TV's virtual surround switched off while music plays (SurroundBypass). */
+    private val surround: SurroundBypass = SurroundBypass.forDevice(context),
 ) {
+    init {
+        surround.recover()
+    }
+
     data class State(
         val queue: List<Item> = emptyList(),
         val index: Int = -1,
@@ -104,6 +110,16 @@ class MusicController(
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) = refresh()
+
+        // Music asked to play (not paused, not held by another app's sound, not ended): the TV's virtual surround off;
+        // put back once the music has stopped sounding.
+        override fun onEvents(player: Player, events: Player.Events) {
+            surround.follow(
+                player.playWhenReady &&
+                    player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
+                    (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING),
+            )
+        }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) queueEnded()
@@ -222,6 +238,7 @@ class MusicController(
 
     /** Stops and forgets the queue (a video starting, a sign-out). */
     fun stop() {
+        surround.follow(false)
         ticker?.cancel()
         ticker = null
         session?.release()

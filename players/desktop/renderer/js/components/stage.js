@@ -376,7 +376,7 @@ export function createStage({ art, dip, video, geometry, onPreviewEnd = () => {}
    * Takes the poster away (a fade when asked and it is up or rising). Cheap when it is already away: this runs on every
    * key. A poster still rising fades from where its rise is (read from its timing: no style flush), never from 1.
    */
-  function hidePoster({ fade = false } = {}) {
+  function hidePoster({ fade = false, duration = previewFade('out') } = {}) {
     const up = posterShown;
     const rising = posterFade;
     posterFade = null;
@@ -385,7 +385,7 @@ export function createStage({ art, dip, video, geometry, onPreviewEnd = () => {}
     const timed = rising?.effect?.getComputedTiming?.().progress;
     const progress = up ? 1 : timed ?? (rising?.playState === 'finished' ? 1 : 0);
     rising?.cancel();
-    const out = fade && !reducedMotion() ? fadeOutFrom(progress) : null;
+    const out = fade && !reducedMotion() ? fadeOutFrom(progress, { duration }) : null;
     if (out) posterFade = poster.animate([{ opacity: out.from }, { opacity: 0 }], { duration: out.ms, easing: EASE_IN_OUT });
     poster.style.opacity = '0';
   }
@@ -502,13 +502,15 @@ export function createStage({ art, dip, video, geometry, onPreviewEnd = () => {}
       return true;
     },
     /**
-     * Any input, hidden, blur, player open, route change: fade 160 ms, then pause + release the decoder. `curtain`: the
-     * clip ended by itself (or reached its limit), so it fades to the title's still over 600 ms.
+     * A key, hidden, blur, player open, route change: fade 160 ms, then pause + release the decoder. `ease`: the pointer
+     * stopped it — 300 ms, with the stage's own eased return. `curtain`: it ended by itself (its end, its limit, an
+     * error, a stall), so the clip and its poster fade to the title's still over 600 ms — never a cut.
      */
-    stop({ instant = false, keepPoster = false, curtain = false } = {}) {
+    stop({ instant = false, keepPoster = false, curtain = false, ease = false } = {}) {
       const current = preview;
+      const kind = curtain ? 'curtain' : ease ? 'return' : 'out';
       if (!keepPoster) {
-        hidePoster({ fade: !instant && Boolean(current) });
+        hidePoster({ fade: !instant && Boolean(current), duration: previewFade(kind) });
         if (!current) posterFor = null;
       }
       if (!current) return;
@@ -530,8 +532,8 @@ export function createStage({ art, dip, video, geometry, onPreviewEnd = () => {}
         releaseVideo();
         return;
       }
-      const out = fadeOutFrom(handover ? progress : 1, { duration: previewFade(curtain ? 'curtain' : 'out') });
-      const fade = video.animate([{ opacity: out?.from ?? 1 }, { opacity: 0 }], { duration: out?.ms ?? previewFade('out'), easing: EASE_IN_OUT });
+      const out = fadeOutFrom(handover ? progress : 1, { duration: previewFade(kind) });
+      const fade = video.animate([{ opacity: out?.from ?? 1 }, { opacity: 0 }], { duration: out?.ms ?? previewFade(kind), easing: EASE_IN_OUT });
       video.style.opacity = '0';
       fade.finished.catch(() => {}).then(() => {
         if (!preview) releaseVideo();

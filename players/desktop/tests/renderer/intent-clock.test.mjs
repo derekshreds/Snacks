@@ -157,6 +157,17 @@ test('pointer: consider 120 ms after intent, settle 1000, taste after 1500 of a 
   assert.equal(h.beats.find((b) => b.beat === 'taste').at - 1000, 1000 + 1500);
 });
 
+test('pointer: once the preview plays, the pointer moving over its title leaves it playing', () => {
+  const h = harness();
+  h.clock.change({ id: 'p', source: 'pointer', preview: true });
+  h.advance(2000);
+  assert.ok(h.names().includes('taste'));
+  h.clock.poke(); // a hand on the mouse: a small move over the same tile
+  h.advance(5000);
+  assert.ok(!h.names().includes('interrupt'), `${h.names()}`);
+  assert.equal(h.names().filter((name) => name === 'taste').length, 1, 'it is not started again either');
+});
+
 test('freeze (hidden / blurred / player open) holds every beat; thaw resumes the remainder', () => {
   const h = harness();
   h.press('a');

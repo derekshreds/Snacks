@@ -88,6 +88,7 @@ public static class MediaPlaybackRegistration
         services.AddHostedService(sp => sp.GetRequiredService<PlaybackSessionManager>());
         services.TryAddSingleton<MusicTranscodeOptions>();
         services.TryAddSingleton<MusicTranscodeService>();
+        services.TryAddSingleton<MusicListeningTracker>();
         services.AddMediaExtras();
         return services;
     }

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  createPinState, press, erase, canSubmit, submitted, failed, tick, keyStates, lockSeconds, isLocked, PIN_MIN, PIN_MAX, PIN_MESSAGES,
+  createPinState, press, erase, canSubmit, complete, submitted, failed, tick, keyStates, lockSeconds, isLocked, PIN_MIN, PIN_MAX, PIN_MESSAGES,
 } from '../../renderer/js/components/pin-pad-model.js';
 
 const T = 1_000_000;
@@ -67,4 +67,37 @@ test('a lockout locks the pad, counts down in whole seconds and comes back by it
   assert.equal(open.message, '');
   assert.equal(lockSeconds(open, T + 30_000), 0);
   assert.equal(keyStates(open, T + 30_000).digit.dim, false);
+});
+
+test('a PIN of known length takes that many digits and is complete at its last one', () => {
+  const six = typed('1234567', createPinState({ length: 6 }));
+  assert.equal(six.digits, '123456', 'no digit past its length');
+  assert.equal(complete(six), true);
+  assert.equal(canSubmit(six, T), true);
+  assert.equal(keyStates(six, T).digit.dim, true, 'digits dim once the PIN is whole');
+  const short = typed('12345', createPinState({ length: 6 }));
+  assert.equal(complete(short), false);
+  assert.equal(canSubmit(short, T), false, 'never submitted short of its length');
+  assert.equal(failed(submitted(six), { code: 'pin_invalid' }, T).length, 6, 'a miss keeps the length');
+});
+
+test('without a trusted length the pad keeps its explicit Unlock', () => {
+  for (const length of [null, undefined, 3, 9, 4.5, '6']) {
+    const state = typed('1234', createPinState({ length }));
+    assert.equal(state.length, null);
+    assert.equal(complete(state), false);
+    assert.equal(canSubmit(state, T), true);
+  }
+});
+
+test('two misses in a row at a known length give the pad back its Unlock (the PIN may have changed length)', () => {
+  const miss = (state) => failed(submitted(typed('1234', state)), { code: 'pin_invalid' }, T);
+  const once = miss(createPinState({ length: 4 }));
+  assert.equal(once.length, 4, 'one typo: still unlocks at the last digit');
+  const twice = miss(once);
+  assert.equal(twice.length, null);
+  const six = typed('123456', twice);
+  assert.equal(six.digits, '123456', 'any 4–8 digits again');
+  assert.equal(complete(six), false);
+  assert.equal(canSubmit(six, T), true, 'Unlock sends them');
 });

@@ -4,12 +4,11 @@
 // its box when empty, so nothing in the panel jumps between titles.
 //
 // Beats (driven by views/home.js through the IntentClock):
-//   glance(model)    in the key's frame: title (text, or a logo already decoded), facts, reason, progress and the
-//                    action labels swap; new text rises 4 px and goes 0.6 → 1 in 140 ms (no fade-out first);
-//                    overview and people blank within 90 ms (the stale-field rule: nothing of the previous title
-//                    stays under the new name)
-//   consider(model)  overview and people fade in (stagger 0 / 40 ms); the logo crossfades in once if it decodes
-//                    within 300 ms (never upscaled past its served width, else the display-type title stays)
+//   glance(model)    in the key's frame: title (text, or a logo already decoded), facts, reason, progress, the premise,
+//                    the people and the action labels swap together; new text rises 4 px and goes 0.6 → 1 in 140 ms
+//                    (no fade-out first; nothing of the previous title stays under the new name)
+//   consider(model)  words the card did not carry fade in; the logo crossfades in once it decodes, however late,
+//                    while its title is still shown (at most one file px per CSS px: core/images.js logoFit)
 //   quiet(on)        travel: every slot fades out within 90 ms and stays empty (the words live at the tile)
 //   stepBack(on)     Taste: people → 0, overview → 0.85, actions → 0.6 (and back, eased or at once)
 // The actions are one row zone ("home-actions", entry = Play/Resume) rendered with lit and bound to the item the
@@ -23,7 +22,6 @@ import { icon } from './icons.js';
 const EASE_OUT = 'cubic-bezier(0.22, 1, 0.36, 1)';
 const T_TEXT_IN = 140;
 const T_LATE_IN = 200;
-const LOGO_WAIT_MS = 300;
 const STEP_RETURN_MS = 320; // home.css: the return from Taste takes 300 ms
 
 const logoCache = new Map(); // url → { image, ready }
@@ -181,6 +179,24 @@ export function createPanel(host, { geometry }) {
     return true;
   }
 
+  /**
+   * The premise and the people of `model`. A slot whose words change rises with the rest of the title's words
+   * (`animate`: a new title) or fades in from empty (late words); words that did not change are left alone.
+   */
+  function fillLower(model, { animate }) {
+    const lines = g.overview.lines;
+    overview.style.setProperty('--lines', String(Math.max(1, lines)));
+    for (const [element, text] of [[overview, lines ? model.overview ?? '' : ''], [people, g.people.shown ? model.people ?? '' : '']]) {
+      const was = element.textContent;
+      const state = text ? 'in' : 'out';
+      if (was !== text) element.textContent = text;
+      if (element.dataset.state !== state) element.dataset.state = state;
+      if (!animate || !text || was === text || reducedMotion()) continue;
+      if (was) rise(element);
+      else element.animate([{ opacity: 0 }, { opacity: 1 }], { duration: T_LATE_IN, easing: EASE_OUT });
+    }
+  }
+
   function hideLogo() {
     for (const element of logos) element.style.opacity = '0';
     delete title.dataset.logo;
@@ -308,36 +324,25 @@ export function createPanel(host, { geometry }) {
           return tick;
         }));
       }
-      // Overview / people: blank now (within 90 ms); Consider fills them.
-      if (changed) {
-        overview.dataset.state = 'out';
-        people.dataset.state = 'out';
-      }
+      // Overview / people: the new title's, with its name, on the same rise (the card carries them): never the previous
+      // title's words under the new name, never a blank that fills in later.
+      fillLower(model, { animate: changed });
       renderActions(model);
     },
 
-    /** Consider: the premise and the people fade in; the logo comes in once if it decodes in time. */
+    /** Consider: words the card did not carry (an older server's /items/{id}) come in; the logo comes in once it
+     *  decodes. Words already shown stay as they are (a refresh of the same title moves nothing). */
     consider(model, { isCurrent = () => true } = {}) {
       if (model.id !== shownId) return;
-      const lines = g.overview.lines;
-      overview.textContent = lines ? model.overview ?? '' : '';
-      overview.style.setProperty('--lines', String(Math.max(1, lines)));
-      people.textContent = g.people.shown ? model.people ?? '' : '';
-      overview.dataset.state = overview.textContent ? 'in' : 'out';
-      people.dataset.state = people.textContent ? 'in' : 'out';
-      if (!reducedMotion()) {
-        if (overview.textContent) overview.animate([{ opacity: 0 }, { opacity: 1 }], { duration: T_LATE_IN, easing: EASE_OUT });
-        if (people.textContent) people.animate([{ opacity: 0 }, { opacity: 1 }], { duration: T_LATE_IN, delay: 40, easing: EASE_OUT, fill: 'backwards' });
-      }
+      fillLower(model, { animate: true });
       renderActions(model);
       const url = logoUrlFor(model.logoPath);
       if (!url || url === logoUrl) return;
       const entry = decodedLogo(url);
-      const started = performance.now();
       entry.ready.then((ok) => {
-        if (!ok || !isCurrent() || model.id !== shownId) return;
-        if (performance.now() - started > LOGO_WAIT_MS && !entry.image.complete) return;
-        if (performance.now() - started > LOGO_WAIT_MS) return; // too late for this dwell: the text stays
+        if (!ok || !isCurrent() || model.id !== shownId || logoUrl === url) return;
+        // However late it decodes, the logo replaces the display-type title while its title is still the one shown (a
+        // title that has a logo always shows it); the crossfade is the same either way.
         showLogo(entry.image, url, { animate: true });
       });
     },

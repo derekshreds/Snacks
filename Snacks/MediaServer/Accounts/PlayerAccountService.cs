@@ -347,6 +347,14 @@ public sealed class PlayerAccountService
                     currentDevice.LastSeenAt = now;
                     currentDevice.ExpiresAt  = now + _options.RefreshTokenLifetime;
                 }
+                // A PIN set before its length was kept: the PIN just typed is it, so the next pad unlocks at its last digit.
+                // (Only while the hash is still the one checked; the profile's version is untouched: nothing it grants changes.)
+                if (renewing == null && target.PinHash != null && target.PinLength == null && body.Pin is { } typedPin && PlayerCredentialRules.IsValidPin(typedPin))
+                {
+                    var learnt = await db.PlayerUsers.Where(row => row.Id == target.Id && row.PinHash == target.PinHash && row.PinLength == null)
+                                         .ExecuteUpdateAsync(set => set.SetProperty(row => row.PinLength, typedPin.Length), cancellationToken);
+                    if (learnt > 0) target.PinLength = typedPin.Length;
+                }
                 await db.SaveChangesAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
 
