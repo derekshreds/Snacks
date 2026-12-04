@@ -10,7 +10,7 @@ REM Builds run in the buildx builder "snacks-builder" (set SNACKS_BUILDX_BUILDER
 REM a docker-container builder as multi-platform builds need, created on first use. Step 2 reuses
 REM Step 1's cache, so it only uploads. Mirrors build-and-export.sh.
 
-set VERSION=3.0.0
+set VERSION=3.1.0
 set PLATFORMS=linux/amd64,linux/arm64
 if "%SNACKS_BUILDX_BUILDER%"=="" (set BUILDER=snacks-builder) else (set BUILDER=%SNACKS_BUILDX_BUILDER%)
 set TAGS=--tag derekshreds/snacks-docker:latest --tag derekshreds/snacks-docker:%VERSION% --tag derekshreds/snacksweb:latest --tag derekshreds/snacksweb:%VERSION%

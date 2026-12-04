@@ -23,9 +23,7 @@ if (!electronMajor)
 const edits = [
     {
         file: 'electron-app/package.json',
-        update: text => text.replace(
-            /("name":\s*"snacks",\s*\n\s*"version":\s*")[^"]+/,
-            `$1${version}`)
+        update: text => text.replace(/^  "version": "[^"]+"/m, `  "version": "${version}"`)
     },
     {
         file: 'electron-app/package-lock.json',

@@ -9,7 +9,7 @@ public sealed class AppVersionTests
     [Fact]
     public void RuntimeVersion_ComesFromProjectAssemblyMetadata()
     {
-        AppVersion.Current.Should().Be("3.0.0");
+        AppVersion.Current.Should().Be("3.1.0");
         ClusterDiscoveryService.ClusterVersion.Should().Be(AppVersion.Current);
     }
 }
