@@ -177,8 +177,21 @@ const nullableInteger = id => {
     return Number.isFinite(parsed) ? parsed : null;
 };
 const nullableText = id => value(id).trim() || null;
-const guid = () => globalThis.crypto?.randomUUID?.()
-    ?? `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}-4000-8000-${Math.random().toString(16).slice(2)}`;
+// The server binds these ids as System.Guid, which only reads the 8-4-4-4-12
+// form. crypto.randomUUID exists only in secure contexts (HTTPS or localhost);
+// over plain HTTP on a LAN address only getRandomValues is there, so the same
+// RFC 4122 version-4 GUID is built from it (or from Math.random where there is
+// no Web Crypto at all, as in Node before 19 running the build-time checks).
+const guid = () => {
+    if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID();
+    const bytes = new Uint8Array(16);
+    if (typeof globalThis.crypto?.getRandomValues === 'function') globalThis.crypto.getRandomValues(bytes);
+    else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+};
 const readKey = (object, name, fallback) => {
     if (!object) return fallback;
     if (object[name] !== undefined) return object[name];

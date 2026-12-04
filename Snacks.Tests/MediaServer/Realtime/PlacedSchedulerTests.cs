@@ -290,10 +290,12 @@ public sealed class PlacedSchedulerTests : IDisposable
         var info = Snacks.MediaServer.Playback.Fmp4.Fmp4InitParser.Parse(SmallInit);
         (await remote.Primary.WriteInitAsync(SmallInit, info, CancellationToken.None)).Should().Be(InitWriteOutcome.Incompatible,
             "a 64×36 Baseline init under a 640×360 High rung's key would be served to every session asking for it");
-        remote.Finish(ChunkOutcome.Failure("init refused", 1) with { RetryElsewhere = true });
-
+        // The node leaves and this host may encode before the failure is reported: the scheduler places the retry as soon as it
+        // hears of it, on the thread pool, so a change made after it could come too late and the retry would go to the node again.
         cluster.Nodes.Remove("node-a");
         cluster.LocalEnabled = true;
+        remote.Finish(ChunkOutcome.Failure("init refused", 1) with { RetryElsewhere = true });
+
         var local = await fake.NextAsync();
         local.Work.Placement!.Remote.Should().BeFalse();
         (await local.Primary.WriteInitAsync(SmallInit, info, CancellationToken.None)).Should().NotBe(InitWriteOutcome.Incompatible,
