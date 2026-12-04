@@ -71,6 +71,8 @@ data class User(
     val username: String = "",
     val displayName: String = "",
     val hasPin: Boolean = false,
+    /** The PIN's length when the server knows it (the pad unlocks as its last digit goes in), else null. */
+    val pinLength: Int? = null,
     val restricted: Boolean = false,
     val avatar: Avatar = Avatar(),
 ) {
@@ -232,6 +234,8 @@ data class Item(
     val tagline: String? = null,
     val releaseDate: String? = null,
     val evidenceFrom: String? = null,
+    /** A Home card's server-made preview clip (`/api/media/v1/previews/….mp4`), when it has one. */
+    val previewUrl: String? = null,
     val playTarget: PlayTarget? = null,
     val nextEpisode: EpisodeRef? = null,
     val seasonCount: Int? = null,
@@ -405,6 +409,8 @@ data class Preferences(
     val audioLanguage: String? = null,
     val subtitleLanguage: String? = null,
     val subtitleMode: String = "foreign",
+    /** Which kind of subtitle track is picked first: regular, sdh or forced (the others in the language stand in). */
+    val subtitleType: String = "regular",
     val autoplayNext: Boolean = true,
 )
 

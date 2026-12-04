@@ -325,7 +325,10 @@ class PlayerViewModel(
             val profile = withContext(Dispatchers.Default) { DeviceProfileBuilder.build(CapabilityProbe.capabilities(app)) }
             // Debug builds log the device profile (codecs and limits only: nothing secret) to check what the TV reports.
             if (BuildConfig.DEBUG) Log.i("SnacksProfile", SnacksJson.encodeToString(DeviceProfileWire.serializer(), profile))
-            autoplayNext = runCatching { graph.media.preferences().autoplayNext }.getOrDefault(true)
+            val preferences = runCatching { graph.media.preferences() }.getOrNull()
+            autoplayNext = preferences?.autoplayNext ?: true
+            // The language the viewer reads subtitles in (a carried "off" keeps forced subtitles only in it).
+            val readLanguage = preferences?.subtitleLanguage ?: preferences?.audioLanguage
             val plain = CreateSessionRequest(itemId = request.itemId, startPositionSeconds = request.startSeconds, quality = SettingsOptions.sessionQuality(graph.settings.value), profile = profile)
             // The viewer's track choice carried from the title before (track-carry.js): with one version, its ids go into
             // the create (the server picks the method once); with several, the player switches after it (matchOnSession).
@@ -338,6 +341,7 @@ class PlayerViewModel(
                     version.audio.map { com.snacks.player.tv.playback.TrackCarry.AudioTrack(it.index, it.language, it.channels, it.codec, it.default) },
                     version.subtitles.map { com.snacks.player.tv.playback.TrackCarry.SubtitleTrack(it.id, it.language, title = it.title, forced = it.forced, imageBased = it.imageBased, default = it.default) },
                     request.playingLanguage,
+                    readLanguage,
                 )
             } else {
                 null
@@ -357,6 +361,7 @@ class PlayerViewModel(
                     created.audioTracks.map { com.snacks.player.tv.playback.TrackCarry.AudioTrack(it.index, it.language, it.channels, it.codec, selected = it.selected) },
                     created.subtitleTracks.map { com.snacks.player.tv.playback.TrackCarry.SubtitleTrack(it.id, it.language, label = it.label, forced = it.forced, imageBased = it.imageBased, selected = it.selected) },
                     request.playingLanguage,
+                    readLanguage,
                 )
             } else {
                 null

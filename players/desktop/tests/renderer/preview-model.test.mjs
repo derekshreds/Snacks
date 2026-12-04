@@ -11,6 +11,7 @@ test('preview fades: rise 600, handover 250 (a dissolve, not a cut), curtain 600
   assert.ok(previewFade('handover') >= 200 && previewFade('handover') <= 300, 'the handover takes 200–300 ms');
   assert.equal(previewFade('in'), 600);
   assert.equal(previewFade('out'), 160);
+  assert.equal(previewFade('return'), 300, 'a pointer stop fades with the stage\'s eased return');
   assert.equal(previewFade('curtain'), 600, 'the clip fades to the decoded still');
   assert.throws(() => previewFade('nope'), RangeError);
 });

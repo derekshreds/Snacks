@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Music keeps streaming while the TV shows something else (ExoPlayer's network wake lock). -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Music switches the TV's virtual surround (an output-mix effect) off while it plays (SurroundBypass). -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <uses-feature
         android:name="android.software.leanback"

@@ -52,6 +52,13 @@ class TrackCarryTest {
     }
 
     @Test
+    fun offKeepsAForcedTrackOnlyInTheLanguageTheViewerReads() {
+        assertEquals("reads Spanish: its forced track", "s9", TrackCarry.matchSubtitle(null, true, subtitles, audioLanguage = "spa", readLanguage = "spa"))
+        assertEquals("reads English: no Spanish forced track", "off", TrackCarry.matchSubtitle(null, true, subtitles, audioLanguage = "spa", readLanguage = "eng"))
+        assertEquals(Ids(2, "off"), TrackCarry.carryTracks(Choice(TrackCarry.Audio("spa", 6, "ac3"), null, off = true), audio, subtitles, readLanguage = "eng"))
+    }
+
+    @Test
     fun offKeepsForcedSubtitlesInTheLanguageOfTheAudioTheNextTitlePlays() {
         assertEquals("s9", TrackCarry.matchSubtitle(null, true, subtitles, audioLanguage = "spa"))
         assertEquals("off", TrackCarry.matchSubtitle(null, true, subtitles, audioLanguage = "eng"))

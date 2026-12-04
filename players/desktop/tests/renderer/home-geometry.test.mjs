@@ -14,15 +14,17 @@ function boxesEven(g) {
 test('desktop 1920×1080 is the reference table', () => {
   const g = homeGeometry({ width: 1920, height: 1080 });
   assert.equal(g.gutter, 96);
-  assert.deepEqual([g.title.y, g.title.w, g.title.h], [168, 560, 160]);
-  assert.equal(g.facts.y, 344);
-  assert.equal(g.reason.y, 378);
-  assert.equal(g.progress.y, 410);
-  assert.equal(g.overview.y, 422);
+  // The table's panel, lowered to sit 36 px (PANEL_GAP) above the rows' heading, as on the TV.
+  assert.deepEqual([g.title.y, g.title.w, g.title.h], [216, 560, 160]);
+  assert.equal(g.facts.y, 392);
+  assert.equal(g.reason.y, 426);
+  assert.equal(g.progress.y, 458);
+  assert.equal(g.overview.y, 470);
   assert.equal(g.overview.lines, 2);
-  assert.equal(g.people.y, 488);
-  assert.equal(g.actions.y, 532);
+  assert.equal(g.people.y, 536);
+  assert.equal(g.actions.y, 580);
   assert.equal(g.rail.y, 664);
+  assert.equal(g.rail.y - (g.actions.y + g.actions.h), 36, 'no empty band between the buttons and the rows');
   assert.deepEqual(g.tiles.posters, { w: 192, h: 288, pitch: 208, top: 704 });
   assert.deepEqual(g.tiles.landscape, { w: 336, h: 190, pitch: 352, top: 704 }, 'landscape 189 rounds to even');
   assert.equal(g.peek.posters, 1016, 'next row heading + 32 px of art under a poster row');
@@ -33,10 +35,11 @@ test('desktop 1920×1080 is the reference table', () => {
 test('desktop 1280×800 is the small reference table', () => {
   const g = homeGeometry({ width: 1280, height: 800 });
   assert.equal(g.gutter, 64);
-  assert.deepEqual([g.title.y, g.title.w, g.title.h], [92, 380, 96]);
-  assert.equal(g.facts.y, 198);
-  assert.equal(g.actions.y, 336);
+  assert.deepEqual([g.title.y, g.title.w, g.title.h], [136, 380, 96]);
+  assert.equal(g.facts.y, 242);
+  assert.equal(g.actions.y, 380);
   assert.equal(g.rail.y, 444);
+  assert.equal(g.rail.y - (g.actions.y + g.actions.h), 24, 'the gap scales with the window (36 px at 1920)');
   assert.equal(g.tiles.posters.top, 476);
   assert.equal(g.tiles.posters.pitch, 162);
   boxesEven(g);
@@ -100,21 +103,52 @@ test('the music dock lifts the rail and the panel by its height', () => {
   assert.equal(base.actions.y - docked.actions.y, 80);
 });
 
-test('short windows drop the overview to one line, then the people line, then the lower panel', () => {
-  const one = homeGeometry({ width: 1920, height: 1000 });
-  assert.equal(one.overview.lines, 1);
-  assert.ok(one.people.shown);
-  assert.ok(one.title.y >= one.topbar + 24);
-  const noPeople = homeGeometry({ width: 1920, height: 940 });
-  assert.equal(noPeople.overview.lines, 1);
-  assert.equal(noPeople.people.shown, false);
-  const minimal = homeGeometry({ width: 1920, height: 820 });
+test('with the music dock up in a short window the title box gives way at its top: never into the top bar', () => {
+  for (const [width, height, dockH] of [[1920, 1080, 160], [1920, 900, 160], [1440, 900, 160], [1470, 880, 96], [1280, 800, 160], [1920, 1080, 0]]) {
+    const g = homeGeometry({ width, height, dockH });
+    const label = `${width}×${height}, dock ${dockH}`;
+    assert.ok(g.title.y >= g.topbar + 24, `${label}: title at ${g.title.y}, top bar ${g.topbar}`);
+    assert.ok(g.title.y + g.title.h <= g.facts.y, `${label}: the title box ends above the facts`);
+    assert.ok(g.title.fs.every((size) => size > 0), label);
+  }
+  const free = homeGeometry({ width: 1920, height: 1080 });
+  const docked = homeGeometry({ width: 1920, height: 1080, dockH: 160 });
+  assert.equal(docked.title.y + docked.title.h, free.title.y + free.title.h - 160 + (docked.facts.y - (free.facts.y - 160)), 'the bottom moves with the facts');
+});
+
+test('short windows keep the premise and the buttons longest: people, title height, second line, buttons, then the premise', () => {
+  const full = homeGeometry({ width: 1920, height: 1080 });
+  assert.equal(full.overview.lines, 2);
+  assert.ok(full.people.shown && full.actions.shown && full.progress.shown);
+  const noPeople = homeGeometry({ width: 1920, height: 920 });
+  assert.equal(noPeople.people.shown, false, 'the people line goes first');
+  assert.equal(noPeople.overview.lines, 2);
+  assert.equal(noPeople.title.h, full.title.h);
+  const smallerTitle = homeGeometry({ width: 1920, height: 880 });
+  assert.ok(smallerTitle.title.h < full.title.h, 'then the title box gives way');
+  assert.equal(smallerTitle.overview.lines, 2, 'the premise keeps both lines');
+  assert.ok(smallerTitle.actions.shown);
+  const oneLine = homeGeometry({ width: 1920, height: 840 });
+  assert.equal(oneLine.overview.lines, 1);
+  assert.ok(oneLine.actions.shown, 'the buttons stay while the premise has one line');
+  const smallest = homeGeometry({ width: 1920, height: 800 });
+  assert.ok(smallest.title.h < oneLine.title.h, 'the title gives way again before the buttons go');
+  assert.ok(smallest.actions.shown);
+  const noButtons = homeGeometry({ width: 1920, height: 780 });
+  assert.equal(noButtons.actions.shown, false);
+  assert.equal(noButtons.overview.lines, 1, 'the premise takes the buttons\' place');
+  assert.ok(noButtons.progress.shown);
+  const minimal = homeGeometry({ width: 1920, height: 720 });
   assert.equal(minimal.actions.shown, false);
   assert.equal(minimal.overview.lines, 0);
-  // Slots never collide: facts below the title box, reason below facts.
-  for (const g of [one, noPeople, minimal]) {
+  assert.equal(minimal.progress.shown, false);
+  // Slots never collide: facts below the title box, reason below facts, the premise ends where the buttons start or would.
+  for (const g of [full, noPeople, smallerTitle, oneLine, smallest, noButtons, minimal]) {
+    assert.ok(g.title.y >= g.topbar + 24, `title at ${g.title.y}`);
     assert.ok(g.facts.y >= g.title.y + g.title.h);
     assert.ok(g.reason.y >= g.facts.y + g.facts.lh - 2);
+    if (g.overview.lines && !g.actions.shown) assert.ok(g.overview.y + g.overview.lines * g.overview.lh <= g.actions.y + g.actions.h + 1);
+    if (g.overview.lines && g.actions.shown) assert.ok(g.overview.y + g.overview.lines * g.overview.lh <= g.actions.y);
   }
 });
 

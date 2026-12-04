@@ -56,8 +56,8 @@ const WHEEL_GAP_MS = 300;
 const NOTCH_MIN_MS = 1000 / 6; // mouse notches: at most 6 rows/s
 const HOP = 24; // px (1920 reference): how far short of its slot a row arrives under a held Up/Down
 const EDGE = 2; // px: a lit tile's bottom is this far inside the window or more (the arriving tile lights from then)
-const LIGHT_OUT_MS = 60; // the light fades out with the departing tile, then comes back on the arriving one
-const LIGHT_IN_MS = 200; // how long the light's fade-in timing (--t-focus-in) is kept after it comes back
+const ROW_CROSS_MS = 250; // a roll: the departing light out and the arriving one in, on one curve (Fire TV's ROW_CROSS_MS)
+const EASE_OUT = 'cubic-bezier(0.22, 1, 0.36, 1)'; // tokens.css --ease-out
 const FRAME_MS = 1000 / 60; // the frame interval assumed before two frames have been seen
 
 // Tile art already shown this session paints at once on a re-mounted Home (no fade per tile on every Back).
@@ -77,7 +77,10 @@ function onArtLoad(event) {
 function onArtError(event) {
   const image = event.currentTarget;
   image.toggleAttribute('data-failed', true);
-  image.closest('.tile-art')?.querySelector('.tile-type')?.removeAttribute('hidden');
+  const art = image.closest('.tile-art');
+  // A logo that will not load: the title's name in its place, over the picture (never the whole-tile type card).
+  if (image.classList.contains('tile-logo-image')) art?.querySelector('.tile-name')?.removeAttribute('hidden');
+  else art?.querySelector('.tile-type')?.removeAttribute('hidden');
   // A picture the server no longer has (a replaced resume frame answers 404): Home reads /home again rather than
   // keeping the failure.
   image.dispatchEvent(new CustomEvent('snacks-art-gone', { bubbles: true }));
@@ -136,12 +139,14 @@ function tileArt(item, kind, g, eager) {
     const original = frame?.width ?? textless?.width ?? sizeOf(item, path);
     const logo = kind === 'continue' ? pickArtwork(item, 'logo')
       : kind === 'spotlight' || (item.type !== 'episode' && path === item.artwork?.backdrop) ? item.artwork?.logo : null;
-    const name = kind === 'continue' && !logo && path ? (item.type === 'episode' ? item.grandparent?.title ?? itemTitle(item) : itemTitle(item)) : null;
+    // Every tile with a picture names its title: by its logo, else in display type (a Spotlight tile without a logo
+    // too); the name waits under a logo and shows if the logo will not load.
+    const name = path ? (item.type === 'episode' ? item.grandparent?.title ?? itemTitle(item) : itemTitle(item)) : null;
     const fraction = kind === 'continue' && inProgress(state) ? progressFraction(state.positionSeconds, playedSeconds(item, state)) : 0;
     const left = kind === 'continue' && inProgress(state) ? compactLeft(playedSeconds(item, state) - state.positionSeconds) : '';
     return html`${image(path, g.tiles.landscape.w, { eager, height: g.tiles.landscape.h, original })}${typeTile(item, Boolean(path))}
       ${logo ? html`<div class="tile-logo">${image(logo, Math.round(g.tiles.landscape.w * 0.5), { eager, className: 'tile-logo-image', original: sizeOf(item, logo) })}</div>` : nothing}
-      ${name ? html`<span class="tile-name">${name}</span>` : nothing}
+      ${name ? html`<span class="tile-name" ?hidden=${Boolean(logo)}>${name}</span>` : nothing}
       ${left ? html`<span class="tile-left">${left}</span>` : nothing}
       ${fraction > 0 ? html`<div class="tile-progress" ${vars({ '--progress': fraction.toFixed(4) })}></div>` : nothing}`;
   }
@@ -163,22 +168,37 @@ export function createRail(host, { geometry, onIntent = () => {}, onWheelRow = (
   rail.className = 'rail';
   rail.dataset.focusRail = '';
   rail.dataset.focusHover = 'intent';
-  const footlight = document.createElement('div');
-  footlight.className = 'footlight';
-  footlight.setAttribute('aria-hidden', 'true');
-  const glows = [0, 1].map(() => {
-    const glow = document.createElement('i');
-    glow.className = 'footlight-glow';
-    footlight.append(glow);
-    return glow;
-  });
-  let glowFront = 0;
+  // Two lights: the lit tile's, and — for a row change — the one leaving with the departing row. They cross on one curve
+  // (ROW_CROSS_MS: the old fades out riding away with its row, the new fades in rising with the arriving tile, already in
+  // that tile's shape and colour), so together they stay as bright as one light: never a blink, never a dip.
+  function makeLight() {
+    const footlight = document.createElement('div');
+    footlight.className = 'footlight';
+    footlight.setAttribute('aria-hidden', 'true');
+    const glows = [0, 1].map(() => {
+      const glow = document.createElement('i');
+      glow.className = 'footlight-glow';
+      footlight.append(glow);
+      return glow;
+    });
+    // The light's y: a wrapper riding the drum's spring during a roll (its x is the footlight's own slide transition).
+    const ride = document.createElement('div');
+    ride.className = 'footlight-ride';
+    ride.append(footlight);
+    return { footlight, glows, glowFront: 0, ride, rider: null, fade: null, fadingIn: false, shown: false, entering: false };
+  }
+  const lights = [makeLight(), makeLight()];
+  let lit = 0; // the lit tile's light
+  lights[0].shown = true;
+  lights[1].ride.style.opacity = '0';
+  const light = () => lights[lit];
   let glowTimer = 0;
   // will-change only while the light animates (a permanent one would keep a layer): set just before a crossfade or a rescale, cleared 300 ms after
   // the longest of them (the 500 ms colour crossfade) ends.
   const GLOW_LINGER_MS = 500 + 300;
   function animateGlows() {
     clearTimeout(glowTimer);
+    const glows = light().glows;
     for (const glow of glows) if (glow.style.willChange !== 'transform, opacity') glow.style.willChange = 'transform, opacity';
     glowTimer = setTimeout(() => {
       for (const glow of glows) glow.style.willChange = '';
@@ -196,17 +216,12 @@ export function createRail(host, { geometry, onIntent = () => {}, onWheelRow = (
   const hints = document.createElement('div');
   hints.className = 'rail-hints';
   hints.setAttribute('aria-hidden', 'true');
-  // The light's y: a wrapper riding the drum's spring during a roll (its x is the footlight's own slide transition).
-  const ride = document.createElement('div');
-  ride.className = 'footlight-ride';
-  ride.append(footlight);
-  rail.append(ride, viewport, label, hints);
+  rail.append(lights[0].ride, lights[1].ride, viewport, label, hints);
   host.append(rail);
   const drum = createTrackDriver(track, { axis: 'y' });
-  const rider = createTrackDriver(ride, { axis: 'y' });
+  for (const entry of lights) entry.rider = createTrackDriver(entry.ride, { axis: 'y' });
   let unlitFrame = 0;
   let unlitRow = null; // the active row carrying data-unlit (the look keys on the row, so a toggle restyles one row)
-  let lightFrame = 0;
   let lightInTimer = 0;
   let deepRow = null; // the active row carrying data-deep (Settle)
   let lightPlace = 0; // the frame that places the light after a subject change
@@ -354,35 +369,77 @@ export function createRail(host, { geometry, onIntent = () => {}, onWheelRow = (
     }
   }
 
+  /** A light's opacity now, from its fade's progress (no style read inside a key). */
+  function levelOf(entry) {
+    if (entry.fade?.playState === 'running') {
+      const progress = entry.fade.effect?.getComputedTiming?.().progress ?? 1;
+      return entry.fadingIn ? progress : 1 - progress;
+    }
+    return entry.shown ? 1 : 0;
+  }
+
+  function fadeLight(entry, on) {
+    const from = levelOf(entry);
+    entry.fade?.cancel();
+    entry.fadingIn = on;
+    entry.shown = on;
+    entry.ride.style.opacity = on ? '1' : '0';
+    entry.fade = entry.ride.animate([{ opacity: from }, { opacity: on ? 1 : 0 }], { duration: ROW_CROSS_MS, easing: EASE_OUT });
+  }
+
   /**
-   * The light during a roll: it rides the departing row's slot while it fades out, then, from `at` ms, comes back on
-   * the arriving row, riding the drum from its analytic state at that moment (identical curve: same τ, position and
-   * velocity), so it lands with the tile.
+   * The light during a roll: the lit tile's light fades out where it is, riding away with the departing row, while the
+   * other comes in on the arriving tile — rising with it on the drum's own curve (same τ, position and velocity) and
+   * already that title's: its place, shape and colour are written at once while it is still invisible (`entering`:
+   * placeLight and the colour that follow in this frame are instant). One curve for both.
    */
-  function rollLight(previousTarget, from, velocity, tau, at) {
-    cancelAnimationFrame(lightFrame);
+  function rollLight(previousTarget, from, velocity, tau) {
     clearTimeout(lightInTimer);
-    rail.removeAttribute('data-light-in');
-    rail.setAttribute('data-light-out', '');
-    rider.set(offsetOf(active) - previousTarget, { tau, from: from - previousTarget, velocity });
-    // Back in the same frame the tile lifts (afterDrum), once its 60 ms fade-out is over. The rider starts from the
-    // drum's analytic state: both animations start on screen a frame after they are written, so they stay together.
-    afterDrum(at, () => {
-      rider.set(0, { tau, from: drum.position - offsetOf(active), velocity: drum.velocity });
-      rail.setAttribute('data-light-in', '');
-      rail.removeAttribute('data-light-out');
-      lightInTimer = setTimeout(() => rail.removeAttribute('data-light-in'), LIGHT_IN_MS);
-    }, (frame) => { lightFrame = frame; }, { notBefore: LIGHT_OUT_MS });
+    const leaving = light();
+    leaving.rider.set(offsetOf(active) - previousTarget, { tau, from: from - previousTarget, velocity });
+    fadeLight(leaving, false);
+    lit = 1 - lit;
+    const entering = light();
+    entering.entering = true;
+    entering.rider.set(0, { tau, from: from - offsetOf(active), velocity });
+    fadeLight(entering, true);
+    lightInTimer = setTimeout(() => { entering.entering = false; }, ROW_CROSS_MS);
+  }
+
+  /** Crossfades the light to a title's colour (`instant`: written at once). */
+  function paintLight({ accent, glow = accent, light: alpha }, { instant: asked = false } = {}) {
+    const entry = light();
+    const instant = asked || entry.entering;
+    const back = entry.glows[1 - entry.glowFront];
+    const front = entry.glows[entry.glowFront];
+    if (front.style.getPropertyValue('--light') === glow) return;
+    if (!instant && !reducedMotion()) animateGlows();
+    back.style.setProperty('--light', glow);
+    back.style.setProperty('--light-a', String(alpha));
+    if (instant || reducedMotion()) {
+      back.dataset.instant = '';
+      front.dataset.instant = '';
+      requestAnimationFrame(() => {
+        delete back.dataset.instant;
+        delete front.dataset.instant;
+      });
+    }
+    back.dataset.on = '';
+    delete front.dataset.on;
+    entry.glowFront = 1 - entry.glowFront;
   }
 
   /** No roll (restore, a held key's hop, reduced motion): the light sits on the active slot at once. */
   function settleLight() {
-    cancelAnimationFrame(lightFrame);
-    lightFrame = 0;
     clearTimeout(lightInTimer);
-    rail.removeAttribute('data-light-out');
-    rail.removeAttribute('data-light-in');
-    rider.set(0, { instant: true });
+    for (const [index, entry] of lights.entries()) {
+      entry.fade?.cancel();
+      entry.fade = null;
+      entry.entering = false;
+      entry.shown = index === lit;
+      entry.ride.style.opacity = entry.shown ? '1' : '0';
+      entry.rider.set(0, { instant: true });
+    }
   }
 
   function rowStates() {
@@ -409,20 +466,27 @@ export function createRail(host, { geometry, onIntent = () => {}, onWheelRow = (
     const kind = rail.dataset.activeKind;
     const spec = g.tiles[kind] ?? g.tiles.posters;
     const x = Math.round(g.gutter + Math.max(0, info.slot) * spec.pitch);
+    placeGutter(info);
+    const { footlight, glows, entering } = light();
     footlight.style.setProperty('--tile-w', `${spec.w}px`);
     footlight.style.setProperty('--tile-h', `${spec.h}px`);
     // The pool: wider than the tile, rising about a poster's height into the stage (a 96×64 gradient scaled up).
     const s = g.scale || 1;
     const sx = ((0.8 * spec.w + 150 * s) / 48).toFixed(3);
     if (footlight.style.getPropertyValue('--glow-sx') !== sx) {
-      if (!instant && !reducedMotion()) animateGlows();
+      if (!instant && !entering && !reducedMotion()) animateGlows();
       footlight.style.setProperty('--glow-sx', sx);
       footlight.style.setProperty('--glow-sy', ((240 * s) / 36).toFixed(3));
     }
-    if (instant || reducedMotion()) footlight.dataset.instant = '';
+    // At once: the light and its pool (their own transitions off for this frame), so a landing never reshapes in view.
+    const still = instant || entering || reducedMotion();
+    if (still) for (const element of [footlight, ...glows]) element.dataset.instant = '';
     footlight.style.transform = `translate3d(${x}px, 0, 0)`;
-    if (instant || reducedMotion()) requestAnimationFrame(() => delete footlight.dataset.instant);
-    // The tiles left of the lane peek into the gutter, quieter (35 %).
+    if (still) requestAnimationFrame(() => { for (const element of [footlight, ...glows]) delete element.dataset.instant; });
+  }
+
+  /** The tiles left of the lane peek into the gutter, quieter (35 %). */
+  function placeGutter(info) {
     const first = Math.round(info.controller.offset / info.pitch);
     const section = subject.closest('.rail-row');
     for (const item of section?.querySelectorAll('.rail-item') ?? []) {
@@ -452,6 +516,7 @@ export function createRail(host, { geometry, onIntent = () => {}, onWheelRow = (
     intentTimer = 0;
     candidate = null;
     if (!tile?.isConnected || tile === subject && tile.hasAttribute('data-current')) return;
+    if (tile.closest('.rail-row') !== track.children[active]) return; // hover never rolls the rows (onPointerMove)
     onIntent(tile);
   }
 
@@ -477,6 +542,9 @@ export function createRail(host, { geometry, onIntent = () => {}, onWheelRow = (
       if (point.y < previous.y && Math.abs(angle) <= AIM_ANGLE) aim = { until: point.t + AIM_MAX_MS, stillTimer: 0 };
     }
     point.tileWasSubject = tile === subject;
+    // Only the active row answers hover: a row peeking above or below never rolls into place under a moving pointer (the
+    // pointer would then be over something else, which would roll it again). A click opens its title; the wheel and the
+    // keys move between rows.
     if (aim) {
       clearTimeout(aim.stillTimer);
       if (point.t >= aim.until) endAim();
@@ -489,7 +557,7 @@ export function createRail(host, { geometry, onIntent = () => {}, onWheelRow = (
         return;
       }
     }
-    if (!tile || !rail.contains(tile)) {
+    if (!tile || !rail.contains(tile) || tile.closest('.rail-row') !== track.children[active]) {
       clearTimeout(intentTimer);
       candidate = null;
       return;
@@ -524,6 +592,11 @@ export function createRail(host, { geometry, onIntent = () => {}, onWheelRow = (
   const wheel = { acc: 0, last: -Infinity, locked: false, lockUntil: 0, peak: 0, decayed: false, trough: Infinity, notchAt: -Infinity, pending: 0, timer: 0 };
 
   function stepRow(direction) {
+    // A hover waiting to commit belongs to the row being left: the wheel's step wins (the rows then move under a still
+    // pointer, which is never a hover).
+    clearTimeout(intentTimer);
+    candidate = null;
+    endAim();
     onWheelRow(direction);
   }
 
@@ -587,7 +660,8 @@ export function createRail(host, { geometry, onIntent = () => {}, onWheelRow = (
   });
   viewport.addEventListener('pointermove', onPointerMove, { passive: true });
   viewport.addEventListener('pointerleave', onPointerLeave, { passive: true });
-  rail.addEventListener('wheel', onWheel, { passive: false });
+  // (The wheel is Home's: home.js listens on the whole stage — over the rows, the title, its buttons or its picture — and
+  // hands it to rail.wheel.)
 
   /** Heading text widths, read in a frame after a render or resize (never inside a key's task). */
   function measureHeadings() {
@@ -663,6 +737,9 @@ export function createRail(host, { geometry, onIntent = () => {}, onWheelRow = (
      * Up/Down, key repeat): the arriving row is placed in the active slot at once, a short HOP px short of it, and
      * settles the rest on the repeat spring while it fades up — so its lit tile is never below the window.
      */
+    /** A wheel event anywhere on Home's stage: vertical deltas step rows (a notch one row, a trackpad swipe one row). */
+    wheel: onWheel,
+
     setActive(index, { instant = false, tau = TAU.rail, hop = false } = {}) {
       const next = Math.max(0, Math.min(rows.length - 1, index));
       if (next === active && !instant) return;
@@ -683,7 +760,7 @@ export function createRail(host, { geometry, onIntent = () => {}, onWheelRow = (
         // Down: the arriving row rises from below the window; Up: it comes from above and is on screen at once.
         const clear = direction > 0 ? clearTime(from, velocity, tau) : 0;
         holdLit(clear);
-        rollLight(previousTarget, from, velocity, tau, clear);
+        rollLight(previousTarget, from, velocity, tau);
       } else {
         drum.set(offsetOf(active), { tau, instant: true });
         holdLit(0);
@@ -745,25 +822,10 @@ export function createRail(host, { geometry, onIntent = () => {}, onWheelRow = (
     },
 
     /** The footlight's colour (crossfade, newest wins; the caller paces it with the colour field). */
-    light({ accent, glow = accent, light: alpha }, { instant = false } = {}) {
-      const back = glows[1 - glowFront];
-      const front = glows[glowFront];
-      if (front.style.getPropertyValue('--light') === glow) return;
-      if (!instant && !reducedMotion()) animateGlows();
-      back.style.setProperty('--light', glow);
-      back.style.setProperty('--light-a', String(alpha));
-      if (instant || reducedMotion()) {
-        back.dataset.instant = '';
-        front.dataset.instant = '';
-        requestAnimationFrame(() => {
-          delete back.dataset.instant;
-          delete front.dataset.instant;
-        });
-      }
-      back.dataset.on = '';
-      delete front.dataset.on;
-      glowFront = 1 - glowFront;
+    light(colours, { instant = false } = {}) {
+      paintLight(colours, { instant });
     },
+
 
     /** Re-places the light and the gutter peek after the track moved some other way (wheel, paging, restore). */
     relight(options) {
@@ -834,7 +896,6 @@ export function createRail(host, { geometry, onIntent = () => {}, onWheelRow = (
 
     destroy() {
       cancelAnimationFrame(unlitFrame);
-      cancelAnimationFrame(lightFrame);
       cancelAnimationFrame(lightPlace);
       clearTimeout(lightInTimer);
       clearTimeout(glowTimer);
@@ -844,7 +905,10 @@ export function createRail(host, { geometry, onIntent = () => {}, onWheelRow = (
       for (const controller of tracks.values()) controller.destroy();
       tracks.clear();
       drum.cancel();
-      rider.cancel();
+      for (const entry of lights) {
+        entry.rider.cancel();
+        entry.fade?.cancel();
+      }
     },
   };
 }

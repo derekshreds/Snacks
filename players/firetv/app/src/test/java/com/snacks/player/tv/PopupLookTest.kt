@@ -374,6 +374,77 @@ class PopupLookTest {
         shot("pin-pad-2")
     }
 
+    /**
+     * A PIN whose length the server sends unlocks as its last digit goes in: the pad has no → key, and four digits send the
+     * PIN without another press (a PIN of unknown length keeps the → key: exitOverThePickerAndThePinPad's pin-pad-1).
+     * (SNACKS_POPUP_SHOTS: pin-pad-known-length.)
+     */
+    @Test
+    fun aPinOfKnownLengthUnlocksAtItsLastDigit() {
+        launch(household = true)
+        val fake = fake!!
+        fake.users = listOf(FakeSnacks.user(1, "adult", "Household Adult", pin = false), FakeSnacks.user(2, "kid", "Household Kid", pin = true, pinLength = 4))
+        runBlocking { shown.value!!.auth.refreshProfiles() }
+        repeat(10) { network(); settle(48) }
+        key(AndroidKeyEvent.KEYCODE_DPAD_RIGHT)
+        key(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
+        settle(500)
+        assertTrue("the PIN pad", compose.onAllNodes(androidx.compose.ui.test.hasText("Enter your PIN"), useUnmergedTree = true).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty())
+        shot("pin-pad-known-length")
+        val sent = fake.seen.count { it.path.startsWith("/api/media/v1/auth/token") }
+        // With the remote: Select on 1, Right + Select on 2 and 3 (focus starts on 1).
+        key(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
+        repeat(2) { key(AndroidKeyEvent.KEYCODE_DPAD_RIGHT); key(AndroidKeyEvent.KEYCODE_DPAD_CENTER) }
+        repeat(5) { network(); settle(48) }
+        assertEquals("three digits send nothing", sent, fake.seen.count { it.path.startsWith("/api/media/v1/auth/token") })
+        // The last row is [ (empty) 0 ⌫ ]: Down from 8 lands on 0, Left from 0 stays there (never up to 7), Right is ⌫.
+        key(AndroidKeyEvent.KEYCODE_DPAD_LEFT)
+        repeat(2) { key(AndroidKeyEvent.KEYCODE_DPAD_DOWN) }
+        assertEquals("on 8", "8", focusedText())
+        key(AndroidKeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals("Down from 8: 0", "0", focusedText())
+        key(AndroidKeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals("Left from 0: nothing there, 0 stays", "0", focusedText())
+        key(AndroidKeyEvent.KEYCODE_DPAD_RIGHT)
+        assertTrue("Right from 0: ⌫ (${focusedText()})", focusedText() !in listOf("0", "9", "nothing"))
+        key(AndroidKeyEvent.KEYCODE_DPAD_LEFT)
+        // To 4: Up (8), Up (5), Left (4), Select.
+        repeat(2) { key(AndroidKeyEvent.KEYCODE_DPAD_UP) }
+        key(AndroidKeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals("on 4", "4", focusedText())
+        key(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
+        repeat(20) { network(); settle(48) }
+        val tokens = fake.seen.filter { it.path.startsWith("/api/media/v1/auth/token") }.drop(sent)
+        assertEquals("the fourth digit sends the PIN once (${tokens.map { it.body }})", 1, tokens.size)
+        assertTrue("with the PIN typed", tokens.single().body.contains("\"pin\":\"1234\""))
+        assertEquals("Kid is in", 2, shown.value!!.auth.state.value.active?.id)
+    }
+
+    /**
+     * Previews on Home are opt-in: off (the default), however long one rests on a title with a clip, no clip is asked for;
+     * on (Settings › Interface), resting on such a title asks for its clip after the dwell, and a key lets it go (the
+     * player released: the stage is the picture again).
+     */
+    @Test
+    fun previewsOnHomeAreOptIn() {
+        launch(setup = { previews = true })
+        val server = fake!!
+        val clips = { server.seen.count { it.path.startsWith("/api/media/v1/previews/") } }
+        key(AndroidKeyEvent.KEYCODE_DPAD_DOWN, 600)
+        repeat(40) { network(); settle(200) }
+        assertEquals("off by default: no clip asked for", 0, clips())
+        assertEquals(false, shown.value!!.settings.value.homePreviews)
+
+        compose.runOnUiThread { shown.value!!.updateSettings { it.copy(homePreviews = true) } }
+        key(AndroidKeyEvent.KEYCODE_DPAD_DOWN, 600)
+        repeat(40) { network(); settle(200) }
+        assertTrue("on: resting on a title with a clip asks for it (${server.seen.takeLast(5).map { it.path }})", clips() >= 1)
+        key(AndroidKeyEvent.KEYCODE_DPAD_RIGHT, 600)
+        repeat(10) { network(); settle(100) }
+        assertEquals("the stage is the picture again", 0, compose.onAllNodes(androidx.compose.ui.test.hasTestTag("stage-preview"), useUnmergedTree = true).fetchSemanticsNodes(atLeastOneRootRequired = false).size)
+        compose.runOnUiThread { shown.value!!.updateSettings { it.copy(homePreviews = false) } }
+    }
+
     @Test
     fun theFilterAndSortMenus() {
         launch()

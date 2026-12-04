@@ -142,11 +142,15 @@ export function createIntentClock({ now = () => globalThis.performance?.now?.() 
       requestWake();
     },
 
-    /** The pointer moved over the subject (not a new subject): a "still pointer" Taste restarts. */
+    /**
+     * The pointer moved over the subject (not a new subject): before its preview, the wait for a still pointer starts
+     * again; once the preview plays, it plays on (a hand on the mouse is never still: a small move over the title must not
+     * stop it — another tile, the top bar, a click, the wheel or leaving the window does, home.js).
+     */
     poke() {
       if (!subject || subject.source !== 'pointer' || !subject.preview) return;
+      if (state === 'taste' || state === 'curtain') return;
       const t = now();
-      if (state === 'taste' || state === 'curtain') clock.interrupt();
       const taste = t + TIMINGS.pointer.taste;
       due = due.filter((entry) => entry.beat !== 'taste' && entry.beat !== 'warm');
       due.push({ beat: 'warm', at: Math.max(t, taste - WARM_LEAD_MS) }, { beat: 'taste', at: taste });

@@ -7,6 +7,7 @@
 //   toggles followed by the next arrow · held-key caps · a fresh visit vs Back · the off-screen caret
 //   · a caret left 60 % on screen by a scroll is lit in place, no window scroll · a layer's return target
 //   re-rendered away · a pointer close over a cut opener scrolls nothing
+//   · the wheel after keys gives the keyboard look up at once · hover lights but never moves the keyboard's caret
 //   · never two lit, never <body>, over the whole run.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -205,8 +206,9 @@ test('a fresh visit forgets the view\'s zone memory, Back restores it (the route
 
 test('the first arrow after the page was scrolled away from the caret lights an item on screen and does not scroll', async () => {
   assert.equal(await freshA(), '#/a');
+  assert.equal(await call('focusKey', 'two:2'), true); // the keys' caret
   const box = await page.evaluate(() => {
-    const r = document.querySelector('[data-focus-key="two:2"]').getBoundingClientRect();
+    const r = document.querySelector('[data-focus-key="two:4"]').getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   });
   await page.mouse.move(box.x - 30, box.y, { steps: 3 });
@@ -214,13 +216,13 @@ test('the first arrow after the page was scrolled away from the caret lights an 
   await frames(2);
   let s = await state();
   assert.equal(s.input, 'pointer');
-  assert.deepEqual(s.lit, ['two:2'], 'hovered: current');
-  assert.equal(s.active, 'two:2', 'DOM focus follows the pointer');
+  assert.deepEqual(s.lit, ['two:4'], 'hovered: current');
+  assert.equal(s.active, 'two:2', 'hover lights, it does not move the keyboard\'s caret');
   await page.mouse.move(box.x, 640, { steps: 4 }); // straight down into the blank spacer: over nothing focusable
   await frames(2);
   s = await state();
   assert.deepEqual(s.lit, [], 'over nothing: nothing lit');
-  assert.equal(s.active, 'two:2', 'the caret stays where it was');
+  assert.equal(s.active, 'two:2', 'the caret stays where the keys left it');
   await page.evaluate(() => {
     const r = document.querySelector('[data-focus-zone-key="row:bottom"]').getBoundingClientRect();
     scrollTo(0, Math.round(r.top + scrollY - innerHeight / 2));
@@ -241,7 +243,9 @@ test('the first arrow after the page was scrolled away from the caret lights an 
 
 test('the first arrow after a scroll that left the caret 60 % on screen lights it in place: the window does not move', async () => {
   assert.equal(await freshA(), '#/a');
-  // Scroll so the bottom row shows only its top 60 % at the window's bottom edge, then hover its second item.
+  assert.equal(await call('focusKey', 'bottom:1'), true); // the keys' caret
+  await sleep(450); // its reveal glide is over
+  // Scroll so the bottom row shows only its top 60 % at the window's bottom edge, then hover the caret.
   const cut = await page.evaluate(() => {
     const r = document.querySelector('[data-focus-key="bottom:1"]').getBoundingClientRect();
     scrollTo(0, Math.round(r.top + scrollY - innerHeight + 0.6 * r.height));
@@ -253,7 +257,7 @@ test('the first arrow after a scroll that left the caret 60 % on screen lights i
   await page.mouse.move(cut.x, cut.y, { steps: 3 });
   await frames(2);
   let s = await state();
-  assert.equal(s.active, 'bottom:1', 'the hovered item has DOM focus');
+  assert.equal(s.active, 'bottom:1', 'the caret');
   await page.mouse.move(cut.x, cut.y - 120, { steps: 4 }); // straight up into the blank spacer: over nothing focusable
   await frames(2);
   s = await state();
@@ -304,7 +308,7 @@ test('a layer closing over an opener that was re-rendered away returns by focus 
 
 test('a layer closed with the pointer over an opener cut by the window\'s edge: focus returns, the page does not move', async () => {
   assert.equal(await freshA(), '#/a');
-  // Scroll so the bottom row shows only its top 30 px at the window's bottom edge, then hover its second item.
+  // Scroll so the bottom row shows only its top 30 px at the window's bottom edge, then click its second item (the opener).
   const cut = await page.evaluate(() => {
     const r = document.querySelector('[data-focus-key="bottom:1"]').getBoundingClientRect();
     scrollTo(0, Math.round(r.top + scrollY - innerHeight + 30));
@@ -314,10 +318,12 @@ test('a layer closed with the pointer over an opener cut by the window\'s edge: 
   assert.ok(cut.bottom > cut.innerHeight && cut.top < cut.innerHeight, `bottom:1 is cut by the edge (${cut.top}–${cut.bottom})`);
   await page.mouse.move(cut.x - 40, cut.y, { steps: 2 });
   await page.mouse.move(cut.x, cut.y, { steps: 3 });
+  await page.mouse.down();
+  await page.mouse.up();
   await frames(2);
   let s = await state();
   assert.equal(s.input, 'pointer');
-  assert.equal(s.active, 'bottom:1', 'the hovered item has DOM focus');
+  assert.equal(s.active, 'bottom:1', 'the clicked opener has DOM focus');
   const scrolled = s.scrollY;
   const settle = async () => { await frames(2); await sleep(450); await frames(2); return state(); }; // a reveal glide would be over
   // Closed by the pointer (no key: an Escape keydown would switch to keyboard modality). Opener still there.
@@ -345,6 +351,97 @@ test('a layer closed with the pointer over an opener cut by the window\'s edge: 
   assert.equal(s.litBox.onScreen, true, 'and whole on screen');
   await call('rerender', 'row:bottom');
   await page.evaluate(() => scrollTo(0, 0));
+});
+
+test('the wheel after keys is pointer use: the key\'s item and its dimmed row give way at once, nothing scrolls by itself', async () => {
+  assert.equal(await freshA(), '#/a');
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.mouse.move(5, 5);
+  await press('ArrowRight'); // keyboard modality (the first arrow shows the caret)
+  await page.evaluate(() => window.fx.focusKey('one:2'));
+  await frames(2);
+  let s = await state();
+  assert.equal(s.input, 'keyboard');
+  assert.equal(s.active, 'one:2');
+  oneLit(s, 'keys');
+  assert.ok(await page.evaluate(() => document.querySelectorAll('[data-recede]').length) > 0, 'keys: the current row dims the rest');
+  const over = await page.evaluate(() => {
+    const r = document.querySelector('[data-focus-key="two:3"]').getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  // Only the wheel: no pointer move since the key.
+  await page.evaluate(({ x, y }) => {
+    document.elementFromPoint(x, y).dispatchEvent(new WheelEvent('wheel', { deltaY: 1, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+  }, over);
+  await frames(2);
+  s = await state();
+  assert.equal(s.input, 'pointer', 'the wheel switched to pointer modality');
+  assert.equal(await page.evaluate(() => document.querySelectorAll('[data-recede]').length), 0, 'nothing dimmed any more');
+  assert.deepEqual(s.lit, ['two:3'], 'what is under the wheel is current');
+  assert.equal(s.scrollY, 0, 'the switch itself scrolls nothing');
+});
+
+test('hover lights, it never moves the keyboard\'s caret: the next keys go on from where the keys left it', async () => {
+  assert.equal(await freshA(), '#/a');
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.mouse.move(5, 5);
+  await press('ArrowRight'); // keyboard modality (the first arrow shows the caret)
+  let s = await press('ArrowDown');
+  assert.equal(s.active, 'one:0');
+  const over = await page.evaluate(() => {
+    const r = document.querySelector('[data-focus-key="top:3"]').getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  await page.mouse.move(over.x - 30, over.y, { steps: 3 });
+  await page.mouse.move(over.x, over.y, { steps: 3 });
+  await frames(2);
+  s = await state();
+  assert.equal(s.input, 'pointer');
+  assert.deepEqual(s.lit, ['top:3'], 'the hovered item is lit');
+  assert.equal(s.active, 'one:0', 'the caret stays where the keys left it');
+  // Enter while the pointer lights another item only shows the caret: nothing unseen is activated.
+  const clicks = await page.evaluate(() => {
+    window.__fxClicks = [];
+    document.addEventListener('click', (e) => window.__fxClicks.push(e.target.closest('[data-focus-key]')?.dataset.focusKey), { capture: true });
+    return true;
+  });
+  assert.equal(clicks, true);
+  s = await press('Enter');
+  assert.equal(s.active, 'one:0');
+  oneLit(s, 'Enter shows the caret');
+  assert.deepEqual(await page.evaluate(() => window.__fxClicks), [], 'and activates nothing');
+  // Back to the pointer over top:3, then an arrow: the caret is shown where it is, never moved from the pointer's item.
+  await page.mouse.move(over.x - 20, over.y, { steps: 3 });
+  await page.mouse.move(over.x, over.y, { steps: 3 });
+  await frames(2);
+  s = await press('ArrowRight');
+  assert.equal(s.active, 'one:0', 'the first arrow shows the caret, not a move from the hovered item');
+  oneLit(s, 'first arrow');
+  s = await press('ArrowRight');
+  assert.equal(s.active, 'one:1', 'the next arrow moves from the caret');
+  oneLit(s, 'second arrow');
+  await page.evaluate(() => { window.__fxClicks = null; });
+});
+
+test('typing a space or moving the caret in a text field is not keyboard use: the pointer\'s look stays', async () => {
+  assert.equal(await freshA(), '#/a');
+  await page.evaluate(() => {
+    const input = document.createElement('input');
+    input.id = 'fx-typing';
+    input.style.cssText = 'position:fixed;left:10px;bottom:10px;width:200px';
+    document.body.append(input);
+  });
+  const box = await page.locator('#fx-typing').boundingBox();
+  await page.mouse.click(box.x + 20, box.y + box.height / 2);
+  await frames(2);
+  assert.equal((await state()).input, 'pointer');
+  await page.keyboard.type('the bear');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowRight');
+  await frames(2);
+  assert.equal((await state()).input, 'pointer', 'typing kept the pointer look');
+  assert.equal(await page.evaluate(() => document.getElementById('fx-typing').value), 'the bear');
+  await page.evaluate(() => document.getElementById('fx-typing').remove());
 });
 
 test('over the whole run: never two items lit in one frame, never a frame with focus on <body>', async () => {

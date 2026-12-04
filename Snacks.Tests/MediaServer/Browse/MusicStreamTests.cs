@@ -1,9 +1,13 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Snacks.MediaServer.Api;
 using Snacks.MediaServer.Data;
+using Snacks.MediaServer.Playback.Music;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Snacks.Tests.MediaServer.Browse;
@@ -81,6 +85,64 @@ public sealed class MusicStreamTests : IDisposable
         // Nothing in the request can name another file.
         using var sneaky = await client.SendAsync(Request(h.Adult, HttpMethod.Get, $"items/{id}/stream?path=%2Fetc%2Fpasswd&file=..%2F..%2Fsecret"));
         (await sneaky.Content.ReadAsByteArrayAsync()).Should().Equal(bytes);
+    }
+
+    [Fact]
+    public async Task A_stream_is_listed_for_the_control_panel_with_how_it_was_served()
+    {
+        await using var h = await BrowseHarness.StartAsync();
+        var (id, _, _) = await AudioAsync(h);
+        using var client = new HttpClient { BaseAddress = h.Accounts.Host.Client.BaseAddress };
+        using var whole = await client.SendAsync(Request(h.Adult, HttpMethod.Get, $"items/{id}/stream?codecs=aac,mp3,opus,flac"));
+        whole.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var listed = h.Services.GetRequiredService<MusicListeningTracker>().Snapshot().Should().ContainSingle().Subject;
+        listed.ItemId.Should().Be(id);
+        listed.Delivery.Should().Be("original");
+        listed.ClientCodecs.Should().Equal("aac", "mp3", "opus", "flac");
+
+        using var sessions = await h.Accounts.AdminAsync(HttpMethod.Get, "/api/media-server/sessions");
+        sessions.StatusCode.Should().Be(HttpStatusCode.OK);
+        var music = JsonNode.Parse(await sessions.Content.ReadAsStringAsync())!["music"]!.AsArray();
+        music.Should().ContainSingle();
+        music[0]!["itemId"]!.GetValue<int>().Should().Be(id);
+        music[0]!["delivery"]!.GetValue<string>().Should().Be("original");
+        await using (var db = h.Db())
+            music[0]!["title"]!.GetValue<string>().Should().Be((await db.CatalogItems.SingleAsync(i => i.Id == id)).Title, "the control panel names the track");
+        music[0]!["profileName"]!.GetValue<string>().Should().NotBeNullOrEmpty();
+        music[0]!["deviceName"]!.GetValue<string>().Should().NotBeNullOrEmpty();
+    }
+
+    [Fact]
+    public async Task A_play_s_history_row_says_how_the_track_was_served()
+    {
+        await using var h = await BrowseHarness.StartAsync();
+        var (id, _, _) = await AudioAsync(h);
+        await using (var db = h.Db())
+            await db.CatalogItems.Where(i => i.Id == id).ExecuteUpdateAsync(set => set.SetProperty(i => i.DurationSeconds, 200.0));
+        using var client = new HttpClient { BaseAddress = h.Accounts.Host.Client.BaseAddress };
+        using var stream = await client.SendAsync(Request(h.Adult, HttpMethod.Get, $"items/{id}/stream?codecs=aac,flac"));
+        stream.StatusCode.Should().Be(HttpStatusCode.OK);
+        var tracker = h.Services.GetRequiredService<MusicListeningTracker>();
+        var device = tracker.Snapshot().Should().ContainSingle().Subject.DeviceId;
+
+        async Task<PlayMethod> PlayedAsync()
+        {
+            using var played = Request(h.Adult, HttpMethod.Post, $"items/{id}/played");
+            played.Content = JsonContent.Create(new { secondsPlayed = 150 });
+            (await client.SendAsync(played)).IsSuccessStatusCode.Should().BeTrue();
+            await using var db = h.Db();
+            return (await db.PlaybackHistory.Where(row => row.CatalogItemId == id).OrderByDescending(row => row.Id).FirstAsync()).PlayMethod;
+        }
+
+        (await PlayedAsync()).Should().Be(PlayMethod.DirectPlay, "the original file was sent");
+        // The same device sent the AAC transcode instead (as /stream does for a player without FLAC).
+        await using (var db = h.Db())
+        {
+            var file = await db.LibraryFiles.SingleAsync(f => f.Id == h.Catalog.FileOf[id]);
+            tracker.Streamed(1, device, new MusicTrackNames(id, "", null, null, 200), file, MusicDelivery.Aac, ["aac"], 256_000);
+        }
+        (await PlayedAsync()).Should().Be(PlayMethod.Transcode);
     }
 
     [Fact]

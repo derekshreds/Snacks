@@ -216,7 +216,7 @@ public sealed partial class PlaybackSessionService
             case null:
                 var audioLanguage = PlaybackDecider.SelectAudio(source, audioIndex)?.Language;
                 subtitleId = SubtitleDefaults.Choose(tracks, audioLanguage, preferences.SubtitleLanguage, preferences.AudioLanguage, preferences.SubtitleMode,
-                                                     burnable: t => env.Capabilities.Overlay && PlaybackDecider.BurnInFor(t) != null);
+                                                     burnable: t => env.Capabilities.Overlay && PlaybackDecider.BurnInFor(t) != null, type: preferences.SubtitleType);
                 break;
             case "off":
                 subtitleId = null;

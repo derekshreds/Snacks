@@ -23,6 +23,9 @@ html[data-route="home"] .view-outlet { padding-bottom: 0; }
 .home-error { padding-top: calc(var(--topbar-h) + var(--space-8)); }
 
 /* ---- Ambient colour (core/ambient.js): small gradient layers scaled to the window ---- */
+/* Registered, so a title change blends the colours on the one visible layer (never a second scrim stacked over it). */
+@property --tone { syntax: '<color>'; inherits: true; initial-value: #0d0b18; }
+@property --tone-accent { syntax: '<color>'; inherits: true; initial-value: #9a8cf0; }
 .stage-field, .stage-scrim { position: absolute; inset: 0; pointer-events: none; }
 .stage-field { z-index: 0; }
 .stage-scrim { z-index: 3; }
@@ -37,7 +40,9 @@ html[data-route="home"] .view-outlet { padding-bottom: 0; }
   height: 135px;
   transform-origin: 0 0;
   will-change: transform;
+  transition: --tone var(--ambient-t, 500ms) cubic-bezier(0.65, 0, 0.35, 1), --tone-accent var(--ambient-t, 500ms) cubic-bezier(0.65, 0, 0.35, 1);
 }
+.ambient-layer[data-instant] { transition: none; }
 /* The field: the title's own colour, deepening toward the rail. A faint accent bloom sits where the art ends. */
 .ambient-field {
   background:
@@ -361,6 +366,7 @@ html[data-tv] .stage-filmstrip { display: none; }
 }
 .home-stage[data-no-people] .stage-people,
 .home-stage[data-no-lower] :is(.stage-overview, .stage-people, .stage-actions, .stage-progress) { display: none; }
+.home-stage[data-no-actions] .stage-actions { display: none; }
 
 .stage-actions {
   top: var(--g-actions-y);
@@ -373,21 +379,11 @@ html[data-tv] .stage-filmstrip { display: none; }
 .stage-action.btn-icon { width: var(--g-actions-h); padding: 0; }
 .stage-action .icon { width: var(--g-action-icon); height: var(--g-action-icon); }
 
-/* Taste: the preview carries the stage; the panel steps back (nothing changes position). The premise stays readable
-   (0.85): Home is for deciding, and a 25-word overview needs longer than Taste's 2.5 s to read; the people line, the
-   actions and the top bar step back. */
-.stage-panel[data-step-back] .stage-overview { opacity: 0.85; transition: opacity 300ms var(--ease-in-out); }
-.stage-panel[data-step-back] .stage-people { opacity: 0; transition: opacity 300ms var(--ease-in-out); }
-.stage-panel[data-step-back] .stage-actions { opacity: 0.6; transition: opacity 300ms var(--ease-in-out); }
+/* Taste on the desktop: the preview plays behind the panel and nothing around it fades — the words, the buttons, the
+   top bar, the row's other tiles and the next row stay exactly as they were (as on the Fire TV app). The scrims stay
+   at full strength, so the panel's words keep their contrast over any clip. */
 /* TV: the actions are hidden until Up (below); Taste never shows buttons the remote can't reach. */
 html[data-tv]:not([data-home-focus="actions"]):not([data-home-focus="topbar"]) .stage-panel[data-step-back] .stage-actions { opacity: 0; }
-/* The scrims stay at full strength during Taste: the panel's remaining words (title, facts, reason) keep their
-   contrast over any clip; the preview owns the right of the stage. */
-html[data-stage-taste]:not([data-tv]) .app-chrome { opacity: 0.3; transition: opacity 300ms var(--ease-in-out); }
-/* Leaving Taste without a key (the clip's end, a pointer move): everything returns over the same 300 ms the step back
-   took (stage-panel.js / rail.js data-step-return, home.js data-stage-return; a key's Glance returns at once). */
-.stage-panel[data-step-return] :is(.stage-overview, .stage-people, .stage-actions) { transition: opacity 300ms var(--ease-in-out); }
-html[data-stage-return]:not([data-tv]) .app-chrome { transition: opacity 300ms var(--ease-in-out); }
 
 /* ---- Rail (components/rail.js) ---- */
 .rail { position: absolute; inset: 0; pointer-events: none; }
@@ -524,12 +520,6 @@ html[data-stage-return]:not([data-tv]) .app-chrome { transition: opacity 300ms v
 /* Settle: siblings in the active row deepen; the gutter peek stays quieter still. */
 .rail-row[data-deep][data-state="active"] .tile:not([data-stage-subject]) .tile-art { opacity: var(--recede-idle-opacity); transition-duration: 400ms; }
 .rail-item[data-gutter] .tile:not([data-stage-subject]) .tile-art { opacity: 0.35; }
-/* Taste: the other tiles fall to 35 %, the peek row fades out; leaving it they return over the same 300 ms. */
-.rail[data-step-back] .rail-row[data-state="active"] .tile:not([data-stage-subject]) .tile-art { opacity: 0.35; transition-duration: 300ms; }
-.rail[data-step-back] .rail-row[data-state="peek"] { opacity: 0; }
-.rail[data-step-return] .rail-row[data-state="active"] .tile:not([data-stage-subject]) .tile-art { transition-duration: 300ms; transition-timing-function: var(--ease-in-out); }
-.rail[data-step-return] .rail-row[data-state="peek"] { transition: opacity 300ms var(--ease-in-out); }
-.rail[data-step-return] .footlight { transition: transform var(--t-slide) var(--ease-slide), opacity 300ms var(--ease-in-out); }
 
 .tile-image {
   display: block;
@@ -689,10 +679,8 @@ html[data-stage-return]:not([data-tv]) .app-chrome { transition: opacity 300ms v
 .footlight-glow[data-instant] { transition: none; }
 /* Focus in the panel or the top bar: the light holds on the tile the panel describes, at half strength. */
 .rail[data-focus-away] .footlight { opacity: 0.5; }
-.rail[data-step-back] .footlight { opacity: 0.6; }
-/* A roll: out with the departing tile (60 ms), back on the arriving one in --t-focus-in (rail.js rollLight). */
-.rail[data-light-out] .footlight { opacity: 0; transition: transform var(--t-slide) var(--ease-slide), opacity 60ms var(--ease-in); }
-.rail[data-light-in] .footlight { transition: transform var(--t-slide) var(--ease-slide), opacity var(--t-focus-in) var(--ease-out); }
+/* A roll: two lights cross (rail.js rollLight) — the departing one out riding away with its row, the arriving one in
+   rising with its tile, already in its shape and colour — on one 250 ms curve. */
 
 /* Travel: "Title · Year" in the active row's heading line, right after the row's title (rail.js places it per row,
    instantly): it never slides, never sits over the next row's heading, and its text swaps in place per step. */

@@ -47,6 +47,13 @@ test('"off" keeps forced subtitles in the language of the audio the next title p
   assert.equal(matchSubtitle('off', nextVersion.subtitles, {}), 'off');
 });
 
+test('"off" keeps a forced track only in the language the viewer reads: never a foreign one', () => {
+  assert.equal(matchSubtitle('off', nextVersion.subtitles, { audioLanguage: 'spa', readLanguage: 'spa' }), 's9', 'reads Spanish: its forced track');
+  assert.equal(matchSubtitle('off', nextVersion.subtitles, { audioLanguage: 'spa', readLanguage: 'eng' }), 'off', 'reads English: no Spanish forced track');
+  assert.deepEqual(carryTracks({ audio: { language: 'spa', channels: 6, codec: 'ac3' }, subtitle: 'off' }, nextVersion, { readLanguage: 'eng' }),
+    { audioIndex: 2, subtitleId: 'off' });
+});
+
 test('carryTracks: the create\'s audioIndex + subtitleId for the next title\'s one version', () => {
   const carry = { audio: { language: 'spa', channels: 6, codec: 'ac3' }, subtitle: describeSubtitle({ language: 'eng', label: 'English', forced: false }) };
   assert.deepEqual(carryTracks(carry, nextVersion), { audioIndex: 2, subtitleId: 's7' });

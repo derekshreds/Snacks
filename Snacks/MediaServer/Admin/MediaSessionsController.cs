@@ -30,6 +30,7 @@ public sealed class MediaSessionsController : ControllerBase
     private readonly Realtime.ClusterChunkPlacement? _placement;
     private readonly Realtime.ClusterMediaSourceTokens? _tokens;
     private readonly IDbContextFactory<MediaServerDbContext>? _contexts;
+    private readonly Playback.Music.MusicListeningTracker? _music;
 
     /// <summary> Creates the controller. </summary>
     /// <param name="sessions"> Playback sessions. </param>
@@ -38,9 +39,10 @@ public sealed class MediaSessionsController : ControllerBase
     /// <param name="placement"> Cluster chunk placement (the node mix); absent in hosts composed without the Realtime area. </param>
     /// <param name="tokens"> Media-source tokens (live count, bytes served per node); absent likewise. </param>
     /// <param name="contexts"> mediaserver.db (the sessions' profile names); absent → no names. </param>
+    /// <param name="music"> What devices stream of the music library (music has no playback session); absent → none listed. </param>
     public MediaSessionsController(PlaybackSessionManager sessions, PlaybackEncoderRegistry encoders, PlaybackAdmissionController admission,
                                    Realtime.ClusterChunkPlacement? placement = null, Realtime.ClusterMediaSourceTokens? tokens = null,
-                                   IDbContextFactory<MediaServerDbContext>? contexts = null)
+                                   IDbContextFactory<MediaServerDbContext>? contexts = null, Playback.Music.MusicListeningTracker? music = null)
     {
         ArgumentNullException.ThrowIfNull(sessions);
         ArgumentNullException.ThrowIfNull(encoders);
@@ -51,6 +53,7 @@ public sealed class MediaSessionsController : ControllerBase
         _placement = placement;
         _tokens    = tokens;
         _contexts  = contexts;
+        _music     = music;
     }
 
     /// <summary>
@@ -71,7 +74,19 @@ public sealed class MediaSessionsController : ControllerBase
         var engine = _sessions.Engine.GetMetrics();
         var sets = engine.Sets.ToDictionary(s => s.Id, StringComparer.Ordinal);
         var live = _sessions.All();
-        var names = await ProfileNamesAsync(live.Select(s => s.UserId).Distinct().ToArray(), HttpContext.RequestAborted);
+        var listening = _music?.Snapshot() ?? [];
+        var names = await ProfileNamesAsync(live.Select(s => s.UserId).Concat(listening.Select(m => m.UserId)).Distinct().ToArray(), HttpContext.RequestAborted);
+        var devices = await DeviceNamesAsync(listening.Select(m => m.DeviceId).Distinct().ToArray(), HttpContext.RequestAborted);
+        var tracks = await TracksAsync(listening.Select(m => m.ItemId).Distinct().ToArray(), HttpContext.RequestAborted);
+        var music = listening.Select(m =>
+        {
+            var track = tracks.GetValueOrDefault(m.ItemId);
+            return m with
+            {
+                Title = track.Title ?? m.Title, Artist = track.Artist ?? m.Artist, Album = track.Album ?? m.Album,
+                ProfileName = names.GetValueOrDefault(m.UserId), DeviceName = devices.GetValueOrDefault(m.DeviceId),
+            };
+        }).ToList();
         var episodes = await EpisodesAsync(live.Where(s => s.Item.Type == CatalogItemType.Episode).Select(s => s.Item.Id).Distinct().ToArray(),
                                            HttpContext.RequestAborted);
         var items = live.Select(s =>
@@ -89,7 +104,32 @@ public sealed class MediaSessionsController : ControllerBase
             reserved            = _admission.Snapshot(),
         };
         // Progress saves that failed without ending their session (answered 200 stored: false).
-        return Ok(new { items, created, ended, progressSaveFailures = _sessions.ProgressSaveFailures, admission, engine, cluster = Cluster() });
+        return Ok(new { items, music, created, ended, progressSaveFailures = _sessions.ProgressSaveFailures, admission, engine, cluster = Cluster() });
+    }
+
+    /// <summary> Title, artist and album of the tracks devices stream; one read, only while music streams. </summary>
+    private async Task<IReadOnlyDictionary<int, (string? Title, string? Artist, string? Album)>> TracksAsync(int[] itemIds, CancellationToken cancellationToken)
+    {
+        if (itemIds.Length == 0 || _contexts == null) return new Dictionary<int, (string?, string?, string?)>();
+        await using var db = await _contexts.CreateDbContextAsync(cancellationToken);
+        var rows = await (from track in db.CatalogItems.AsNoTracking()
+                          where itemIds.Contains(track.Id)
+                          join album in db.CatalogItems.AsNoTracking() on track.ParentId equals album.Id into albums
+                          from album in albums.DefaultIfEmpty()
+                          join artist in db.CatalogItems.AsNoTracking() on track.GrandparentId equals artist.Id into artists
+                          from artist in artists.DefaultIfEmpty()
+                          select new { track.Id, track.Title, track.ArtistName, Album = album == null ? null : album.Title, Artist = artist == null ? null : artist.Title })
+                         .ToListAsync(cancellationToken);
+        return rows.ToDictionary(r => r.Id, r => ((string?)r.Title, r.ArtistName ?? r.Artist, r.Album));
+    }
+
+    /// <summary> Device names of <paramref name="deviceIds"/> (music streams); empty without any or a database. </summary>
+    private async Task<IReadOnlyDictionary<int, string>> DeviceNamesAsync(int[] deviceIds, CancellationToken cancellationToken)
+    {
+        if (deviceIds.Length == 0 || _contexts == null) return new Dictionary<int, string>();
+        await using var db = await _contexts.CreateDbContextAsync(cancellationToken);
+        var rows = await db.PlayerDevices.AsNoTracking().Where(d => deviceIds.Contains(d.Id)).Select(d => new { d.Id, d.Name }).ToListAsync(cancellationToken);
+        return rows.ToDictionary(d => d.Id, d => d.Name);
     }
 
     /// <summary> Display names (else usernames) of <paramref name="userIds"/>; empty without sessions or a database. </summary>

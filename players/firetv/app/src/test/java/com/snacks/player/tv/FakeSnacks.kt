@@ -114,8 +114,8 @@ class FakeSnacks : Dispatcher() {
     fun close() = server.shutdown()
 
     companion object {
-        fun user(id: Int, username: String, name: String, pin: Boolean) =
-            """{"id":$id,"username":"$username","displayName":"$name","hasPin":$pin,"restricted":false,"avatar":{"color":"#336699","initials":"${name.take(1)}"}}"""
+        fun user(id: Int, username: String, name: String, pin: Boolean, pinLength: Int? = null) =
+            """{"id":$id,"username":"$username","displayName":"$name","hasPin":$pin,${pinLength?.let { "\"pinLength\":$it," } ?: ""}"restricted":false,"avatar":{"color":"#336699","initials":"${name.take(1)}"}}"""
 
         fun json(code: Int, body: String): MockResponse =
             MockResponse().setResponseCode(code).setHeader("Content-Type", "application/json").setBody(body)

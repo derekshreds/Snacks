@@ -12,9 +12,9 @@
 // opened from Home shows the picture it already decoded — capped by the original's width, laid out at its own aspect
 // (never cover-cropped) and never drawn wider than the file at 1:1 device px (right-anchored; the left feather and the
 // text scrim take the rest). Textless art is preferred (views/detail-model.js headerBackdrop).
-// Title box: the logo contained bottom-left, never drawn larger than its file at 1:1 device px (core/images.js
-// logoFit, Home's rule); a logo too small to fill 60 % of its box, a dark-ink logo (the server's artwork logoTone) or none at all shows
-// the title in display type in the same box and baseline (sized in buckets by title length).
+// Title box: the logo contained bottom-left (core/images.js logoFit, Home's rule), as on the TV: a title with a logo always
+// shows it; only none at all, or one that will not load, shows the title in display type in the same box and baseline
+// (sized in buckets by title length).
 
 import { html, nothing, vars } from '../core/render.js';
 import { logoFit } from '../core/images.js';
@@ -83,7 +83,8 @@ function picture(art) {
 
 function titleBlock(title, logo, logoTone) {
   const size = titleSize(title);
-  if (!logo || logoTone === 'dark') return html`<h1 class="detail-title-box"><span class="detail-title" data-size=${size}>${title}</span></h1>`;
+  // A title that has a logo shows it (as on the TV), whatever its ink: only no logo at all, or one that will not load, is text.
+  if (!logo) return html`<h1 class="detail-title-box"><span class="detail-title" data-size=${size}>${title}</span></h1>`;
   // The logo is decorative to assistive tech: the heading text (visually hidden unless the logo gives way, see
   // detail.css) names it, so a broken or too-small logo still shows the title in the same box.
   return html`<h1 class="detail-title-box" @load=${logoPolicy}>
@@ -122,7 +123,7 @@ export function detailHeader({
       ${notice ?? nothing}
       ${overview ? html`<p class="detail-overview" dir="auto">${overview}</p>` : nothing}
       ${people ? html`<p class="detail-people" dir="auto">${people}</p>` : nothing}
-      <div class="detail-actions" data-focus-zone="row" data-focus-zone-key="detail-actions" data-focus-up="topbar">${actions}</div>
+      <div class="detail-actions" data-focus-zone="row" data-focus-zone-key="detail-actions" data-focus-up="topbar" data-focus-scroll="top">${actions}</div>
     </div>
   </header>`;
 }

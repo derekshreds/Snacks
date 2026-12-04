@@ -18,6 +18,8 @@ data class DeviceSettings(
     val reduceMotion: Boolean = false,
     /** The app's text size (Settings › Interface): one scale for every word on screen but the subtitles. */
     val textSize: String = "medium",
+    /** Previews on Home (Settings › Interface): a silent clip of the title you rest on. Off until turned on. */
+    val homePreviews: Boolean = false,
 )
 
 /** One choice of a settings row. */
@@ -45,6 +47,8 @@ object SettingsOptions {
     val SUBTITLE_MODE = listOf(
         Choice("foreign", "Only for foreign audio"), Choice("always", "Always"), Choice("forced", "Forced only"), Choice("never", "Off"),
     )
+    /** Which kind of subtitle track is picked first, in the subtitle language (the others there stand in). */
+    val SUBTITLE_TYPE = listOf(Choice("regular", "Regular"), Choice("sdh", "SDH"), Choice("forced", "Forced"))
     /** The desktop's language list (ISO 639-2/B, as the server stores them). */
     val LANGUAGES = listOf("eng", "spa", "fre", "ger", "ita", "por", "jpn", "kor", "chi", "rus", "hin", "ara", "dut", "swe", "nor", "dan", "fin", "pol", "tur")
 
@@ -169,6 +173,7 @@ class SettingsStore(private val store: KeyValueStore) {
             subtitleColor = store.get(COLOR) ?: "white",
             reduceMotion = store.get(MOTION) == "true",
             textSize = store.get(TEXT) ?: "medium",
+            homePreviews = store.get(PREVIEWS) == "true",
         ),
     )
 
@@ -179,6 +184,7 @@ class SettingsStore(private val store: KeyValueStore) {
         store.set(COLOR, settings.subtitleColor)
         store.set(MOTION, settings.reduceMotion.toString())
         store.set(TEXT, settings.textSize)
+        store.set(PREVIEWS, settings.homePreviews.toString())
     }
 
     private companion object {
@@ -188,5 +194,6 @@ class SettingsStore(private val store: KeyValueStore) {
         const val COLOR = "settings.subtitleColor"
         const val MOTION = "settings.reduceMotion"
         const val TEXT = "settings.textSize"
+        const val PREVIEWS = "settings.homePreviews"
     }
 }

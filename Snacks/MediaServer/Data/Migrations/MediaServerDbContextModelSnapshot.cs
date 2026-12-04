@@ -1086,6 +1086,9 @@ namespace Snacks.MediaServer.Data.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("PinLength")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("PreferencesJson")
                         .HasMaxLength(4096)
                         .HasColumnType("TEXT");

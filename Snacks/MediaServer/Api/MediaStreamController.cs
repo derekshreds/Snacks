@@ -75,7 +75,7 @@ public sealed partial class MediaStreamController : ControllerBase
     /// <param name="previews"> Where motion previews live; optional (none). </param>
     public MediaStreamController(IDbContextFactory<MediaServerDbContext> contextFactory, IArtworkStore artwork, MusicTranscodeService music,
                                  PlaybackLeaseRegistry leases, Snacks.MediaServer.Playback.Extras.TrickplayGenerator? trickplay = null,
-                                 Snacks.MediaServer.Playback.Extras.PreviewGenerator? previews = null)
+                                 Snacks.MediaServer.Playback.Extras.PreviewGenerator? previews = null, MusicListeningTracker? listening = null)
     {
         ArgumentNullException.ThrowIfNull(contextFactory);
         ArgumentNullException.ThrowIfNull(artwork);
@@ -87,7 +87,10 @@ public sealed partial class MediaStreamController : ControllerBase
         _leases         = leases;
         _trickplay      = trickplay;
         _previews       = previews;
+        _listening      = listening;
     }
+
+    private readonly MusicListeningTracker? _listening;
 
     [GeneratedRegex("^[a-z0-9]{1,16}$")]
     private static partial Regex CodecName();
@@ -113,7 +116,7 @@ public sealed partial class MediaStreamController : ControllerBase
 
         var principal = HttpContext.GetPlayerPrincipal()!;
         await using var db = await _contextFactory.CreateDbContextAsync(HttpContext.RequestAborted);
-        var item = await PlayerPolicy.Items(db, principal).Where(i => i.Id == id).Select(i => new { i.Type, i.DefaultFileId })
+        var item = await PlayerPolicy.Items(db, principal).Where(i => i.Id == id).Select(i => new { i.Type, i.DefaultFileId, i.DurationSeconds })
                                      .FirstOrDefaultAsync(HttpContext.RequestAborted);
         if (item == null) return await PlayerNotFound.ItemAsync(db, principal, id, HttpContext.RequestAborted);
         if (item.Type != CatalogItemType.Track)
@@ -125,6 +128,7 @@ public sealed partial class MediaStreamController : ControllerBase
 
         // The probed codec (never the extension) against what the client plays: the original, or a cached FLAC/AAC.
         var delivery = MusicTranscodeService.Decide(MusicTranscodeService.ProbedCodec(file), clientCodecs);
+        if (HttpMethods.IsGet(Request.Method)) NoteListening(principal, id, item.DurationSeconds, file, delivery, clientCodecs);
         if (delivery != MusicDelivery.Original) return await TranscodedAsync(file, delivery);
 
         FileStream stream;
@@ -153,6 +157,17 @@ public sealed partial class MediaStreamController : ControllerBase
         var etag     = new EntityTagHeaderValue("\"f" + file.Id.ToString(CultureInfo.InvariantCulture) + "-" + file.Size.ToString(CultureInfo.InvariantCulture)
                                                 + "-" + file.Mtime.ToString(CultureInfo.InvariantCulture) + "\"");
         return File(stream, AudioContentType(file.Container, file.Path), modified, etag, enableRangeProcessing: true);
+    }
+
+    /// <summary>
+    ///     Tells the control panel's "Now playing" what this device streams and how (its names are the control panel's to read:
+    ///     nothing more is read here).
+    /// </summary>
+    private void NoteListening(PlayerPrincipal principal, int trackId, double? durationSeconds, LibraryFile file, MusicDelivery delivery, string[]? clientCodecs)
+    {
+        if (_listening == null || principal.DeviceId <= 0) return;
+        _listening.Streamed(principal.UserId, principal.DeviceId, new MusicTrackNames(trackId, "", null, null, durationSeconds), file, delivery, clientCodecs,
+                            delivery == MusicDelivery.Aac ? _music.AacBitrate : null);
     }
 
     /// <summary>

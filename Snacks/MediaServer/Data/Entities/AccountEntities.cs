@@ -28,6 +28,12 @@ public sealed class PlayerUser
     /// <summary> PIN hash; <see langword="null"/> when the profile has no PIN. </summary>
     public string? PinHash { get; set; }
 
+    /// <summary>
+    ///     The PIN's length (4–8 digits), so a player's PIN pad unlocks as the last digit is typed; <see langword="null"/> without
+    ///     a PIN, or for a PIN set before the length was kept (learnt at its next unlock).
+    /// </summary>
+    public int? PinLength { get; set; }
+
     /// <summary> Avatar background color (<c>#rrggbb</c>). </summary>
     public string? AvatarColor { get; set; }
 

@@ -18,6 +18,7 @@ import { toast, toastError } from '../components/toast.js';
 import { removeProfile } from './profiles-model.js';
 import { ASK_WAIT_MS, within, outcomeOf, padOverPending, askVerdict, padOverRenewal, renewalOutcome } from '../core/answer-wait.js';
 import { shell } from '../core/shell.js';
+import { media } from '../core/media.js';
 
 function hostOf(url) {
   try {
@@ -314,7 +315,9 @@ export default {
       }
       const busy = state.busyKey === profile.key || Boolean(asking);
       const active = profile.key === session.current.activeProfileKey;
-      const watching = active && session.current.locked !== profile.key;
+      // "Watching now" only while this profile really has a video going here (playing or paused), never just for being
+      // the profile in use.
+      const watching = active && session.current.locked !== profile.key && media.active?.kind === 'video';
       return html`<li class="profile-tile">
         <button class="profile-button" data-look="lift" ${vars({ '--profile-color': safeColor(profile.avatar?.color) })}
             ?data-autofocus=${active} ?data-focus-entry=${active} aria-busy=${busy ? 'true' : 'false'}

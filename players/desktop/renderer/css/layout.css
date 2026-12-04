@@ -55,7 +55,9 @@ html[data-chrome="bare"] .app-chrome { visibility: hidden; max-height: var(--top
 .topbar::after {
   content: "";
   position: absolute;
-  inset: 0;
+  /* Over the bar's own 1 px bottom border too (an absolute box's inset starts inside the border): otherwise that row stays
+     see-through and the art scrolling under the solid bar shows as a coloured line beneath its hairline. */
+  inset: 0 0 -1px 0;
   z-index: -1;
   background: var(--surface-e3);
   border-bottom: 1px solid var(--c-hairline);

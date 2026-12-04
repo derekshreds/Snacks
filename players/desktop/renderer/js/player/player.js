@@ -640,7 +640,7 @@ class Player {
    * the create (#adopt).
    */
   #carried(request, detail, playingLanguage) {
-    const created = carriedCreate({ request, carry: this.#carry, detail, playingLanguage });
+    const created = carriedCreate({ request, carry: this.#carry, detail, playingLanguage, readLanguage: this.#readLanguage() });
     if (created.pending) this.#carryPending = created.pending;
     return created.request;
   }
@@ -861,7 +861,7 @@ class Player {
     const s = this.s;
     const { playingLanguage } = this.#carryPending;
     this.#carryPending = null;
-    const match = matchOnSession(this.#carry, session, { playingLanguage });
+    const match = matchOnSession(this.#carry, session, { playingLanguage, readLanguage: this.#readLanguage() });
     let audioIndex = null;
     if (match.audioIndex !== null) {
       const track = session.audioTracks?.find((candidate) => candidate.index === match.audioIndex);
@@ -3648,6 +3648,11 @@ class Player {
     this.#engine.setAutoCapHeight(null);
   }
 
+  /** The language the viewer reads subtitles in: their subtitle language, else their audio language (null: neither set). */
+  #readLanguage() {
+    return this.#serverPrefs?.subtitleLanguage ?? this.#serverPrefs?.audioLanguage ?? null;
+  }
+
   #toggleSubtitles() {
     const s = this.s;
     const tracks = s.session?.subtitleTracks ?? [];
@@ -3658,17 +3663,24 @@ class Player {
       this.#hud('Subtitles off', { icon: 'captions' });
       return;
     }
-    const language = this.#serverPrefs?.subtitleLanguage ?? null;
+    // The viewer's language: their subtitle language, else their audio language, else the language of the audio playing.
+    const playingAudio = s.session?.audioTracks?.find((track) => track.index === s.audioIndex)?.language ?? null;
+    const language = this.#readLanguage() ?? playingAudio;
     // The last subtitle by what it was (its language, forced, SDH), never by id: ids are per file, and the C key may
     // come on the next episode (track-carry.js).
     const last = s.lastSubtitle ? matchSubtitle(s.lastSubtitle, tracks) : null;
+    // Else the preferred kind (Settings › Preferred subtitles) in the subtitle language, then the other kinds there.
+    const regular = (track) => !track.forced && !(track.hearingImpaired ?? track.sdh);
+    const sdh = (track) => !track.forced && Boolean(track.hearingImpaired ?? track.sdh);
+    const forced = (track) => Boolean(track.forced);
+    const kinds = { sdh: [sdh, regular, forced], forced: [forced, regular, sdh] }[this.#serverPrefs?.subtitleType] ?? [regular, sdh, forced];
+    const preferred = language ? kinds.map((kind) => tracks.find((track) => !track.imageBased && track.language === language && kind(track))).find(Boolean) : null;
+    // With a language chosen, only that language: never another one in its place.
     const pick = (last && tracks.find((track) => track.id === last))
-      ?? tracks.find((track) => !track.imageBased && !track.forced && language && track.language === language)
-      ?? tracks.find((track) => !track.imageBased && !track.forced)
-      ?? tracks.find((track) => !track.imageBased)
-      ?? tracks[0];
+      ?? preferred
+      ?? (language ? null : tracks.find((track) => !track.imageBased && !track.forced) ?? tracks.find((track) => !track.imageBased) ?? tracks[0]);
     if (!pick) {
-      this.#hud('No subtitles for this title', { icon: 'captions' });
+      this.#hud(language && tracks.length ? `No ${languageName(language)} subtitles for this title` : 'No subtitles for this title', { icon: 'captions' });
       return;
     }
     this.#carry.subtitle = describeSubtitle(pick);

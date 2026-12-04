@@ -35,7 +35,7 @@ data class AuthState(
     val notice: String? = null,
     /** "Add profile" on the picker: the sign-in step for another account is showing (Back cancels it). */
     val addingAccount: Boolean = false,
-    /** The profile left for the picker (Switch profile): "Watching now" there, focus starts on it, Cancel returns to it. */
+    /** The profile left for the picker (Switch profile): focus starts on it there, Cancel returns to it. */
     val previous: User? = null,
 )
 

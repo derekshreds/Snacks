@@ -114,6 +114,8 @@ function sanitizeUser(raw) {
     username,
     displayName,
     hasPin: raw.hasPin === true,
+    // The PIN's length when the server knows it (the pad unlocks as its last digit is typed), else null.
+    pinLength: raw.hasPin === true && Number.isSafeInteger(raw.pinLength) && raw.pinLength >= 4 && raw.pinLength <= 8 ? raw.pinLength : null,
     restricted: raw.restricted === true,
     avatar: {
       color: /^#[0-9a-fA-F]{6}$/.test(avatar.color || '') ? avatar.color : '#5b6b84',
@@ -526,7 +528,7 @@ function createAccounts({ dataDir, fetch: fetchUpstream, credentials, emit = () 
   function toStoredProfile(user, serverUrl, loginId) {
     return {
       key: profileKeyFor(serverUrl, user.id), loginId, serverUrl, userId: user.id, username: user.username,
-      displayName: user.displayName, avatar: user.avatar, hasPin: user.hasPin, restricted: user.restricted,
+      displayName: user.displayName, avatar: user.avatar, hasPin: user.hasPin, pinLength: user.pinLength, restricted: user.restricted,
     };
   }
 
@@ -550,7 +552,7 @@ function createAccounts({ dataDir, fetch: fetchUpstream, credentials, emit = () 
     const signedIn = refreshTokens.has(profile.loginId);
     return {
       key: profile.key, userId: profile.userId, displayName: profile.displayName, avatar: { ...profile.avatar },
-      hasPin: profile.hasPin, restricted: profile.restricted, remembered: signedIn,
+      hasPin: profile.hasPin, pinLength: profile.hasPin ? profile.pinLength ?? null : null, restricted: profile.restricted, remembered: signedIn,
       sessionOnly: signedIn && findLogin(profile.loginId)?.remembered !== true,
       loginGroup: groupOf(profile.loginId), // (equal exactly for the profiles of one sign-in on this device)
     };
@@ -559,7 +561,7 @@ function createAccounts({ dataDir, fetch: fetchUpstream, credentials, emit = () 
   function publicUser(profile) {
     return {
       id: profile.userId, username: profile.username, displayName: profile.displayName,
-      hasPin: profile.hasPin, restricted: profile.restricted, avatar: { ...profile.avatar },
+      hasPin: profile.hasPin, pinLength: profile.hasPin ? profile.pinLength ?? null : null, restricted: profile.restricted, avatar: { ...profile.avatar },
     };
   }
 

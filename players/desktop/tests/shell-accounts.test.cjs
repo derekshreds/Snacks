@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createHarness, memoryCredentials } = require('./shell-fixtures/harness.cjs');
-const { createCredentialStore, createAccounts, parseRenewalRule, BUILTIN_RENEWAL_RULE } = require('../electron/auth.cjs');
+const { createCredentialStore, createAccounts, parseRenewalRule, BUILTIN_RENEWAL_RULE, sanitizeUser } = require('../electron/auth.cjs');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const last = (upstream, predicate = () => true) => upstream.requests.filter(predicate).at(-1);
 
@@ -72,7 +72,7 @@ test('remembered sign-in stores only an encrypted, bound refresh token (0600) an
   try {
     await h.accounts.connect(h.upstream.url);
     const profile = await h.accounts.signIn({ username: 'alice', password: 'alice-password', remember: true });
-    assert.deepEqual(profile, { key: profile.key, userId: 1, displayName: 'Alice', avatar: { color: '#d9a25b', initials: 'A' }, hasPin: false, restricted: false, remembered: true, sessionOnly: false, loginGroup: profile.loginGroup });
+    assert.deepEqual(profile, { key: profile.key, userId: 1, displayName: 'Alice', avatar: { color: '#d9a25b', initials: 'A' }, hasPin: false, pinLength: null, restricted: false, remembered: true, sessionOnly: false, loginGroup: profile.loginGroup });
     assert.equal(typeof profile.loginGroup, 'string'); // (the opaque login group; its own case is below)
     assert.match(profile.key, /^p[0-9a-f]{32}$/);
     assert.equal(h.accounts.getState().activeProfileKey, profile.key);
@@ -129,6 +129,14 @@ test('a token file copied to another account is rejected and deleted', async () 
   } finally { await h.close(); }
 });
 
+test('a PIN length reaches the renderer only for a PIN profile and only as a whole 4–8', () => {
+  const user = (fields) => sanitizeUser({ id: 5, username: 'kid', hasPin: true, ...fields }).pinLength;
+  assert.equal(user({ pinLength: 4 }), 4);
+  assert.equal(user({ pinLength: 8 }), 8);
+  for (const bad of [3, 9, 4.5, '6', null, undefined, -4]) assert.equal(user({ pinLength: bad }), null, String(bad));
+  assert.equal(user({ hasPin: false, pinLength: 4 }), null, 'no PIN: no length');
+});
+
 test('household sign-in lists every profile; PINs are required, checked by the server and never stored', async () => {
   const h = await realStoreHarness();
   try {
@@ -136,6 +144,8 @@ test('household sign-in lists every profile; PINs are required, checked by the s
     const parent = await h.accounts.signIn({ username: 'family', password: 'family-password', remember: true });
     const { profiles, activeProfileKey } = h.accounts.getState();
     assert.deepEqual(profiles.map(p => [p.displayName, p.hasPin, p.restricted, p.remembered]), [['Parent', false, false, true], ['Kid', true, true, true]]);
+    // The PIN's length, when the server sends it, reaches the picker (its pad unlocks at the last digit); none without a PIN.
+    assert.deepEqual(profiles.map(p => p.pinLength), [null, 4]);
     assert.equal(activeProfileKey, parent.key);
     const kid = profiles.find(p => p.displayName === 'Kid');
 
@@ -145,7 +155,7 @@ test('household sign-in lists every profile; PINs are required, checked by the s
     await assert.rejects(h.accounts.activate(kid.key, '12a4'), { code: 'bad_request' });
     const parentToken = h.accounts.context().accessToken;
     const kidUser = await h.accounts.activate(kid.key, '1234');
-    assert.deepEqual(kidUser, { id: 11, username: 'kid', displayName: 'Kid', hasPin: true, restricted: true, avatar: { color: '#22c55e', initials: 'K' } });
+    assert.deepEqual(kidUser, { id: 11, username: 'kid', displayName: 'Kid', hasPin: true, pinLength: 4, restricted: true, avatar: { color: '#22c55e', initials: 'K' } });
     assert.notEqual(h.accounts.context().accessToken, parentToken);
 
     // Switching back and forth never reuses a PIN profile's token without its PIN.

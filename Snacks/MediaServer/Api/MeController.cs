@@ -53,7 +53,7 @@ public sealed class MeController : ControllerBase
         return user == null ? MediaApiError.Result(StatusCodes.Status401Unauthorized, MediaApiErrorCodes.Unauthorized, "Sign in again.") : Ok(user);
     }
 
-    /// <summary> <c>{ audioLanguage, subtitleLanguage, subtitleMode, autoplayNext }</c>. </summary>
+    /// <summary> <c>{ audioLanguage, subtitleLanguage, subtitleMode, subtitleType, autoplayNext }</c>. </summary>
     [HttpGet("preferences")]
     public async Task<IActionResult> GetPreferences()
     {
@@ -64,7 +64,8 @@ public sealed class MeController : ControllerBase
     /// <summary>
     ///     Updates the members sent (others keep their value) and returns the full preferences. Languages: ISO 639 codes
     ///     (2–3 letters) or <c>null</c>; <c>subtitleMode</c>: <c>foreign</c>, <c>always</c>, <c>forced</c>, <c>never</c>;
-    ///     <c>autoplayNext</c>: boolean. Anything else → <c>400 bad_request</c>.
+    ///     <c>subtitleType</c>: <c>regular</c>, <c>sdh</c>, <c>forced</c>; <c>autoplayNext</c>: boolean. Anything else →
+    ///     <c>400 bad_request</c>.
     /// </summary>
     /// <param name="body"> The preferences (all or some members). </param>
     [HttpPut("preferences")]

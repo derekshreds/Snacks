@@ -115,6 +115,7 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
 
     fun toggleAutoplay() = state.value.server?.let { now -> (!now.autoplayNext).let { v -> saveServer("autoplayNext", v) { it.copy(autoplayNext = v) } } }
     fun setSubtitleMode(v: String) = saveServer("subtitleMode", v) { it.copy(subtitleMode = v) }
+    fun setSubtitleType(v: String) = saveServer("subtitleType", v) { it.copy(subtitleType = v) }
     fun setAudioLanguage(v: String?) = saveServer("audioLanguage", v) { it.copy(audioLanguage = v) }
     fun setSubtitleLanguage(v: String?) = saveServer("subtitleLanguage", v) { it.copy(subtitleLanguage = v) }
 
@@ -124,6 +125,7 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
     fun setBackground(v: String) = graph.updateSettings { it.copy(subtitleBackground = v) }
     fun setColor(v: String) = graph.updateSettings { it.copy(subtitleColor = v) }
     fun toggleMotion() = graph.updateSettings { it.copy(reduceMotion = !it.reduceMotion) }
+    fun togglePreviews() = graph.updateSettings { it.copy(homePreviews = !it.homePreviews) }
     fun setTextSize(v: String) = graph.updateSettings { it.copy(textSize = v) }
 
     fun switchServer() = graph.auth.forgetServer()
@@ -255,7 +257,8 @@ fun SettingsScreen(graph: AppGraph, navigator: Navigator) {
                     item { SettingRow("Autoplay next episode", server?.let { if (it.autoplayNext) "On" else "Off" } ?: "…", vm::toggleAutoplay, sub = "Starts the next episode after a short countdown.", toggle = server != null) }
                     item { SettingRow("Audio language", server?.let { SettingsOptions.languageName(it.audioLanguage, "Original language") } ?: "…", {}, sub = "Preferred when a title has several audio tracks.", menu = server?.let { now -> RowMenu(SettingsOptions.languageChoices("Original language"), now.audioLanguage) { vm.setAudioLanguage(it) } }) }
                     item { SettingRow("Subtitles", server?.let { SettingsOptions.label(SettingsOptions.SUBTITLE_MODE, it.subtitleMode) } ?: "…", {}, menu = server?.let { now -> RowMenu.of(SettingsOptions.SUBTITLE_MODE, now.subtitleMode, vm::setSubtitleMode) }) }
-                    item { SettingRow("Subtitle language", server?.let { SettingsOptions.languageName(it.subtitleLanguage, "Same as audio") } ?: "…", {}, pos = Pos.Last, menu = server?.let { now -> RowMenu(SettingsOptions.languageChoices("Same as audio"), now.subtitleLanguage) { vm.setSubtitleLanguage(it) } }) }
+                    item { SettingRow("Subtitle language", server?.let { SettingsOptions.languageName(it.subtitleLanguage, "Same as audio") } ?: "…", {}, menu = server?.let { now -> RowMenu(SettingsOptions.languageChoices("Same as audio"), now.subtitleLanguage) { vm.setSubtitleLanguage(it) } }) }
+                    item { SettingRow("Preferred subtitles", server?.let { SettingsOptions.label(SettingsOptions.SUBTITLE_TYPE, it.subtitleType) } ?: "…", {}, pos = Pos.Last, sub = "Regular, SDH or forced, in your subtitle language. The other kinds stand in when it has none.", menu = server?.let { now -> RowMenu.of(SettingsOptions.SUBTITLE_TYPE, now.subtitleType, vm::setSubtitleType) }) }
                     item { Section("Subtitle appearance", null) }
                     item {
                         // The desktop's subtitle preview (settings.css:89-119, settings.js:317): a 9 rem scene, two soft
@@ -303,6 +306,7 @@ fun SettingsScreen(graph: AppGraph, navigator: Navigator) {
                             sub = "The app's words, on every screen. Subtitles have their own size.", menu = RowMenu.of(SettingsOptions.TEXT_SIZE, device.textSize, vm::setTextSize),
                         )
                     }
+                    item { SettingRow("Previews on Home", if (device.homePreviews) "On" else "Off", vm::togglePreviews, sub = "Plays a short, silent preview when you rest on a title that has one. Never with Reduce motion.", toggle = true) }
                     item { SettingRow("Reduce motion", if (device.reduceMotion) "On" else "Off", vm::toggleMotion, pos = Pos.Last, sub = "Turns off animations and transitions.", toggle = true) }
                 }
                 SettingsSection.Server -> {

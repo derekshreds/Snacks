@@ -7,7 +7,10 @@
  * pipeline (copy, encode, tone map, burn-in), which encoders and cluster nodes
  * made its segments, the measured speed against what admission expected, the
  * position with the segments this server has ready ahead of the player, and
- * "End playback". Beside it: the encode share every device has booked against
+ * "End playback". Music has no playback session: one card per device streaming
+ * a track (`music[]`), with the file (codec, bit depth, sample rate…), what the
+ * player received (the original, or a FLAC/AAC transcode and why) and the
+ * codecs the player said it plays. Beside it: the encode share every device has booked against
  * the playback limit, upload and cache, and the cluster nodes that accept
  * playback chunks.
  *
@@ -123,9 +126,11 @@ function render() {
     if (!mounted || !data) return;
     $('mediaServerNowPlayingContent')?.classList.remove('d-none');
     const items = data.items ?? [];
+    const music = data.music ?? [];
     patch($('mediaServerNowPlayingSummary'), summaryHtml(data));
-    $('mediaServerNowPlayingEmpty')?.classList.toggle('d-none', items.length > 0);
+    $('mediaServerNowPlayingEmpty')?.classList.toggle('d-none', items.length + music.length > 0);
     renderList(items);
+    renderMusic(music, items.length);
     patch($('mediaServerNowPlayingCapacity'), capacityHtml(data));
     const nodes = data.cluster?.nodes ?? [];
     $('mediaServerNowPlayingClusterCard')?.classList.toggle('d-none', !data.cluster || (nodes.length === 0 && data.cluster.localEncodingEnabled !== false));
@@ -136,7 +141,7 @@ function renderList(items) {
     const list = $('mediaServerNowPlayingList');
     if (!list) return;
     const keep = new Set(items.map(s => s.sessionId));
-    for (const card of [...list.children]) {
+    for (const card of [...list.querySelectorAll(':scope > [data-session-id]')]) {
         if (!keep.has(card.dataset.sessionId)) card.remove();
     }
     items.forEach((session, index) => {
@@ -164,15 +169,86 @@ function renderList(items) {
     });
 }
 
+/** One card per device streaming music, after the video sessions' cards. */
+function renderMusic(music, offset) {
+    const list = $('mediaServerNowPlayingList');
+    if (!list) return;
+    const keep = new Set(music.map(m => String(m.deviceId)));
+    for (const card of [...list.querySelectorAll(':scope > [data-music-device]')]) {
+        if (!keep.has(card.dataset.musicDevice)) card.remove();
+    }
+    music.forEach((m, index) => {
+        let card = list.querySelector(`:scope > [data-music-device="${CSS.escape(String(m.deviceId))}"]`);
+        if (!card) {
+            card = document.createElement('div');
+            card.className = 'card ms-np-card mb-3';
+            card.dataset.musicDevice = String(m.deviceId);
+            card.innerHTML = `
+                <div class="card-header"><div class="min-w-0" data-slot="head"></div></div>
+                <div class="card-body"><dl class="ms-np-facts mb-0" data-slot="facts"></dl></div>`;
+        }
+        if (list.children[offset + index] !== card) list.insertBefore(card, list.children[offset + index] ?? null);
+        patch(card.querySelector('[data-slot="head"]'), musicHeadHtml(m));
+        patch(card.querySelector('[data-slot="facts"]'), musicFactsHtml(m));
+    });
+}
+
+const upper = (codec) => String(codec ?? '').toUpperCase();
+const kbps = (bits) => `${fmtNumber(Math.round(bits / 1000))} kb/s`;
+
+/** Why a track was not sent as it is. */
+function musicReason(m) {
+    const listed = m.clientCodecs?.length ? `it plays ${m.clientCodecs.join(', ')}` : 'it named no codecs';
+    const sent = m.delivery === 'flac' ? 'sent as lossless FLAC' : `sent as AAC${m.outputBitrate ? ` ${kbps(m.outputBitrate)}` : ''}`;
+    return `This player can't play ${upper(m.codec) || 'this file'} (${listed}): ${sent}`;
+}
+
+function musicHeadHtml(m) {
+    const who = [m.profileName ?? `Profile ${m.userId}`, m.deviceName].filter(Boolean).map(escapeHtml).join(' · ');
+    const by = [m.artist, m.album].filter(Boolean).map(escapeHtml).join(' · ');
+    const reason = m.delivery === 'original'
+        ? '<span class="small text-muted text-truncate ms-np-reason">The original file, unchanged</span>'
+        : `<span class="small text-muted text-truncate ms-np-reason" title="${escapeHtml(musicReason(m))}">${escapeHtml(musicReason(m))}</span>`;
+    return `
+        <div class="ms-np-title text-truncate"><i class="fas fa-music me-2 text-muted"></i>${escapeHtml(m.title || 'Track')}</div>
+        ${by ? `<div class="small text-muted text-truncate">${by}</div>` : ''}
+        <div class="small text-muted text-truncate"><i class="fas fa-user me-1"></i>${who}</div>
+        <div class="d-flex align-items-center gap-2 mt-1 min-w-0">${methodBadge(m.delivery === 'original' ? 'directPlay' : 'transcode')}${reason}</div>`;
+}
+
+/** "FLAC · 24-bit / 96 kHz · 2 ch (stereo) · 2,304 kb/s · 52.1 MB". */
+function musicSource(m) {
+    const depth = m.bitsPerSample && m.sampleRate ? `${m.bitsPerSample}-bit / ${(m.sampleRate / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 })} kHz`
+        : m.sampleRate ? `${(m.sampleRate / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 })} kHz` : null;
+    const channels = m.channels ? `${m.channels} ch${m.layout ? ` (${m.layout})` : ''}` : null;
+    return [upper(m.codec) || 'Unknown codec', m.profile, depth, channels, m.bitrate ? kbps(m.bitrate) : null,
+        m.container && upper(m.container) !== upper(m.codec) ? `${upper(m.container)} file` : null, formatBytes(m.size)].filter(Boolean).join(' · ');
+}
+
+function musicFactsHtml(m) {
+    const sent = m.delivery === 'original' ? `The file itself (${escapeHtml(upper(m.outputCodec ?? m.codec) || 'original')})`
+        : m.delivery === 'flac' ? 'FLAC (lossless transcode)'
+        : `AAC-LC${m.outputBitrate ? ` · ${escapeHtml(kbps(m.outputBitrate))}` : ''} (lossy transcode)`;
+    const rows = [
+        ['Source', escapeHtml(musicSource(m))],
+        ['Sent', sent],
+        ['Player plays', m.clientCodecs?.length ? escapeHtml(m.clientCodecs.join(', ')) : '<span class="text-muted">— (not listed: the original is sent)</span>'],
+        ['Time', `${escapeHtml(formatClock(m.elapsedSeconds))} of ${escapeHtml(formatClock(m.durationSeconds))}`
+            + ' <span class="text-muted small">(from when the track was fetched; a pause is not seen)</span>'],
+    ];
+    return rows.map(([name, value]) => `<dt>${escapeHtml(name)}</dt><dd>${value}</dd>`).join('');
+}
+
 function summaryHtml(view) {
     const items = view.items ?? [];
+    const music = view.music ?? [];
     const transcoding = items.filter(s => s.method === 'transcode').length;
     const reserved = view.admission?.reserved ?? {};
     const egress = reserved.egressBitsPerSecond ?? 0;
     const limit = view.admission?.egressBitsPerSecond ?? 0;
     const engine = view.engine ?? {};
     const tiles = [
-        ['Streams', fmtNumber(items.length), `${fmtNumber(view.created)} started since Snacks started`],
+        ['Streams', fmtNumber(items.length + music.length), `${fmtNumber(view.created)} video started since Snacks started${music.length ? ` · ${fmtNumber(music.length)} music` : ''}`],
         ['Encoding', fmtNumber(transcoding), `${fmtNumber(engine.runningTranscodeJobs ?? 0)} of ${fmtNumber(engine.transcodeSlots ?? 0)} encode slots busy`],
         ['Upload', mbps(egress), limit > 0 ? `of ${mbps(limit)} allowed` : 'no limit set'],
         ['Segment cache', formatBytes(engine.cacheBytes), `of ${formatBytes(engine.cacheMaxBytes)}`],
@@ -446,7 +522,7 @@ registerPage('media-server-now-playing', {
         window.addEventListener('snacks:media-server-playback', onPlaybackEvent);
         window.addEventListener('snacks:media-server-state', onStateEvent);
         // Fast while something plays, slow otherwise (the SignalR event announces a new session), never while hidden.
-        poller = visiblePoller(load, () => (data?.items?.length ?? 0) > 0 ? LIVE_POLL_MS : IDLE_POLL_MS);
+        poller = visiblePoller(load, () => (data?.items?.length ?? 0) + (data?.music?.length ?? 0) > 0 ? LIVE_POLL_MS : IDLE_POLL_MS);
         loadAuthNote();
         poller.now();
     },

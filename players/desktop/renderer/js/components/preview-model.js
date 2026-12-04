@@ -5,12 +5,13 @@
 //   handover  the video over its own frame 0: a dissolve, so the compositor's few levels of
 //             difference between the WebP still and the BT.709 video never show as a step      250 ms
 //   in        the clip over the title's picture when there is no poster                        600 ms
-//   out       an input stops it                                                                160 ms
-//   curtain   it ended by itself: to the title's still                                         600 ms
+//   out       a key stops it (the key's title takes the stage)                                 160 ms
+//   return    the pointer stops it: with the stage's own eased return (home.css step-return)  300 ms
+//   curtain   it ended by itself (its end, its limit, an error, a stall): to the title's still 600 ms
 // Reduced motion (a preview only on request): every one ≤ 120 ms. A fade that is cut short starts its way back from
 // where it is (fadeOutMs), never from full strength.
 
-export const PREVIEW_FADES = Object.freeze({ rise: 600, handover: 250, in: 600, out: 160, curtain: 600 });
+export const PREVIEW_FADES = Object.freeze({ rise: 600, handover: 250, in: 600, out: 160, return: 300, curtain: 600 });
 export const REDUCED_FADE_MS = 120;
 
 /** The duration of one of the preview's fades. */

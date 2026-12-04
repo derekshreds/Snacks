@@ -12,8 +12,9 @@
 //   - Boxes are rounded to even CSS px (DPR 1.5 lands on whole device pixels); type sizes to whole px.
 //     Home never uses rem (the root steps 16/17/19/24 px would make it fractional).
 //   - The rail is anchored to the bottom of the window (a taller window gives the stage more picture, never a
-//     different rail); the panel sits a fixed gap above it. The music dock pushes both up. Short windows drop
-//     the overview to one line, then the people line, then everything below the reason line.
+//     different rail); the panel sits a fixed gap above it. The music dock pushes both up. Short windows keep the
+//     premise (as the TV's stage does) and the buttons longest: they drop the people line, shrink the title's box, drop
+//     the premise's second line, shrink the title more, then the buttons, and only then the premise and the progress.
 
 const DESKTOP_SMALL = {
   ref: [1280, 800],
@@ -91,6 +92,7 @@ const TV = {
 };
 
 const TOP_CLEARANCE = 24; // the panel never comes closer than this to the top bar
+const PANEL_GAP = 36; // px at 1920: the panel's last line (the buttons) sits this far above the rows' heading, as on the TV
 const FILMSTRIP_FRAMES = 5;
 const FILMSTRIP_MIN_W = 96; // narrower frames read as noise: no filmstrip then
 const PERCENT_VISIBLE = 0.8; // a title counts as visible when ≥ 80 % of it is on screen
@@ -160,17 +162,21 @@ export function homeGeometry({ width, height, tv = false, dockH = 0 } = {}) {
   const gutter = even(t.gutter);
   const topbar = even(t.topbar);
 
-  // Panel slots, top to bottom, at the reference positions plus dy.
-  let titleY = t.title.y + dy;
-  let factsY = t.facts.y + dy;
-  let reasonY = t.reason.y + dy;
-  let progressY = t.progress.y + dy;
-  let overviewY = t.overview.y + dy;
-  const peopleY = t.people.y + dy;
-  const actionsY = t.actions.y + dy;
+  // Panel slots, top to bottom, at the reference positions plus dy — the whole panel lowered to sit a short gap above the
+  // rows (PANEL_GAP), as the TV's stage does: no empty band between the words and the rows, and the room above it keeps
+  // the premise its two lines in a short window.
+  const drop = Math.max(0, t.rail.y - (t.actions.y + t.actions.h) - PANEL_GAP * scale);
+  let titleY = t.title.y + dy + drop;
+  let factsY = t.facts.y + dy + drop;
+  let reasonY = t.reason.y + dy + drop;
+  let progressY = t.progress.y + dy + drop;
+  let overviewY = t.overview.y + dy + drop;
+  const peopleY = t.people.y + dy + drop;
+  const actionsY = t.actions.y + dy + drop;
   let lines = 2;
   let people = true;
-  let lower = true; // overview, people and actions
+  let buttons = true; // the actions row
+  let lower = true; // the overview and the progress (with people and actions)
   const limit = topbar + TOP_CLEARANCE;
   const lift = (amount) => {
     titleY += amount;
@@ -179,21 +185,41 @@ export function homeGeometry({ width, height, tv = false, dockH = 0 } = {}) {
     progressY += amount;
     overviewY += amount;
   };
-  // Short window: drop the second overview line (the slots above it come down one line) …
-  if (titleY < limit) {
-    lines = 1;
-    lift(t.overview.lh);
-  }
-  // … then the people line (everything above the actions comes down by its slot) …
+  // The title box gives way at its top — its bottom, and so everything under it, stays — down to `floor` of its height;
+  // a logo is contained in what is left and the title's type steps down with it.
+  let titleH = t.title.h;
+  let titleFs = t.title.fs;
+  const shrinkTitle = (floor) => {
+    if (titleY >= limit) return;
+    const kept = Math.max(t.title.h * floor, titleH - (limit - titleY));
+    titleY += titleH - kept;
+    titleH = kept;
+    titleFs = t.title.fs.map((size) => size * (kept / t.title.h));
+  };
+  // A short window (or the music dock up) keeps the title's premise (as the TV's stage does) and its buttons (the
+  // mouse's way to play) the longest. It gives up, in order: the people line, a third of the title's height, the premise's
+  // second line, more of the title's height, the action buttons (the premise takes their place), and only then the
+  // premise and the progress.
   if (titleY < limit) {
     people = false;
     lift(actionsY - peopleY);
   }
-  // … then the panel is title + facts + reason only, sitting where the progress hairline would end.
+  shrinkTitle(0.65);
+  if (titleY < limit) {
+    lines = 1;
+    lift(t.overview.lh);
+  }
+  shrinkTitle(0.4);
+  if (titleY < limit) {
+    buttons = false;
+    lift(actionsY + t.actions.h - (overviewY + lines * t.overview.lh));
+  }
   if (titleY < limit) {
     lower = false;
     lift(actionsY + t.actions.h - (progressY + 4));
   }
+  // The title never runs into the top bar.
+  shrinkTitle(0.3);
 
   const railY = t.rail.y + dy;
   const tile = (spec) => {
@@ -237,7 +263,7 @@ export function homeGeometry({ width, height, tv = false, dockH = 0 } = {}) {
     gutter,
     topbar,
     panel: { x: gutter, w: even(t.panelW), top: even(titleY) },
-    title: { x: gutter, y: even(titleY), w: even(t.title.w), h: even(t.title.h), fs: t.title.fs.map(whole) },
+    title: { x: gutter, y: even(titleY), w: even(t.title.w), h: even(titleH), fs: titleFs.map(whole) },
     facts: { y: even(factsY), fs: whole(t.facts.fs), lh: even(t.facts.lh) },
     reason: { y: even(reasonY), fs: whole(t.reason.fs), lh: even(t.reason.lh) },
     progress: { y: even(progressY), w: even(t.progress.w), shown: lower },
@@ -246,7 +272,7 @@ export function homeGeometry({ width, height, tv = false, dockH = 0 } = {}) {
     collapse: lower ? even(overviewY) - even(reasonY) : 0,
     overview: { y: even(overviewY), fs: whole(t.overview.fs), lh: even(t.overview.lh), lines: lower ? lines : 0 },
     people: { y: even(peopleY), fs: whole(t.people.fs), lh: even(t.people.lh), shown: lower && people },
-    actions: { y: even(actionsY), h: even(t.actions.h), icon: even(t.actions.h * 0.42), shown: lower },
+    actions: { y: even(actionsY), h: even(t.actions.h), icon: even(t.actions.h * 0.42), shown: lower && buttons },
     // The rail is masked above maskTop: never above the action row (TV reveals it on Up), so a folding row is
     // never drawn under the panel.
     rail: { y: even(railY), fs: whole(t.rail.fs), slot, rowGap, maskTop: even(Math.max(railY - 40 * scale, actionsY + t.actions.h + 4 * scale)) },

@@ -52,7 +52,7 @@ import { createRail, forgetShownArt } from '../components/rail.js';
 import { createAmbient } from '../core/ambient.js';
 import { play, playItem, playMusic } from './playback.js';
 import { warmAudioIntent } from '../player/warm-start.js';
-import { seeAllHref, settledHides, visibleRows, resolveHome, hasEvidence, homeQuery, stageBackdrop, stageStoryboard, logoTone, pickupPicture, pickupFilmstrip, modelInputs, createModelMemo } from './home-model.js';
+import { seeAllHref, settledHides, visibleRows, resolveHome, hasEvidence, homeQuery, stageBackdrop, stageStoryboard, pickupPicture, pickupFilmstrip, modelInputs, createModelMemo } from './home-model.js';
 import { homeGeometry, titleSize } from './home-geometry.js';
 import { factsParts, fitFacts, reasonFor, inProgress, playedSeconds, titleColors, titleHue, hueColors, chapterTicks, stageTimeline } from './home-reasons.js';
 import { castPeople, creditGroups, trailerKey } from './detail-model.js';
@@ -63,6 +63,9 @@ const LANDING_REWIND_TAU = 62; // one ≈ 360 ms motion back to the landing titl
 // adaptive dwell (220 ms). The first tap of a 300 ms tapping rhythm then never swaps the picture before the second
 // tap cancels it, while a single step still gets its premise at 220 ms. TV's dwell is ≥ 300 already.
 const PICTURE_FLOOR_MS = 300;
+// The held picture dips (the stale-field rule) only when the new one has not come this long after the step: an ordinary
+// step crossfades straight from the old picture to the new one, never through a darkened one.
+const DIP_LATE_MS = 700;
 // Play / Resume resting focused this long on the stage is an intent to play (it starts the audio warm-up); a pass through is not.
 const PLAY_INTENT_MS = 300;
 // A gone picture, sheet or clip (404) reads /home again at most this often.
@@ -144,6 +147,7 @@ function createHome(ctx) {
   let landing = null;
   let subject = null; // { rowId, item, row, tile, gen, model, colors }
   let evidenceAbort = null;
+  let dipTimer = 0; // a late picture's dip (holdPicture)
   const previewed = new Set(); // titles whose preview already played this Home visit
   let alive = true; // false once the view is torn down
   let settled = false; // the first frame with data is instant (no motion on arrival or restore)
@@ -169,7 +173,8 @@ function createHome(ctx) {
     geometry: g,
     onPreviewEnd: (why) => {
       if (why === 'error') rereadHome(); // a removed clip answers 404: /home names its successor (or none)
-      endPreview('curtain', { fadeToStill: why === 'ended' || why === 'limit' });
+      // However it ended by itself (its end, its limit, an error, a stall), it fades to the title's still: never a cut.
+      endPreview('curtain', { fadeToStill: true });
     },
     onGone: () => rereadHome(),
   });
@@ -177,7 +182,7 @@ function createHome(ctx) {
   const filmstrip = createFilmstrip(front, { geometry: g, onGone: () => rereadHome() });
   const rail = createRail(front, {
     geometry: g,
-    onIntent: (tile) => focusElement(tile, { reveal: false, source: 'pointer' }) && trackAnchor(tile),
+    onIntent: (tile) => focusElement(tile, { reveal: false, source: 'pointer', follow: false }) && trackAnchor(tile),
     onWheelRow: (direction) => wheelRow(direction),
     onTile: {
       play: (item, row) => playFor(item, row)(),
@@ -210,7 +215,8 @@ function createHome(ctx) {
     };
     for (const [name, value] of Object.entries(vars)) stageRoot.style.setProperty(name, `${value}px`);
     stageRoot.toggleAttribute('data-no-people', !g.people.shown);
-    stageRoot.toggleAttribute('data-no-lower', !g.actions.shown);
+    stageRoot.toggleAttribute('data-no-lower', !g.progress.shown);
+    stageRoot.toggleAttribute('data-no-actions', !g.actions.shown);
     ambient.resize(g.width, g.height);
   }
   applyGeometry();
@@ -383,8 +389,8 @@ function createHome(ctx) {
       rowKind: row?.kind ?? null,
       title,
       titleSize: titleSize(title.length, g.title.fs),
-      // A dark-ink logo (its logoTone) would vanish on the dark stage: the display-type title stands in.
-      logoPath: logoTone(item) === 'dark' ? null : pickArtwork(item, 'logo'),
+      // A title that has a logo shows it (as on the TV), dark ink or not.
+      logoPath: pickArtwork(item, 'logo'),
       facts,
       reason,
       progress,
@@ -543,11 +549,21 @@ function createHome(ctx) {
     run?.();
   }
 
-  /** Colour first (field, scrims and the light move together), paced by the ambient queue. */
-  function paint(current, { instant = false } = {}) {
+  /**
+   * The title's colour: the reason's accent and the tile's light now; the colour field behind the picture with the picture
+   * (`field: false` leaves it for fieldWith, so field and picture change together, never the field first).
+   */
+  function paint(current, { instant = false, field = true } = {}) {
     panel.tint(current.colors.accent); // on the one slot that uses it: an inherited property on the stage root restyled ~950 elements per key
-    ambient.set(current.colors, { instant });
+    if (field) ambient.set(current.colors, { instant });
     rail.light(current.colors, { instant });
+  }
+
+  /** The field takes the title's colour as its picture comes in (or as a late picture's hold dips): one change. */
+  function fieldWith(current) {
+    if (current.fielded) return;
+    current.fielded = true;
+    ambient.set(current.colors);
   }
 
   function glance(current, info) {
@@ -565,12 +581,16 @@ function createHome(ctx) {
       rail.deepen(false);
       rail.hints(null);
       describe(current.model, current.tile);
-      paint(current, { instant });
+      // A picture still to come: the field waits for it (fieldWith). Otherwise (warm, restored, none to show) now.
+      const later = !instant && !warm && !current.seeAll && current.picture.mode !== 'none';
+      paint(current, { instant, field: !later });
+      if (!later) current.fielded = true;
       if (warm) {
+        clearTimeout(dipTimer);
         stage.dip(false);
         stage.show({ ...current.picture, gen: current.gen, id: current.item?.id, direction: current.direction, warm: true, isCurrent: isCurrentGen(current.gen) });
       } else {
-        holdPicture();
+        holdPicture(current);
       }
     });
     if (info.landing || info.source === 'restore') {
@@ -579,12 +599,26 @@ function createHome(ctx) {
     }
   }
 
-  /** The previous title's picture is held, dipped to 55 %, until the new one is decoded (stale-field rule: the
-   *  picture is the new title's or dipped). The colour fields of titles without artwork carry no words, so they hold
-   *  like any picture and the stage never goes black while you travel through titles without artwork. */
-  function holdPicture() {
-    if (stage.showing) stage.dip(true);
+  /**
+   * The previous title's picture is held until the new one is decoded, then crossfades straight to it. It dips to 55 %
+   * (the stale-field rule) only when the new one is late — DIP_LATE_MS after the step (`late`) — or at once while
+   * travelling and when a preview was on screen. The colour fields of titles without artwork carry no words, so they
+   * hold like any picture and the stage never goes black while you travel through titles without artwork.
+   */
+  function holdPicture(current) {
+    clearTimeout(dipTimer);
+    if (!stage.showing) {
+      if (current) fieldWith(current);
+      return;
+    }
+    // Nothing darkens the picture: it stays as it is and dissolves straight into the new one. A picture that is late
+    // (DIP_LATE_MS) still brings the title's colour to the field, so the stage never looks stuck.
+    dipTimer = setTimeout(() => {
+      if (!alive || subject !== current || current.pictured) return;
+      fieldWith(current);
+    }, DIP_LATE_MS);
   }
+
 
   function travel(current) {
     setState('travel');
@@ -600,7 +634,8 @@ function createHome(ctx) {
       rail.travel(label);
       describe(current.model, current.tile);
       paint(current);
-      holdPicture();
+      current.fielded = true;
+      holdPicture(current);
     });
   }
 
@@ -640,7 +675,11 @@ function createHome(ctx) {
     // The picture, decoded before the swap, with a directional settle; the dip lifts with it. After a desktop key
     // it decodes now but swaps no sooner than PICTURE_FLOOR_MS after the key-up (a tapping rhythm never swaps).
     const showPicture = () => stage.show({ ...current.picture, gen, id: item.id, direction: current.direction, isCurrent }).then((swapped) => {
-      if (swapped && isCurrent()) stage.dip(false);
+      if (!swapped || !isCurrent()) return;
+      current.pictured = true;
+      clearTimeout(dipTimer);
+      stage.dip(false);
+      fieldWith(current); // the field with the picture: one change
     });
     const wait = clock.subject?.source === 'key' && !isTv() ? PICTURE_FLOOR_MS - (performance.now() - lastKeyUpAt) : 0;
     if (wait > 0) {
@@ -656,6 +695,12 @@ function createHome(ctx) {
     const near = [row.items[index - 1], row.items[index + 1]].filter(Boolean);
     stage.prefetch(near.map((entry) => pictureOf(entry, row)));
     panel.prefetchLogos(row.items.slice(Math.max(0, index - 3), index + 4).map((entry) => pickArtwork(entry, 'logo')).filter(Boolean));
+    // The rows above and below, ahead too: a row change lands with its title's logo decoded (never its name first and
+    // the logo crossfading over it a moment later).
+    const here = rows.indexOf(row);
+    for (const next of [rows[here - 1], rows[here + 1]]) {
+      if (next) panel.prefetchLogos(next.items.slice(0, 8).map((entry) => pickArtwork(entry, 'logo')).filter(Boolean));
+    }
   }
 
   function hintText(row) {
@@ -797,7 +842,7 @@ function createHome(ctx) {
   /** An input stops the preview: a pointer eases the stage back (`ease`), a key (the default) brings it back at once. */
   function stopPreviewNow({ ease = false } = {}) {
     const tasting = stage.preview.active || root().hasAttribute('data-stage-taste');
-    stage.preview.stop();
+    stage.preview.stop({ ease });
     stepBack(false, { ease, cancel: !ease });
     if (tasting) clock.interrupt(); // its 'interrupt' beat (endPreview) finds the stage already back
   }
@@ -883,16 +928,21 @@ function createHome(ctx) {
       }
     }
   }, { capture: true });
-  // Pointer interrupt: a move > 8 px, a click or the wheel stops a playing preview.
-  let interruptFrom = null;
+  // Pointer interrupt: while a preview plays, the pointer may wander over its title's tile and the stage (its words, its
+  // buttons, its picture); moving onto another tile or up to the top bar, leaving the window, a click or the wheel stops it.
   ctx.listen(window, 'pointermove', (event) => {
-    if (!root().hasAttribute('data-stage-taste')) {
-      interruptFrom = { x: event.clientX, y: event.clientY };
-      return;
-    }
-    if (interruptFrom && Math.hypot(event.clientX - interruptFrom.x, event.clientY - interruptFrom.y) > 8) stopPreviewNow({ ease: true });
+    if (!root().hasAttribute('data-stage-taste')) return;
+    const over = event.target;
+    const tile = over?.closest?.('.tile');
+    if ((tile && tile !== subject?.tile) || over?.closest?.('.app-chrome')) stopPreviewNow({ ease: true });
+  }, { passive: true });
+  ctx.listen(document.documentElement, 'pointerleave', () => {
+    if (root().hasAttribute('data-stage-taste')) stopPreviewNow({ ease: true });
   }, { passive: true });
   ctx.listen(window, 'pointerdown', () => stopPreviewNow({ ease: true }), { passive: true, capture: true });
+  // The wheel steps rows anywhere on Home — over the title and its buttons as over the rows (the stage's front layer lets
+  // the pointer through, so the stage itself listens).
+  ctx.listen(stageRoot, 'wheel', (event) => rail.wheel(event), { passive: false });
   ctx.listen(window, 'wheel', () => stopPreviewNow({ ease: true }), { passive: true, capture: true });
   // The remote's Play key plays the current title from anywhere on Home when nothing else is playing.
   ctx.listen(window, 'keydown', (event) => {
@@ -1086,8 +1136,8 @@ function createHome(ctx) {
   });
   ctx.listen(rail.element, 'snacks-art-gone', () => rereadHome());
 
-  // An intent to play: Play / Resume RESTING focused on the stage warms the audio path its play
-  // would pay for (player/warm-start.js warmAudioIntent: in an idle period); focus moving on lets go of it. A pass through
+  // An intent to play: Play / Resume RESTING lit on the stage (by the keys or under the pointer) warms the audio path its
+  // play would pay for (player/warm-start.js warmAudioIntent: in an idle period); the light moving on lets go of it. A pass through
   // the actions on the way elsewhere (shorter than PLAY_INTENT_MS) asks nothing; browsing the rail never does.
   let audioIntent = null;
   let audioDwell = 0;
@@ -1097,17 +1147,22 @@ function createHome(ctx) {
     audioIntent?.();
     audioIntent = null;
   };
-  ctx.listen(panel.actionsZone, 'focusin', (event) => {
-    if (event.target?.dataset?.focusKey !== 'home:play') return endAudioIntent();
+  // Play held: lit by the keys (focused) or by the pointer (hovered: hover lights, it does not move focus).
+  const playHeld = () => {
+    const held = root().dataset.input === 'pointer' ? currentElement() : document.activeElement;
+    return held?.dataset?.focusKey === 'home:play';
+  };
+  const followPlayIntent = () => {
+    if (!playHeld()) return endAudioIntent();
     if (audioIntent || audioDwell) return;
     audioDwell = setTimeout(() => {
       audioDwell = 0;
-      if (alive && document.activeElement?.dataset?.focusKey === 'home:play') audioIntent = warmAudioIntent();
+      if (alive && playHeld()) audioIntent = warmAudioIntent();
     }, PLAY_INTENT_MS);
-  });
-  ctx.listen(panel.actionsZone, 'focusout', (event) => {
-    if (event.target?.dataset?.focusKey === 'home:play' && event.relatedTarget?.dataset?.focusKey !== 'home:play') endAudioIntent();
-  });
+  };
+  ctx.listen(panel.actionsZone, 'focusin', followPlayIntent);
+  ctx.listen(panel.actionsZone, 'focusout', () => queueMicrotask(() => alive && followPlayIntent()));
+  ctx.onCleanup(onCurrentChange(followPlayIntent));
   ctx.onCleanup(endAudioIntent);
 
   // The first key's zone lists (the subject's row, the rows next to it, the stage actions) are built in an idle moment
@@ -1196,6 +1251,7 @@ function createHome(ctx) {
       cancelAnimationFrame(afterKeyFrame);
       clearTimeout(wakeTimer);
       evidenceAbort?.abort();
+      clearTimeout(dipTimer);
       stage.destroy();
       rail.destroy();
       ambient.destroy();

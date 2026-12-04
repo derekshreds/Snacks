@@ -79,8 +79,8 @@ test('no UA-shadow pseudo-element in a selector keyed on a focus or html[data-*]
 const ZONE_ATTRIBUTE_THEN_DESCENDANT = /\[data-(?:has-current|recede)\b[^\]]*\][^\s>+~,]*\s*[>+~\s]\s*[^\s]/;
 const ZONE_ALLOWED = new Map([
   ['components.css', new Set([
-    '[data-has-current] .btn-primary:not([data-current])', // Home stage actions only (one zone)
-    '[data-has-current] .btn-primary:not([data-current])::after',
+    'html:not([data-input="pointer"]) [data-has-current] .btn-primary:not([data-current])', // Home stage actions only (one zone; keys, not the mouse)
+    'html:not([data-input="pointer"]) [data-has-current] .btn-primary:not([data-current])::after',
     '[data-recede] .card-link:not([data-current]) .card-art', // the residual (see above)
   ])],
   ['music.css', new Set([

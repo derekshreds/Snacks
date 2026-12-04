@@ -158,6 +158,7 @@
   --primary-rest-opacity: 0.86;                  /* the primary's white platter at rest: light grey, dark label */
   --primary-lift-scale: 1.04;                    /* the primary's platter when current (the label never scales) */
   --platter-selected: rgb(255 255 255 / 0.14);   /* selected but not current: the route tab, a season */
+  --platter-hover: rgb(255 255 255 / 0.10);      /* the pointer's hover over an option of a platter group, in place */
   --row-current: rgb(255 255 255 / 0.10);        /* content rows (episodes, tracks, settings rows) */
   --lift-rest-scale: 0.94;                       /* cards in grids and shelves rest smaller; current = 1 */
   --lift-rest-scale-rail: 0.92;                  /* Home rail tiles */

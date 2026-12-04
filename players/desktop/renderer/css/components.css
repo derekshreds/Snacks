@@ -73,10 +73,20 @@
   transition: transform var(--t-slide) var(--ease-slide);
 }
 .platter-part--start { width: var(--cap); border-radius: var(--cap) 0 0 var(--cap); }
-.platter-part--mid { width: 1px; }
+.platter-part--mid { width: 4px; } /* platter.js MID_BASE: whole device pixels at DPR 1, 1.25, 1.5, 1.75 and 2 */
 .platter-part--end { width: var(--cap); border-radius: 0 var(--cap) var(--cap) 0; }
 .platter[data-instant],
 .platter[data-instant] .platter-part { transition: none; }
+/* The pointer's hover in a group with a platter: the option is tinted where it is and keeps its own label colour (the
+   platter stays on the selected option; platter.js). Faded in and out in place, never a slide. */
+[data-platter-item] { transition: background-color var(--t-focus-out) var(--ease-out), color var(--t-label) var(--ease-out); }
+[data-platter-hover] {
+  background-color: var(--platter-hover);
+  color: var(--c-text) !important; /* over every group's "current on the white platter" dark label */
+  transition-duration: var(--t-focus-in), var(--t-label);
+}
+[data-platter-item="horizontal"] { border-radius: var(--radius-pill); }
+[data-platter-item="vertical"] { border-radius: var(--r-2); }
 .platter--menu { background: transparent; }
 /* Row platter (episode list, track lists: className 'platter--row'): the soft --row-current fill, never inverted
    (the list-row look). It fades in where it first appears (a placement is instant, the fill fades) and slides after. */
@@ -160,10 +170,17 @@ html[data-tv] .btn { --btn-platter-rest: var(--platter-rest-scale-tv); }
 /* It also yields while anything but a tile or a lift is current anywhere (focus.js html[data-current-look]): a field,
    a top-bar tab, a menu row, a key, a switch or a link draws its own current look, and a light primary beside it
    would read as a second current (as on the connect and sign-in forms). Nothing current = light rest. */
-[data-has-current] .btn-primary:not([data-current]),
-html[data-current-look]:not([data-current-look="tile"], [data-current-look="lift"]) .btn-primary:not([data-current]) { --btn-ink: var(--c-text); }
-[data-has-current] .btn-primary:not([data-current])::after,
-html[data-current-look]:not([data-current-look="tile"], [data-current-look="lift"]) .btn-primary:not([data-current])::after { opacity: 0; }
+/* Keyboard and remote only: with the mouse the primary never yields (a hover elsewhere would grey it, and leaving that
+   hover would light it again: the highlight seeming to jump back to it). */
+html:not([data-input="pointer"]) [data-has-current] .btn-primary:not([data-current]),
+html[data-current-look]:not([data-input="pointer"]):not([data-current-look="tile"], [data-current-look="lift"]) .btn-primary:not([data-current]) { --btn-ink: var(--c-text); }
+html:not([data-input="pointer"]) [data-has-current] .btn-primary:not([data-current])::after,
+html[data-current-look]:not([data-input="pointer"]):not([data-current-look="tile"], [data-current-look="lift"]) .btn-primary:not([data-current])::after { opacity: 0; }
+/* The mouse's hover is not the keyboard's focus: a hovered button lightens where it is (its own rest, a little brighter;
+   the primary goes from its light rest to full white) and keeps its label colour. Nothing else on the page changes. */
+html[data-input="pointer"] .btn[data-current-source="pointer"] { color: var(--btn-ink); }
+html[data-input="pointer"] .btn[data-current-source="pointer"]::before { background: color-mix(in srgb, var(--btn-rest), white 10%); }
+html[data-input="pointer"] .btn[data-current-source="pointer"]:not(.btn-primary)::after { opacity: 0; }
 .btn-accent { --btn-rest: var(--c-accent-deep); --btn-ink: #fff; }
 .btn-secondary { --btn-rest: var(--platter-rest); --btn-ink: var(--c-text); }
 .btn-secondary::before { box-shadow: var(--surface-edge); }
@@ -1397,6 +1414,8 @@ html[data-tv] .sheet--confirm .sheet-actions .btn { flex: 1; }
 .pin-countdown .tabular { font-variant-numeric: tabular-nums; }
 .pin-pad[data-locked] .pin-dots { opacity: 0.4; }
 .pin-keys { display: grid; grid-template-columns: repeat(3, var(--pin-key)); gap: var(--space-3) var(--space-5); }
+/* Where Unlock sits when the PIN's length is known (the pad unlocks by itself): an empty cell, the spinner while it checks. */
+.pin-key-gap { display: grid; place-items: center; width: var(--pin-key); height: var(--pin-key); }
 html[data-tv] .pin-pad { --pin-key: 96px; }
 /* Key recipe (PIN pad, TV keyboard): a resting platter circle; current = the white platter, dark digit;
    pressed = the platter scales 0.94. */

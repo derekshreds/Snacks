@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc;
 using Snacks.MediaServer.Data;
@@ -9,7 +10,7 @@ namespace Snacks.MediaServer.Accounts;
  *  Wire Shapes
  ******************************************************************/
 
-/// <summary> The contract <c>User</c>: <c>{ id, username, displayName, hasPin, restricted, avatar: { color, initials } }</c>. </summary>
+/// <summary> The contract <c>User</c>: <c>{ id, username, displayName, hasPin, pinLength?, restricted, avatar: { color, initials } }</c>. </summary>
 public sealed class PlayerUserView
 {
     /// <summary> Profile id. </summary>
@@ -23,6 +24,10 @@ public sealed class PlayerUserView
 
     /// <summary> Whether switching to this profile needs its PIN. </summary>
     public required bool HasPin { get; init; }
+
+    /// <summary> The PIN's length when known, so the player's pad unlocks as its last digit is typed; omitted without a PIN or while unknown. </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? PinLength { get; init; }
 
     /// <summary> Whether any parental control applies (rating limit, unrated hidden, library restriction). </summary>
     public required bool Restricted { get; init; }
@@ -41,6 +46,7 @@ public sealed class PlayerUserView
             Username    = user.Username,
             DisplayName = user.DisplayName,
             HasPin      = user.PinHash != null,
+            PinLength   = user.PinHash != null && user.PinLength is >= PlayerCredentialRules.MinPinLength and <= PlayerCredentialRules.MaxPinLength ? user.PinLength : null,
             Restricted  = IsRestricted(user),
             Avatar      = PlayerAvatarView.From(user),
         };
@@ -173,6 +179,15 @@ public sealed partial class PlayerPreferences
     /// <summary> When subtitles are shown: <c>foreign</c> (default), <c>always</c>, <c>forced</c>, <c>never</c>. </summary>
     public string SubtitleMode { get; init; } = "foreign";
 
+    /// <summary> Accepted <c>subtitleType</c> values. </summary>
+    public static IReadOnlyList<string> SubtitleTypes { get; } = ["regular", "sdh", "forced"];
+
+    /// <summary>
+    ///     Which kind of track to pick when subtitles show: <c>regular</c> (default), <c>sdh</c> (for the deaf and hard of
+    ///     hearing) or <c>forced</c>; the other kinds in the same language are the fallbacks (SubtitleDefaults).
+    /// </summary>
+    public string SubtitleType { get; init; } = "regular";
+
     /// <summary> Whether the next episode starts automatically. </summary>
     public bool AutoplayNext { get; init; } = true;
 
@@ -198,6 +213,8 @@ public sealed partial class PlayerPreferences
                 SubtitleLanguage = StoredLanguage(root, "subtitleLanguage"),
                 SubtitleMode     = root.TryGetProperty("subtitleMode", out var mode) && mode.ValueKind == JsonValueKind.String
                                    && SubtitleModes.Contains(mode.GetString()) ? mode.GetString()! : Default.SubtitleMode,
+                SubtitleType     = root.TryGetProperty("subtitleType", out var type) && type.ValueKind == JsonValueKind.String
+                                   && SubtitleTypes.Contains(type.GetString()) ? type.GetString()! : Default.SubtitleType,
                 AutoplayNext     = root.TryGetProperty("autoplayNext", out var autoplay) && autoplay.ValueKind is JsonValueKind.True or JsonValueKind.False
                                    ? autoplay.GetBoolean() : Default.AutoplayNext,
             };
@@ -239,6 +256,13 @@ public sealed partial class PlayerPreferences
             else problems.Add("subtitleMode must be foreign, always, forced or never.");
         }
 
+        var type = SubtitleType;
+        if (body.TryGetProperty("subtitleType", out var typeValue))
+        {
+            var text = typeValue.ValueKind == JsonValueKind.String ? typeValue.GetString()?.Trim().ToLowerInvariant() : null;
+            if (text != null && SubtitleTypes.Contains(text)) type = text;
+            else problems.Add("subtitleType must be regular, sdh or forced.");
+        }
         var autoplay = AutoplayNext;
         if (body.TryGetProperty("autoplayNext", out var autoplayValue))
         {
@@ -251,7 +275,7 @@ public sealed partial class PlayerPreferences
             error = string.Join(" ", problems);
             return null;
         }
-        return new PlayerPreferences { AudioLanguage = audio, SubtitleLanguage = subtitle, SubtitleMode = mode, AutoplayNext = autoplay };
+        return new PlayerPreferences { AudioLanguage = audio, SubtitleLanguage = subtitle, SubtitleMode = mode, SubtitleType = type, AutoplayNext = autoplay };
     }
 
     private static string? ReadLanguage(JsonElement body, string name, string? current, List<string> problems)

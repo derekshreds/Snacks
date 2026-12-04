@@ -1,8 +1,9 @@
 // PIN pad for PIN-protected profiles (4–8 digits). Hardware digits, Backspace and Enter work, and
-// the on-screen keys are a 3×4 grid zone for the remote.
+// the on-screen keys are a 3×4 grid zone for the remote. When the profile carries its PIN's length (pinLength), the
+// pad unlocks as the last digit goes in, by keyboard or by key, and has no Unlock key; without it, Unlock / Enter submit.
 //
 //   const pin = openPinPad({
-//     profile,                                   // { displayName, avatar }
+//     profile,                                   // { displayName, avatar, pinLength? }
 //     submit: (digits) => session.activate(profile.key, digits),  // resolve = unlocked; reject ShellError
 //   });
 //   await pin.closed → true when unlocked, false when cancelled
@@ -25,11 +26,11 @@ import { openSheet } from './sheet.js';
 import { avatar } from './avatar.js';
 import { icon } from './icons.js';
 import {
-  createPinState, press as pressDigit, erase as eraseDigit, canSubmit, submitted, failed, tick, keyStates, lockSeconds, PIN_MIN,
+  createPinState, press as pressDigit, erase as eraseDigit, canSubmit, complete, submitted, failed, tick, keyStates, lockSeconds, PIN_MIN,
 } from './pin-pad-model.js';
 
 export function openPinPad({ profile, submit, leave = null, title = null, prompt = 'Enter your PIN', container, priority } = {}) {
-  let pin = createPinState();
+  let pin = createPinState({ length: profile?.pinLength });
   let lockTimer = null;
   let shakeToken = 0;
   let unlocked = false;
@@ -81,8 +82,11 @@ export function openPinPad({ profile, submit, leave = null, title = null, prompt
   }
 
   function press(digit) {
+    const before = pin;
     pin = pressDigit(pin, digit, now());
     sheet.update();
+    // The last digit of a PIN of known length: it unlocks at once (one try per whole PIN, as Unlock was).
+    if (pin !== before && complete(pin)) confirm();
   }
 
   function erase() {
@@ -126,7 +130,7 @@ export function openPinPad({ profile, submit, leave = null, title = null, prompt
       const at = now();
       const keys = keyStates(pin, at);
       const seconds = lockSeconds(pin, at);
-      const dots = Math.max(PIN_MIN, pin.digits.length);
+      const dots = pin.length ?? Math.max(PIN_MIN, pin.digits.length);
       return html`<div class="pin-pad" aria-busy=${pin.busy ? 'true' : 'false'} ?data-locked=${seconds > 0}>
         <div class="pin-pad-header">
           ${profile ? html`<span class="pin-pad-avatar">${avatar(profile, { size: 'lg' })}</span>` : icon('lock')}
@@ -141,11 +145,15 @@ export function openPinPad({ profile, submit, leave = null, title = null, prompt
           <!-- The countdown is not a live region: the alert above is announced once, not every second. -->
           ${seconds ? html`<div class="pin-countdown">Try again in <span class="tabular">${formatClock(seconds)}</span></div>` : nothing}
         </div>
-        <div class="pin-keys" data-focus-zone="grid" data-focus-cols="3" data-focus-zone-key="pin-pad" data-focus-memory="off">
+        <!-- A PIN of known length: [ (empty) 0 ⌫ ], moved through by position (the empty cell would put a column count off by
+             one); otherwise [ ⌫ 0 Unlock ] by columns. -->
+        <div class="pin-keys" data-focus-zone="grid" data-focus-cols=${pin.length ? nothing : '3'} data-focus-zone-key="pin-pad" data-focus-memory="off">
           ${['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => key(digit, () => press(digit), { state: keys.digit, entry: digit === '1' }))}
-          ${key(icon('backspace'), erase, { className: 'pin-key--quiet', aria: 'Delete', state: keys.erase })}
+          ${pin.length ? html`<span class="pin-key-gap" aria-hidden="true">${pin.busy ? html`<span class="spinner"></span>` : nothing}</span>`
+            : key(icon('backspace'), erase, { className: 'pin-key--quiet', aria: 'Delete', state: keys.erase })}
           ${key('0', () => press('0'), { state: keys.digit })}
-          ${key(pin.busy ? html`<span class="spinner"></span>` : icon('arrow-right'), confirm, { className: 'pin-key--ok', aria: 'Unlock', state: keys.submit })}
+          ${pin.length ? key(icon('backspace'), erase, { className: 'pin-key--quiet', aria: 'Delete', state: keys.erase })
+            : key(pin.busy ? html`<span class="spinner"></span>` : icon('arrow-right'), confirm, { className: 'pin-key--ok', aria: 'Unlock', state: keys.submit })}
         </div>
       </div>`;
     },
