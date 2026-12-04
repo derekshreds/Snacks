@@ -29,6 +29,25 @@ import {
   createPinState, press as pressDigit, erase as eraseDigit, canSubmit, complete, submitted, failed, tick, keyStates, lockSeconds, PIN_MIN,
 } from './pin-pad-model.js';
 
+// After a PIN of known length unlocks on its last digit, an Enter pressed out of habit lands on whatever the app shows next
+// (Home's lit title would play or open): it is swallowed for this long after the pad closes.
+const ENTER_GRACE_MS = 600;
+
+/** Swallows the next Enter (not a held repeat) for `ms`: ahead of the app's own key handling (capture, default prevented). */
+function swallowEnter(ms) {
+  const until = performance.now() + ms;
+  const stop = () => window.removeEventListener('keydown', eat, true);
+  function eat(event) {
+    if (performance.now() > until) return stop();
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    event.stopPropagation();
+    stop();
+  }
+  window.addEventListener('keydown', eat, true);
+  setTimeout(stop, ms);
+}
+
 export function openPinPad({ profile, submit, leave = null, title = null, prompt = 'Enter your PIN', container, priority } = {}) {
   let pin = createPinState({ length: profile?.pinLength });
   let lockTimer = null;
@@ -59,7 +78,7 @@ export function openPinPad({ profile, submit, leave = null, title = null, prompt
     }, 1000);
   }
 
-  async function confirm() {
+  async function confirm({ auto = false } = {}) {
     if (!canSubmit(pin, now())) return;
     const digits = pin.digits;
     pin = submitted(pin);
@@ -68,6 +87,7 @@ export function openPinPad({ profile, submit, leave = null, title = null, prompt
       await submit(digits);
       unlocked = true;
       sheet.close(true);
+      if (auto) swallowEnter(ENTER_GRACE_MS);
     } catch (failure) {
       if (!sheet.isOpen) return; // closed meanwhile (the user was taken elsewhere)
       if (leave?.(failure) === true) {
@@ -86,7 +106,7 @@ export function openPinPad({ profile, submit, leave = null, title = null, prompt
     pin = pressDigit(pin, digit, now());
     sheet.update();
     // The last digit of a PIN of known length: it unlocks at once (one try per whole PIN, as Unlock was).
-    if (pin !== before && complete(pin)) confirm();
+    if (pin !== before && complete(pin)) confirm({ auto: true });
   }
 
   function erase() {
