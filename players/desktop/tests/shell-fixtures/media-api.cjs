@@ -570,7 +570,7 @@ function createMediaApi({ heartbeatSeconds = 10, leaseMs = LEASE_MS, sweepMs = S
   // itemId → { [variantId]: rule, producers?: { [variantId]: label } } (setCapacity; capacityAnswer above).
   const capacityRules = new Map();
   const dropped = new Set(); // event names the app never receives (a lost event)
-  const preferences = { audioLanguage: null, subtitleLanguage: null, subtitleMode: 'foreign', autoplayNext: true };
+  const preferences = { audioLanguage: null, subtitleLanguage: null, subtitleMode: 'foreign', autoForcedSubtitles: true, autoplayNext: true };
   let sweeper = null;
   const timers = new Set();
 
@@ -720,9 +720,9 @@ function createMediaApi({ heartbeatSeconds = 10, leaseMs = LEASE_MS, sweepMs = S
       || version.audio.find((track) => track.default) || version.audio[0] || null;
   }
 
-  /** SubtitleDefaults.Choose over the version's text tracks. */
+  /** SubtitleDefaults.Choose over the version's text tracks (no forced one when autoForcedSubtitles is off). */
   function defaultSubtitle(version, audio) {
-    const tracks = version.subtitles.filter((track) => !track.imageBased);
+    const tracks = version.subtitles.filter((track) => !track.imageBased && (preferences.autoForcedSubtitles !== false || !track.forced));
     const wanted = language(preferences.subtitleLanguage ?? preferences.audioLanguage);
     const spoken = language(audio?.language);
     const full = (lang) => tracks.find((track) => !track.forced && language(track.language) === lang) ?? null;

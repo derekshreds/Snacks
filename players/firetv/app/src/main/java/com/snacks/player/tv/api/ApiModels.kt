@@ -411,6 +411,11 @@ data class Preferences(
     val subtitleMode: String = "foreign",
     /** Which kind of subtitle track is picked first: regular, sdh or forced (the others in the language stand in). */
     val subtitleType: String = "regular",
+    /**
+     * Whether a forced subtitle track may be picked automatically (the title's default, the carry to the next title); off,
+     * only when the viewer picks one. Null: a server without the setting (its forced tracks stay automatic).
+     */
+    val autoForcedSubtitles: Boolean? = null,
     val autoplayNext: Boolean = true,
 )
 

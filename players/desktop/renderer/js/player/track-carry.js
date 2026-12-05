@@ -8,6 +8,9 @@
 //   subtitles  by language, then forced and SDH as chosen, then text over image when text was chosen;
 //   "off"      no full subtitles — but forced ones stay (the server's "off" drops them too): the next title's forced
 //              track in the language of the audio it plays, else off.
+// With forced tracks kept out of automatic picks (Settings › Auto-select forced subtitles off: autoForced false), "off"
+// stays off and a carried regular or SDH choice never lands on a forced track; a forced track the viewer chose is still
+// carried (their own pick).
 // Matched ids go into POST /playback/sessions when the next title has one version (the server then picks the method
 // once: a Spanish AC-3 track Direct Streams from the start instead of a PATCH restart); with several versions the
 // player switches after the create (matchOnSession on the session's own lists).
@@ -58,9 +61,10 @@ export function matchAudio(wanted, candidates = []) {
  * the audio the next title plays (for "off": its forced track). Returns an id, 'off', or null (no track in that
  * language: the server's preferences decide).
  */
-export function matchSubtitle(wanted, candidates = [], { audioLanguage = null, readLanguage = null } = {}) {
+export function matchSubtitle(wanted, candidates = [], { audioLanguage = null, readLanguage = null, autoForced = true } = {}) {
   const list = candidates ?? [];
   if (wanted === 'off') {
+    if (!autoForced) return 'off';
     // Off keeps a forced track only in the language the viewer reads (their subtitle language, else their audio
     // language; with neither, the audio's): never a forced track in a foreign language.
     const audio = languageKey(audioLanguage);
@@ -70,7 +74,7 @@ export function matchSubtitle(wanted, candidates = [], { audioLanguage = null, r
   }
   const language = wanted?.language ?? null;
   if (!language) return null;
-  const same = list.filter((track) => languageKey(track.language) === language);
+  const same = list.filter((track) => languageKey(track.language) === language && (autoForced || wanted.forced || !track.forced));
   if (!same.length) return null;
   const rank = (track) => {
     const described = describeSubtitle(track);
@@ -95,11 +99,11 @@ function compare(a, b) {
  * language of the audio playing now (the forced-track language when no audio choice is carried). Nulls let the server
  * decide by the profile's preferences.
  */
-export function carryTracks(carry, version, { playingLanguage = null, readLanguage = null } = {}) {
+export function carryTracks(carry, version, { playingLanguage = null, readLanguage = null, autoForced = true } = {}) {
   const audio = carry?.audio ? matchAudio(carry.audio, version?.audio) : null;
   const defaultAudio = (version?.audio ?? []).find((track) => track.default) ?? version?.audio?.[0] ?? null;
   const audioLanguage = audio?.language ?? (carry?.audio ? null : languageKey(playingLanguage)) ?? languageKey(defaultAudio?.language);
-  const subtitleId = carry?.subtitle ? matchSubtitle(carry.subtitle, version?.subtitles, { audioLanguage, readLanguage }) : null;
+  const subtitleId = carry?.subtitle ? matchSubtitle(carry.subtitle, version?.subtitles, { audioLanguage, readLanguage, autoForced }) : null;
   return { audioIndex: audio ? audio.index : null, subtitleId };
 }
 
@@ -107,13 +111,13 @@ export function carryTracks(carry, version, { playingLanguage = null, readLangua
  * The same match on a session's own lists (`audioTracks`, `subtitleTracks`) after a create the version was not known for:
  * { audioIndex, subtitleId } to switch to, each null when what the server selected already matches (or nothing does).
  */
-export function matchOnSession(carry, session, { playingLanguage = null, readLanguage = null } = {}) {
+export function matchOnSession(carry, session, { playingLanguage = null, readLanguage = null, autoForced = true } = {}) {
   const audioTracks = session?.audioTracks ?? [];
   const subtitleTracks = session?.subtitleTracks ?? [];
   const selectedAudio = audioTracks.find((track) => track.selected) ?? audioTracks[0] ?? null;
   const audio = carry?.audio ? matchAudio(carry.audio, audioTracks) : null;
   const language = audio?.language ?? (carry?.audio ? null : languageKey(playingLanguage)) ?? selectedAudio?.language;
-  const subtitle = carry?.subtitle ? matchSubtitle(carry.subtitle, subtitleTracks, { audioLanguage: language, readLanguage }) : null;
+  const subtitle = carry?.subtitle ? matchSubtitle(carry.subtitle, subtitleTracks, { audioLanguage: language, readLanguage, autoForced }) : null;
   const selectedSubtitle = subtitleTracks.find((track) => track.selected)?.id ?? 'off';
   return {
     audioIndex: audio && audio.index !== selectedAudio?.index ? audio.index : null,

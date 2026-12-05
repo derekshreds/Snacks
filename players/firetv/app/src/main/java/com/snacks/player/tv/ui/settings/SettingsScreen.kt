@@ -116,6 +116,7 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
     fun toggleAutoplay() = state.value.server?.let { now -> (!now.autoplayNext).let { v -> saveServer("autoplayNext", v) { it.copy(autoplayNext = v) } } }
     fun setSubtitleMode(v: String) = saveServer("subtitleMode", v) { it.copy(subtitleMode = v) }
     fun setSubtitleType(v: String) = saveServer("subtitleType", v) { it.copy(subtitleType = v) }
+    fun toggleAutoForced() = state.value.server?.autoForcedSubtitles?.let { now -> (!now).let { v -> saveServer("autoForcedSubtitles", v) { it.copy(autoForcedSubtitles = v) } } }
     fun setAudioLanguage(v: String?) = saveServer("audioLanguage", v) { it.copy(audioLanguage = v) }
     fun setSubtitleLanguage(v: String?) = saveServer("subtitleLanguage", v) { it.copy(subtitleLanguage = v) }
 
@@ -258,7 +259,12 @@ fun SettingsScreen(graph: AppGraph, navigator: Navigator) {
                     item { SettingRow("Audio language", server?.let { SettingsOptions.languageName(it.audioLanguage, "Original language") } ?: "…", {}, sub = "Preferred when a title has several audio tracks.", menu = server?.let { now -> RowMenu(SettingsOptions.languageChoices("Original language"), now.audioLanguage) { vm.setAudioLanguage(it) } }) }
                     item { SettingRow("Subtitles", server?.let { SettingsOptions.label(SettingsOptions.SUBTITLE_MODE, it.subtitleMode) } ?: "…", {}, menu = server?.let { now -> RowMenu.of(SettingsOptions.SUBTITLE_MODE, now.subtitleMode, vm::setSubtitleMode) }) }
                     item { SettingRow("Subtitle language", server?.let { SettingsOptions.languageName(it.subtitleLanguage, "Same as audio") } ?: "…", {}, menu = server?.let { now -> RowMenu(SettingsOptions.languageChoices("Same as audio"), now.subtitleLanguage) { vm.setSubtitleLanguage(it) } }) }
-                    item { SettingRow("Preferred subtitles", server?.let { SettingsOptions.label(SettingsOptions.SUBTITLE_TYPE, it.subtitleType) } ?: "…", {}, pos = Pos.Last, sub = "Regular, SDH or forced, in your subtitle language. The other kinds stand in when it has none.", menu = server?.let { now -> RowMenu.of(SettingsOptions.SUBTITLE_TYPE, now.subtitleType, vm::setSubtitleType) }) }
+                    // (Auto-select forced subtitles: only from a server that has the setting.)
+                    val autoForced = server?.autoForcedSubtitles
+                    item { SettingRow("Preferred subtitles", server?.let { SettingsOptions.label(SettingsOptions.SUBTITLE_TYPE, it.subtitleType) } ?: "…", {}, pos = if (autoForced == null) Pos.Last else Pos.Middle, sub = "Regular, SDH or forced, in your subtitle language. The other kinds stand in when it has none.", menu = server?.let { now -> RowMenu.of(SettingsOptions.SUBTITLE_TYPE, now.subtitleType, vm::setSubtitleType) }) }
+                    if (autoForced != null) {
+                        item { SettingRow("Auto-select forced subtitles", if (autoForced) "On" else "Off", vm::toggleAutoForced, pos = Pos.Last, sub = "Forced subtitles translate foreign-language parts. Off: only when you pick them, so image-based ones never make your server transcode.", toggle = true) }
+                    }
                     item { Section("Subtitle appearance", null) }
                     item {
                         // The desktop's subtitle preview (settings.css:89-119, settings.js:317): a 9 rem scene, two soft

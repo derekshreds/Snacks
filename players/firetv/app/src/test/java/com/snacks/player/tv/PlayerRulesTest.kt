@@ -366,4 +366,123 @@ class PlayerRulesTest {
         // No end of title, no card.
         assertEquals(false, layers.upNextShown(upNext = false, layer = playing, offers = false))
     }
+
+    // ---- Scrub (the desktop player's scrub.js rules) -------------------------------------------------------------------------
+
+    private val scrub = com.snacks.player.tv.playback.Scrub
+
+    @Test
+    fun scrubStepsAccelerateAndAreCappedForShortTitles() {
+        assertEquals(listOf(10, 10, 20, 20, 30, 30, 60, 60, 120).map { it * 1000L }, listOf(1, 3, 4, 8, 9, 15, 16, 25, 26).map { scrub.step(it, 7_200_000) })
+        assertEquals("a 3-minute short never jumps more than ~1/25", 10_000L, scrub.step(30, 180_000))
+        assertEquals(72_000L, scrub.step(30, 1_800_000))
+        assertEquals(120_000L, scrub.step(30, 0))
+    }
+
+    @Test
+    fun scrubOneGestureMovesAPreviewAndCommitsOnce() {
+        val s = com.snacks.player.tv.playback.Scrub()
+        assertNull(s.commit())
+        assertEquals(110_000L, s.press(1, 100_000, 3_600_000, repeat = false, atMs = 0))
+        // (Repeats 10 ms apart: the ladder's steps, the hold speed's being less.)
+        assertEquals("the position is read only at the gesture's start", 120_000L, s.press(1, 999_000, 3_600_000, repeat = true, atMs = 10))
+        s.press(1, 0, 3_600_000, repeat = true, atMs = 20)
+        assertEquals("the 4th move steps 20 s", 150_000L, s.press(1, 0, 3_600_000, repeat = true, atMs = 30))
+        assertEquals("a reversal starts again at 10 s", 140_000L, s.press(-1, 0, 3_600_000, repeat = false, atMs = 40))
+        assertTrue("held: it commits on release", s.held)
+        assertEquals(140_000L, s.commit())
+        assertFalse(s.active)
+        s.press(1, 3_595_000, 3_600_000, repeat = false, atMs = 5_000)
+        assertEquals("never past the last second", 3_599_000L, s.previewMs)
+        s.cancel()
+        assertNull(s.commit())
+    }
+
+    /** Taps [count] times, [every] ms apart from [from], each committed before the next (the remote rested): each tap's step. */
+    private fun tapSteps(s: com.snacks.player.tv.playback.Scrub, count: Int, every: Long, dir: Int = 1, from: Long = 0): List<Long> {
+        var position = 3_000_000L
+        return (0 until count).map { i ->
+            val step = kotlin.math.abs(s.press(dir, position, 7_200_000, repeat = false, atMs = from + i * every) - position)
+            position = s.commit()!!
+            step
+        }
+    }
+
+    @Test
+    fun scrubQuickTapsCarryOnTheRunAndEasyTapsAreTenSecondsAsBefore() {
+        assertEquals(listOf(10, 10, 10, 20, 20, 20, 20, 20, 30, 30).map { it * 1000L }, tapSteps(com.snacks.player.tv.playback.Scrub(), 10, 200))
+        assertEquals(List(6) { 10_000L }, tapSteps(com.snacks.player.tv.playback.Scrub(), 6, com.snacks.player.tv.playback.Scrub.STREAK_MS + 1))
+        // Taps into one open preview (the remote's 900 ms rest not over): a tap 700 ms after the last starts again at 10 s.
+        val open = com.snacks.player.tv.playback.Scrub()
+        assertEquals(listOf(10, 20, 30, 40, 50).map { it * 1000L }, listOf(0L, 300, 1000, 1300, 1600).map { open.press(1, 0, 7_200_000, repeat = false, atMs = it) })
+        val s = com.snacks.player.tv.playback.Scrub()
+        tapSteps(s, 5, 200)
+        assertEquals("reversing starts again", listOf(10_000L, 10_000L), tapSteps(s, 2, 200, dir = -1, from = 1000))
+        tapSteps(s, 5, 200, from = 2000)
+        s.press(1, 0, 7_200_000, repeat = false, atMs = 3000)
+        s.cancel()
+        assertEquals("Back (cancel) ends the run", listOf(10_000L), tapSteps(s, 1, 200, from = 3100))
+    }
+
+    /** A hold: key-down at 0, the first repeat after [delay] ms, then every [every] ms; the preview after each press. */
+    private fun hold(presses: Int, every: Long, delay: Long = 500, durationMs: Long = 7_200_000, leastMs: Long = 0): List<Long> {
+        val s = com.snacks.player.tv.playback.Scrub()
+        return (0 until presses).map { i -> s.press(1, 0, durationMs, repeat = i > 0, atMs = if (i == 0) 0 else delay + (i - 1) * every, leastMs = leastMs) }
+    }
+
+    @Test
+    fun scrubAHeldKeyIsNeverSlowerThanTheLadderAndFasterOnASlowRepeat() {
+        for (every in listOf(30L, 50L, 90L)) {
+            var ladder = 0L
+            hold(120, every).forEachIndexed { i, preview ->
+                ladder = minOf(7_199_000L, ladder + scrub.step(i + 1, 7_200_000))
+                assertTrue("$every ms repeat, press ${i + 1}: $preview < $ladder", preview >= ladder)
+            }
+        }
+        // This remote (~50 ms repeats after 500 ms): an hour ahead in a 2-hour film within 3 s of holding (10 s a press took 18 s).
+        val remote = hold(200, 50)
+        val press = remote.indexOfFirst { it >= 3_600_000 }
+        assertTrue("an hour ahead at press ${press + 1}", press > 0 && 500 + (press - 1) * 50 <= 3000)
+        // A slow repeat (90 ms): an hour ahead within 3.5 s (the ladder alone took 4.5 s).
+        val slow = hold(200, 90, delay = 375)
+        val at = slow.indexOfFirst { it >= 3_600_000 }
+        assertTrue("an hour ahead at press ${at + 1}", at > 0 && 375 + (at - 1) * 90 <= 3500)
+        assertEquals(1800.0, scrub.holdSpeed(10_000, 7_200_000), 0.0)
+        assertEquals(330.0, scrub.holdSpeed(10_000, 1_320_000), 0.0)
+        assertEquals(300.0, scrub.holdSpeed(10_000, 0), 0.0)
+        assertEquals(scrub.HOLD_START_SPEED, scrub.holdSpeed(0, 7_200_000), 0.0)
+    }
+
+    @Test
+    fun scrubAHoldWhoseKeyDownJumpedAtOnceStartsAtTheFirstStepWhateverRanBefore() {
+        val s = com.snacks.player.tv.playback.Scrub()
+        // An earlier long hold, played from.
+        s.press(1, 0, 7_200_000, repeat = false, atMs = 0, downMs = 0)
+        var t = 500L
+        while (t <= 4000) { s.press(1, 0, 7_200_000, repeat = true, atMs = t, downMs = 0); t += 50 }
+        s.commit()
+        // 20 s on, controls hidden: the key-down jumped 10 s at once, so the scrub sees the hold from its first repeat.
+        val first = s.press(1, 1_000_000, 7_200_000, repeat = true, atMs = 24_500, downMs = 24_000)
+        assertEquals("the first step, not the earlier run's", 1_010_000L, first)
+        val next = s.press(1, 0, 7_200_000, repeat = true, atMs = 24_550, downMs = 24_000)
+        assertTrue("no leap after it (${next - first} ms)", next - first <= 20_000)
+        // Fast-forward held the same way: its own 30 s first, then faster, timed from its key-down.
+        s.commit()
+        assertEquals(2_030_000L, s.press(1, 2_000_000, 7_200_000, repeat = true, atMs = 60_500, leastMs = 30_000, downMs = 60_000))
+        var ff = 2_030_000L
+        for (i in 1..60) ff = s.press(1, 0, 7_200_000, repeat = true, atMs = 60_500 + i * 50L, leastMs = 30_000, downMs = 60_000)
+        assertTrue("faster the longer it is held (${ff - 2_030_000} ms in 3 s)", ff - 2_030_000 >= 60 * 30_000)
+    }
+
+    @Test
+    fun scrubAHeldFastForwardNeverStepsLessThanItsThirtySecondsAndALateRepeatNeverLeaps() {
+        hold(40, 50, leastMs = 30_000).zipWithNext().forEach { (a, b) -> assertTrue("${b - a} ms step", b - a >= 30_000 || b == 7_199_000L) }
+        val s = com.snacks.player.tv.playback.Scrub()
+        s.press(1, 0, 7_200_000, repeat = false, atMs = 0)
+        var t = 400L
+        while (t <= 3000) { s.press(1, 0, 7_200_000, repeat = true, atMs = t); t += 90 }
+        val before = s.previewMs
+        val after = s.press(1, 0, 7_200_000, repeat = true, atMs = 8000)
+        assertTrue("${after - before} ms in one late repeat", after - before <= maxOf(scrub.step(99, 7_200_000), (1800 * scrub.HOLD_STEP_MAX_MS)))
+    }
 }

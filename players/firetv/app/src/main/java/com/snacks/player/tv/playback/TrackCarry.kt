@@ -81,8 +81,10 @@ object TrackCarry {
      * the language of the audio the next title plays (for "off": its forced track). Returns an id, [OFF], or null (no
      * track in that language: the server's preferences decide).
      */
-    fun matchSubtitle(wanted: Subtitle?, off: Boolean, candidates: List<SubtitleTrack>, audioLanguage: String? = null, readLanguage: String? = null): String? {
+    fun matchSubtitle(wanted: Subtitle?, off: Boolean, candidates: List<SubtitleTrack>, audioLanguage: String? = null, readLanguage: String? = null, autoForced: Boolean = true): String? {
         if (off) {
+            // Forced tracks kept out of automatic picks ([autoForced] false): off stays off.
+            if (!autoForced) return OFF
             // Off keeps a forced track only in the language the viewer reads ([readLanguage]: their subtitle language, else
             // their audio language; with neither, the audio's): never a forced track in a foreign language.
             val audio = languageKey(audioLanguage)
@@ -91,7 +93,8 @@ object TrackCarry {
             return forced?.id ?: OFF
         }
         val language = wanted?.language ?: return null
-        val same = candidates.filter { languageKey(it.language) == language }
+        // Forced tracks kept out of automatic picks: a regular or SDH choice never lands on one (a forced pick still carries).
+        val same = candidates.filter { languageKey(it.language) == language && (autoForced || wanted.forced || !it.forced) }
         if (same.isEmpty()) return null
         return same.sortedWith(
             compareBy<SubtitleTrack>(
@@ -108,11 +111,11 @@ object TrackCarry {
      * [carry]. [playingLanguage]: the language of the audio playing now (the forced-track language when no audio choice
      * is carried). Nulls let the server decide by the profile's preferences.
      */
-    fun carryTracks(carry: Choice?, audio: List<AudioTrack>, subtitles: List<SubtitleTrack>, playingLanguage: String? = null, readLanguage: String? = null): Ids {
+    fun carryTracks(carry: Choice?, audio: List<AudioTrack>, subtitles: List<SubtitleTrack>, playingLanguage: String? = null, readLanguage: String? = null, autoForced: Boolean = true): Ids {
         val matched = carry?.audio?.let { matchAudio(it, audio) }
         val defaultAudio = audio.firstOrNull { it.default } ?: audio.firstOrNull()
         val audioLanguage = matched?.language ?: (if (carry?.audio != null) null else languageKey(playingLanguage)) ?: languageKey(defaultAudio?.language)
-        val subtitleId = if (carry != null && (carry.subtitle != null || carry.off)) matchSubtitle(carry.subtitle, carry.off, subtitles, audioLanguage, readLanguage) else null
+        val subtitleId = if (carry != null && (carry.subtitle != null || carry.off)) matchSubtitle(carry.subtitle, carry.off, subtitles, audioLanguage, readLanguage, autoForced) else null
         return Ids(matched?.index, subtitleId)
     }
 
@@ -120,11 +123,11 @@ object TrackCarry {
      * The same match on a session's own lists after a create the version was not known for: the ids to switch to, each
      * null when what the server selected already matches (or nothing does).
      */
-    fun matchOnSession(carry: Choice?, audioTracks: List<AudioTrack>, subtitleTracks: List<SubtitleTrack>, playingLanguage: String? = null, readLanguage: String? = null): Ids {
+    fun matchOnSession(carry: Choice?, audioTracks: List<AudioTrack>, subtitleTracks: List<SubtitleTrack>, playingLanguage: String? = null, readLanguage: String? = null, autoForced: Boolean = true): Ids {
         val selectedAudio = audioTracks.firstOrNull { it.selected } ?: audioTracks.firstOrNull()
         val matched = carry?.audio?.let { matchAudio(it, audioTracks) }
         val language = matched?.language ?: (if (carry?.audio != null) null else languageKey(playingLanguage)) ?: selectedAudio?.language
-        val subtitle = if (carry != null && (carry.subtitle != null || carry.off)) matchSubtitle(carry.subtitle, carry.off, subtitleTracks, language, readLanguage) else null
+        val subtitle = if (carry != null && (carry.subtitle != null || carry.off)) matchSubtitle(carry.subtitle, carry.off, subtitleTracks, language, readLanguage, autoForced) else null
         val selectedSubtitle = subtitleTracks.firstOrNull { it.selected }?.id ?: OFF
         return Ids(
             audioIndex = matched?.index?.takeIf { it != selectedAudio?.index },

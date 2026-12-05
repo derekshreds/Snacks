@@ -188,6 +188,13 @@ public sealed partial class PlayerPreferences
     /// </summary>
     public string SubtitleType { get; init; } = "regular";
 
+    /// <summary>
+    ///     Whether a forced track (translations of foreign-language parts) may be picked on its own: in a title's default
+    ///     subtitles and in the player's carry to the next title. Off: forced tracks show only when the viewer picks one, so an
+    ///     image-based one is never burned in (a transcode) unasked.
+    /// </summary>
+    public bool AutoForcedSubtitles { get; init; } = true;
+
     /// <summary> Whether the next episode starts automatically. </summary>
     public bool AutoplayNext { get; init; } = true;
 
@@ -215,6 +222,8 @@ public sealed partial class PlayerPreferences
                                    && SubtitleModes.Contains(mode.GetString()) ? mode.GetString()! : Default.SubtitleMode,
                 SubtitleType     = root.TryGetProperty("subtitleType", out var type) && type.ValueKind == JsonValueKind.String
                                    && SubtitleTypes.Contains(type.GetString()) ? type.GetString()! : Default.SubtitleType,
+                AutoForcedSubtitles = root.TryGetProperty("autoForcedSubtitles", out var forced) && forced.ValueKind is JsonValueKind.True or JsonValueKind.False
+                                   ? forced.GetBoolean() : Default.AutoForcedSubtitles,
                 AutoplayNext     = root.TryGetProperty("autoplayNext", out var autoplay) && autoplay.ValueKind is JsonValueKind.True or JsonValueKind.False
                                    ? autoplay.GetBoolean() : Default.AutoplayNext,
             };
@@ -263,6 +272,12 @@ public sealed partial class PlayerPreferences
             if (text != null && SubtitleTypes.Contains(text)) type = text;
             else problems.Add("subtitleType must be regular, sdh or forced.");
         }
+        var autoForced = AutoForcedSubtitles;
+        if (body.TryGetProperty("autoForcedSubtitles", out var forcedValue))
+        {
+            if (forcedValue.ValueKind is JsonValueKind.True or JsonValueKind.False) autoForced = forcedValue.GetBoolean();
+            else problems.Add("autoForcedSubtitles must be true or false.");
+        }
         var autoplay = AutoplayNext;
         if (body.TryGetProperty("autoplayNext", out var autoplayValue))
         {
@@ -275,7 +290,10 @@ public sealed partial class PlayerPreferences
             error = string.Join(" ", problems);
             return null;
         }
-        return new PlayerPreferences { AudioLanguage = audio, SubtitleLanguage = subtitle, SubtitleMode = mode, SubtitleType = type, AutoplayNext = autoplay };
+        return new PlayerPreferences
+        {
+            AudioLanguage = audio, SubtitleLanguage = subtitle, SubtitleMode = mode, SubtitleType = type, AutoForcedSubtitles = autoForced, AutoplayNext = autoplay,
+        };
     }
 
     private static string? ReadLanguage(JsonElement body, string name, string? current, List<string> problems)

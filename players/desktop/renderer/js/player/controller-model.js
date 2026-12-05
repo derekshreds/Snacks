@@ -179,10 +179,10 @@ export function carrying(carry) {
  * subtitle id go into the POST (so the server picks the method once) — `request` unchanged when neither matched; with
  * several versions (or no detail read), `pending` asks for the match on the session once it is created (#carryOnto).
  */
-export function carriedCreate({ request, carry, detail, playingLanguage = null, readLanguage = null }) {
+export function carriedCreate({ request, carry, detail, playingLanguage = null, readLanguage = null, autoForced = true }) {
   const versions = Array.isArray(detail?.versions) ? detail.versions : [];
   if (versions.length !== 1 || !Number.isInteger(versions[0]?.id)) return { request, pending: { playingLanguage } };
-  const { audioIndex, subtitleId } = carryTracks(carry, versions[0], { playingLanguage, readLanguage });
+  const { audioIndex, subtitleId } = carryTracks(carry, versions[0], { playingLanguage, readLanguage, autoForced });
   if (audioIndex === null && subtitleId === null) return { request, pending: null };
   return { request: { ...request, versionId: versions[0].id, audioIndex, subtitleId, soleVersion: true }, pending: null };
 }

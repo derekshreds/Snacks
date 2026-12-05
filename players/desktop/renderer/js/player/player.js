@@ -640,7 +640,7 @@ class Player {
    * the create (#adopt).
    */
   #carried(request, detail, playingLanguage) {
-    const created = carriedCreate({ request, carry: this.#carry, detail, playingLanguage, readLanguage: this.#readLanguage() });
+    const created = carriedCreate({ request, carry: this.#carry, detail, playingLanguage, readLanguage: this.#readLanguage(), autoForced: this.#autoForced() });
     if (created.pending) this.#carryPending = created.pending;
     return created.request;
   }
@@ -861,7 +861,7 @@ class Player {
     const s = this.s;
     const { playingLanguage } = this.#carryPending;
     this.#carryPending = null;
-    const match = matchOnSession(this.#carry, session, { playingLanguage, readLanguage: this.#readLanguage() });
+    const match = matchOnSession(this.#carry, session, { playingLanguage, readLanguage: this.#readLanguage(), autoForced: this.#autoForced() });
     let audioIndex = null;
     if (match.audioIndex !== null) {
       const track = session.audioTracks?.find((candidate) => candidate.index === match.audioIndex);
@@ -3325,7 +3325,7 @@ class Player {
         this.#showControls({ focusPlay: true });
         break;
       case 'scrub':
-        this.#scrubPress(value, Boolean(event.repeat));
+        this.#scrubPress(value, Boolean(event.repeat), event.timeStamp);
         break;
       case 'seek':
         this.#seekBy(value, { hud: true });
@@ -3387,11 +3387,13 @@ class Player {
 
   // ---- Accelerating scrub (←/→ and the remote; commits once, on release) -----------------------------
 
-  #scrubPress(direction, repeat) {
+  #scrubPress(direction, repeat, at) {
     const s = this.s;
     if (!s.session || !s.duration) return;
     this.#cancelTimer('scrub-commit');
-    const preview = this.#scrub.press(direction, { position: this.#position(), duration: s.duration, repeat });
+    // The key's own time: a held key's speed and a quick tap's run are timed from it (scrub.js).
+    const now = Number.isFinite(at) && at > 0 ? at : performance.now();
+    const preview = this.#scrub.press(direction, { position: this.#position(), duration: s.duration, repeat, now });
     this.#showControls();
     // The scrubber renders with the controls; paint the preview right after.
     queueMicrotask(() => queueMicrotask(() => this.#refs.scrubber?.setPreview(this.#scrub.active ? this.#scrub.preview : null)));
@@ -3651,6 +3653,11 @@ class Player {
   /** The language the viewer reads subtitles in: their subtitle language, else their audio language (null: neither set). */
   #readLanguage() {
     return this.#serverPrefs?.subtitleLanguage ?? this.#serverPrefs?.audioLanguage ?? null;
+  }
+
+  /** Whether a forced track may be carried on its own (Settings › Auto-select forced subtitles; on unless turned off). */
+  #autoForced() {
+    return this.#serverPrefs?.autoForcedSubtitles !== false;
   }
 
   #toggleSubtitles() {

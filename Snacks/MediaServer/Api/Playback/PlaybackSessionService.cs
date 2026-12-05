@@ -208,7 +208,8 @@ public sealed partial class PlaybackSessionService
         audioIndex ??= PreferredAudio(source, preferences.AudioLanguage);
 
         // Subtitles: the request's track, "off", or the preference default. An image track (PGS) is burned in: the
-        // session transcodes every rung with it; defaults may choose one too (forced PGS), but only one that can be burned in.
+        // session transcodes every rung with it; defaults may choose one too (forced PGS), but only one that can be burned in,
+        // and no forced track at all when the profile keeps them out of automatic picks (autoForcedSubtitles).
         var tracks = StoredJson.DeserializeList<StoredSubtitleStream>(file.SubtitleStreamsJson);
         string? subtitleId;
         switch (request.SubtitleId)
@@ -216,7 +217,8 @@ public sealed partial class PlaybackSessionService
             case null:
                 var audioLanguage = PlaybackDecider.SelectAudio(source, audioIndex)?.Language;
                 subtitleId = SubtitleDefaults.Choose(tracks, audioLanguage, preferences.SubtitleLanguage, preferences.AudioLanguage, preferences.SubtitleMode,
-                                                     burnable: t => env.Capabilities.Overlay && PlaybackDecider.BurnInFor(t) != null, type: preferences.SubtitleType);
+                                                     burnable: t => env.Capabilities.Overlay && PlaybackDecider.BurnInFor(t) != null, type: preferences.SubtitleType,
+                                                     allowForced: preferences.AutoForcedSubtitles);
                 break;
             case "off":
                 subtitleId = null;

@@ -119,6 +119,30 @@ public sealed class SubtitleRulesTests
             SubtitleDefaults.Choose(tracks, "jpn", "eng", null, mode, type: type).Should().BeNull($"{mode}, {type}: no English track");
     }
 
+    [Theory]
+    [InlineData("foreign", "eng", null)]          // own language: only a forced track would show, and none may
+    [InlineData("foreign", "fre", "e3")]          // foreign audio: the full English track, as with forced allowed
+    [InlineData("forced",  "fre", null)]          // forced only, none allowed: none
+    [InlineData("always",  "eng", "e3")]
+    public void With_forced_tracks_kept_out_of_automatic_picks_none_is_ever_chosen(string mode, string audio, string? expected)
+    {
+        var tracks = new List<StoredSubtitleStream>
+        {
+            new() { Id = "e3", Source = "embedded", Index = 3, Codec = "subrip", Language = "eng" },
+            new() { Id = "e5", Source = "embedded", Index = 5, Codec = "subrip", Language = "eng", Forced = true, Default = true },
+            new() { Id = "e6", Codec = "hdmv_pgs_subtitle", Language = "eng", Forced = true, ImageBased = true },
+        };
+        SubtitleDefaults.Choose(tracks, audio, "eng", null, mode, allowImageBased: true, allowForced: false).Should().Be(expected);
+        // The preferred kind "forced" stands aside: the other kinds in the language, never a forced one.
+        SubtitleDefaults.Choose(tracks, "fre", "eng", null, "always", allowImageBased: true, type: "forced", allowForced: false).Should().Be("e3");
+        // A language with only forced tracks (a burn-in PGS among them): none, not a transcode.
+        var onlyForced = tracks.Where(t => t.Forced).ToList();
+        foreach (var type in new[] { "regular", "sdh", "forced" })
+            SubtitleDefaults.Choose(onlyForced, "fre", "eng", null, "always", allowImageBased: true, type: type, allowForced: false).Should().BeNull(type);
+        // Allowed (the default), the same forced track as before.
+        SubtitleDefaults.Choose(tracks, "eng", "eng", null, "foreign", allowImageBased: true).Should().Be("e5");
+    }
+
     [Fact]
     public void With_no_language_set_the_audio_s_language_is_the_only_one_never_the_file_s_default_in_another()
     {

@@ -48,6 +48,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -114,6 +115,9 @@ private const val SEEK_STEP_MS = 10_000L
 private const val FAST_FORWARD_MS = 30_000L
 private const val HIDE_AFTER_MS = 5_000L
 private const val PREVIEW_COMMIT_MS = 900L
+
+/** The keys that scrub: a held one's release plays from its preview. */
+private val SCRUB_KEYS = setOf(Key.DirectionLeft, Key.DirectionRight, Key.MediaFastForward, Key.MediaRewind)
 
 /** The menus are built ahead this long after the controls appear (their own fade-in done first). */
 private const val MENUS_AHEAD_AFTER_MS = 300L
@@ -191,8 +195,27 @@ fun PlayerScreen(graph: AppGraph, navigator: Navigator, entry: Entry, play: Play
         }
     }
     var lastInput by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    // Scrubbing previews a position (with its trickplay thumbnail) and seeks once the remote rests, or on Select.
+    // Scrubbing previews a position (with its trickplay thumbnail) and seeks once the remote rests, on a held key's release,
+    // or on Select. One gesture for the timeline and the screen's own keys (a hold begun with the controls hidden carries on
+    // on the timeline once it has focus): playback/Scrub.kt, the desktop player's accelerating steps.
     var previewMs by remember { mutableStateOf<Long?>(null) }
+    val scrub = remember { com.snacks.player.tv.playback.Scrub() }
+    // Each press restarts the rest before a preview is committed, even one that leaves it where it was (held at either end).
+    var scrubPresses by remember { mutableIntStateOf(0) }
+    /** A press of the scrub: [dir] −1 or +1, the remote's [key] (its times); [leastMs], the key's own step (Fast-forward's 30 s). */
+    val scrubTo: (Int, android.view.KeyEvent, Long) -> Unit = { dir, key, leastMs ->
+        lastInput = System.currentTimeMillis()
+        if (previewMs == null) scrub.commit() // nothing previewed: the next press starts from the playhead
+        previewMs = scrub.press(dir, previewMs ?: state.positionMs, state.durationMs, key.repeatCount > 0, key.eventTime, leastMs, key.downTime)
+        scrubPresses++
+    }
+    /** The preview, if any, played from: the scrub ends. */
+    val commitPreview: () -> Unit = {
+        val target = previewMs
+        scrub.commit()
+        previewMs = null
+        if (target != null) vm.seekTo(target)
+    }
     val rootFocus = remember { FocusRequester() }
     val scrubFocus = remember { FocusRequester() }
 
@@ -209,7 +232,10 @@ fun PlayerScreen(graph: AppGraph, navigator: Navigator, entry: Entry, play: Play
         when {
             // (A menu already easing out takes no second close: the Back goes on as a slow one would, the menu gone.)
             panel != Panel.None && !menuMotion.closing -> closeMenu {}
-            previewMs != null -> previewMs = null
+            previewMs != null -> {
+                scrub.cancel()
+                previewMs = null
+            }
             endCardShown[0] -> vm.dismissEnd()
             else -> exit()
         }
@@ -222,6 +248,11 @@ fun PlayerScreen(graph: AppGraph, navigator: Navigator, entry: Entry, play: Play
         val next = state.playNext ?: return@LaunchedEffect
         navigator.popIfTop(entry)
         navigator.push(Screen.Player(next))
+    }
+    // No cursor ticks over a film (NavSound).
+    DisposableEffect(Unit) {
+        com.snacks.player.tv.ui.NavSound.playerShown(true)
+        onDispose { com.snacks.player.tv.ui.NavSound.playerShown(false) }
     }
     // Leaving the app (Home button, input switch, screen off) ends the session: nothing is left holding a stream slot.
     val lifecycle = (context as? ComponentActivity)?.lifecycle
@@ -236,11 +267,10 @@ fun PlayerScreen(graph: AppGraph, navigator: Navigator, entry: Entry, play: Play
             controls = false
         }
     }
-    LaunchedEffect(previewMs) {
-        val target = previewMs ?: return@LaunchedEffect
+    LaunchedEffect(previewMs, scrubPresses) {
+        if (previewMs == null) return@LaunchedEffect
         delay(PREVIEW_COMMIT_MS)
-        vm.seekTo(target)
-        previewMs = null
+        commitPreview()
     }
     val upNextShown = com.snacks.player.tv.playback.PlayerLayers.upNextShown(
         upNext = state.overlay == EndOfTitle.Overlay.UpNext && state.next != null && panel == Panel.None && state.error == null,
@@ -270,14 +300,26 @@ fun PlayerScreen(graph: AppGraph, navigator: Navigator, entry: Entry, play: Play
             .fillMaxSize()
             .background(Color.Black)
             .onPreviewKeyEvent { event ->
+                // A held key's release plays from its preview at once (taken here: the hold may have begun on this screen
+                // and gone on on the timeline). Taps wait for the remote to rest.
+                if (event.type == KeyEventType.KeyUp && scrub.held && previewMs != null && event.key in SCRUB_KEYS) commitPreview()
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 lastInput = System.currentTimeMillis()
                 when (event.key) {
                     Key.MediaPlayPause -> { vm.togglePlay(); controls = true; true }
                     Key.MediaPlay -> { vm.play(); controls = true; true }
                     Key.MediaPause -> { vm.pause(); controls = true; true }
-                    Key.MediaFastForward -> { vm.seekBy(FAST_FORWARD_MS); controls = true; true }
-                    Key.MediaRewind -> { vm.seekBy(-SEEK_STEP_MS); controls = true; true }
+                    Key.MediaFastForward, Key.MediaRewind -> {
+                        val forward = event.key == Key.MediaFastForward
+                        val step = if (forward) FAST_FORWARD_MS else SEEK_STEP_MS
+                        val repeat = event.nativeKeyEvent.repeatCount > 0
+                        // A press jumps at once, as before; held (or pressed while a preview is on), it scrubs the preview,
+                        // faster the longer it is held, and plays from there on its release.
+                        if (!repeat && previewMs == null) vm.seekBy(if (forward) step else -step)
+                        else scrubTo(if (forward) 1 else -1, event.nativeKeyEvent, step)
+                        controls = true
+                        true
+                    }
                     else -> when {
                         state.error != null || panel != Panel.None || controlsShown || offersShown -> false
                         // The Up Next card's buttons take Select and the arrows (Play now, Watch credits).
@@ -295,8 +337,14 @@ fun PlayerScreen(graph: AppGraph, navigator: Navigator, entry: Entry, play: Play
                             }
                             true
                         }
-                        event.key == Key.DirectionLeft -> { vm.seekBy(-SEEK_STEP_MS); controls = true; true }
-                        event.key == Key.DirectionRight -> { vm.seekBy(SEEK_STEP_MS); controls = true; true }
+                        // A press jumps 10 s at once; held, it scrubs the preview (the timeline takes over once it has focus).
+                        event.key == Key.DirectionLeft || event.key == Key.DirectionRight -> {
+                            val dir = if (event.key == Key.DirectionLeft) -1 else 1
+                            if (event.nativeKeyEvent.repeatCount == 0) vm.seekBy(dir * SEEK_STEP_MS)
+                            else scrubTo(dir, event.nativeKeyEvent, 0L)
+                            controls = true
+                            true
+                        }
                         event.key == Key.DirectionUp || event.key == Key.DirectionDown -> { controls = true; true }
                         else -> false
                     }
@@ -449,19 +497,9 @@ fun PlayerScreen(graph: AppGraph, navigator: Navigator, entry: Entry, play: Play
                 previewMs = previewMs,
                 scrubFocus = scrubFocus,
                 onToggle = {
-                    val target = previewMs
-                    if (target != null) {
-                        vm.seekTo(target)
-                        previewMs = null
-                    } else {
-                        vm.togglePlay()
-                    }
+                    if (previewMs != null) commitPreview() else vm.togglePlay()
                 },
-                onPreview = { delta ->
-                    lastInput = System.currentTimeMillis()
-                    val from = previewMs ?: state.positionMs
-                    previewMs = (from + delta).coerceIn(0, maxOf(0, state.durationMs - 1000))
-                },
+                onScrub = { dir, key -> scrubTo(dir, key, 0L) },
                 panel = panel,
                 menuMotion = menuMotion,
                 onPanel = { if (!menuMotion.closing) panel = it },
@@ -684,7 +722,7 @@ internal fun Controls(
     previewMs: Long?,
     scrubFocus: FocusRequester,
     onToggle: () -> Unit,
-    onPreview: (Long) -> Unit,
+    onScrub: (dir: Int, key: android.view.KeyEvent) -> Unit,
     panel: Panel,
     menuMotion: com.snacks.player.tv.ui.MenuMotion,
     onPanel: (Panel) -> Unit,
@@ -749,7 +787,7 @@ internal fun Controls(
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(clock(previewMs ?: state.positionMs), modifier = Modifier.width(SCRUB_LABEL), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 10.sp), color = Palette.Text)
-                Box(Modifier.weight(1f)) { Scrubber(state, previewMs, scrubFocus, onToggle, onPreview, down = playFocus) }
+                Box(Modifier.weight(1f)) { Scrubber(state, previewMs, scrubFocus, onToggle, onScrub, down = playFocus) }
                 Text(
                     "-" + clock((state.durationMs - (previewMs ?: state.positionMs)).coerceAtLeast(0)),
                     modifier = Modifier.width(SCRUB_LABEL),
@@ -998,9 +1036,12 @@ private fun TrickplayThumb(base: String?, manifest: TrickplayManifest, positionM
     }
 }
 
-/** The timeline: focused, Left/Right preview a position 10 s at a time and Select plays, pauses or jumps there. */
+/**
+ * The timeline: focused, Left/Right preview a position (10 s a press, faster held or tapped quickly: playback/Scrub.kt) and
+ * Select plays, pauses or jumps there.
+ */
 @Composable
-private fun Scrubber(state: PlayerViewModel.State, previewMs: Long?, focus: FocusRequester, onToggle: () -> Unit, onPreview: (Long) -> Unit, down: FocusRequester? = null) {
+private fun Scrubber(state: PlayerViewModel.State, previewMs: Long?, focus: FocusRequester, onToggle: () -> Unit, onScrub: (dir: Int, key: android.view.KeyEvent) -> Unit, down: FocusRequester? = null) {
     var focused by remember { mutableStateOf(false) }
     val duration = state.durationMs.coerceAtLeast(1)
     val played = ((previewMs ?: state.positionMs).toFloat() / duration).coerceIn(0f, 1f)
@@ -1015,8 +1056,10 @@ private fun Scrubber(state: PlayerViewModel.State, previewMs: Long?, focus: Focu
             .onKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
                 when (event.key) {
-                    Key.DirectionLeft -> { onPreview(-SEEK_STEP_MS); true }
-                    Key.DirectionRight -> { onPreview(SEEK_STEP_MS); true }
+                    Key.DirectionLeft, Key.DirectionRight -> {
+                        onScrub(if (event.key == Key.DirectionLeft) -1 else 1, event.nativeKeyEvent)
+                        true
+                    }
                     // Play or pause once per press: a held Select's repeat is taken and does nothing more.
                     Key.DirectionCenter, Key.Enter -> { if (event.nativeKeyEvent.repeatCount == 0) onToggle(); true }
                     else -> false

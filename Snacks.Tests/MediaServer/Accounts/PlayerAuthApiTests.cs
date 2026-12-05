@@ -362,12 +362,12 @@ public sealed class PlayerAuthApiTests
         var two = (await h.LoginAsync("two")).AccessToken!;
 
         var defaults = await AccountsHarness.JsonAsync(await h.SendAsync(HttpMethod.Get, "me/preferences", one));
-        defaults.ToJsonString().Should().Be("""{"audioLanguage":null,"subtitleLanguage":null,"subtitleMode":"foreign","subtitleType":"regular","autoplayNext":true}""");
+        defaults.ToJsonString().Should().Be("""{"audioLanguage":null,"subtitleLanguage":null,"subtitleMode":"foreign","subtitleType":"regular","autoForcedSubtitles":true,"autoplayNext":true}""");
 
         var saved = await h.SendAsync(HttpMethod.Put, "me/preferences", one, new { audioLanguage = "jpn", subtitleLanguage = "eng", subtitleMode = "always", subtitleType = "SDH", autoplayNext = false });
         saved.StatusCode.Should().Be(HttpStatusCode.OK);
         var partial = await AccountsHarness.JsonAsync(await h.SendAsync(HttpMethod.Put, "me/preferences", one, new { subtitleLanguage = (string?)null }));
-        partial.ToJsonString().Should().Be("""{"audioLanguage":"jpn","subtitleLanguage":null,"subtitleMode":"always","subtitleType":"sdh","autoplayNext":false}""");
+        partial.ToJsonString().Should().Be("""{"audioLanguage":"jpn","subtitleLanguage":null,"subtitleMode":"always","subtitleType":"sdh","autoForcedSubtitles":true,"autoplayNext":false}""");
 
         var invalid = await h.SendAsync(HttpMethod.Put, "me/preferences", one, new { subtitleMode = "loud", audioLanguage = "japanese", subtitleType = "huge" });
         invalid.StatusCode.Should().Be(HttpStatusCode.BadRequest);

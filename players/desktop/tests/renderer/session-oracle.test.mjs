@@ -136,7 +136,7 @@ const MAIN_STUBS = {
   './core/motion.js': `export const installMotionFlag = ${fnStub('U')}; export const reducedMotion = ${fnStub('U')};`,
   './core/ui-prefs.js': `export const applyUiPrefs = ${fnStub('U')}; export const migrateUiPrefs = async () => {}; export const isTv = () => false;`,
   './player/device-profile.js': `export const warmDeviceProbes = ${fnStub('U')};`,
-  './core/focus.js': `export const focusFirst = ${fnStub('U')}; export const focusElement = ${fnStub('U')}; export const restoreFocusState = ${fnStub('U')}; export const installFocusEngine = ${fnStub('U')};`,
+  './core/focus.js': `export const focusFirst = ${fnStub('U')}; export const focusElement = ${fnStub('U')}; export const restoreFocusState = ${fnStub('U')}; export const installFocusEngine = ${fnStub('U')}; export const onKeyMove = ${fnStub('U')};`,
   './core/focus-wiring.js': `export const keysFocusEnv = ${fnStub('U')}; export const routerFocus = ${fnStub('U')}; export const swapWithFocus = ${fnStub('U')};`,
   './components/banner.js': `export const mountBannerSlot = ${fnStub('U')}; export const setBanner = ${fnStub('U')}; export const clearBanner = ${fnStub('U')};`,
   './components/empty-state.js': `export const errorState = ${fnStub('U')};`,

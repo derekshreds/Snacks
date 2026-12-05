@@ -317,10 +317,17 @@ private data class KeptFocusElement(val kept: KeptFocus, val requester: FocusReq
 }
 
 private class KeptFocusNode(var kept: KeptFocus, var requester: FocusRequester) : Modifier.Node(), androidx.compose.ui.focus.FocusEventModifierNode {
+    private var focused = false
     override fun onAttach() = FocusAttachments.attach(requester)
-    override fun onDetach() = FocusAttachments.detach(requester)
+    override fun onDetach() {
+        focused = false
+        FocusAttachments.detach(requester)
+    }
     override fun onFocusEvent(focusState: androidx.compose.ui.focus.FocusState) {
         if (focusState.isFocused) kept.focused(requester)
+        // Focus come here: a direction's move ticks (NavSound).
+        if (focusState.isFocused && !focused) NavSound.focusGained()
+        focused = focusState.isFocused
     }
 }
 
@@ -368,6 +375,8 @@ private open class PressGuardNode(
     private var held = false
     /** [com.snacks.player.tv.PressEpoch] as the press began: the app went away since when it differs. */
     private var epoch = 0
+    /** Whether this control has focus (as its last focus event said). */
+    private var focusedHere = false
 
     override fun onPreKeyEvent(event: androidx.compose.ui.input.key.KeyEvent): Boolean {
         if (event.key != Key.DirectionCenter && event.key != Key.Enter && event.key != Key.NumPadEnter) return false
@@ -413,6 +422,9 @@ private open class PressGuardNode(
     override fun onKeyEvent(event: androidx.compose.ui.input.key.KeyEvent): Boolean = false
 
     override fun onFocusEvent(focusState: androidx.compose.ui.focus.FocusState) {
+        // Focus come here: a direction's move ticks (NavSound).
+        if (focusState.isFocused && !focusedHere) NavSound.focusGained()
+        focusedHere = focusState.isFocused
         // A repeating key with focus: the activity lets a held Select's repeats through to it.
         if (onRepeat != null) com.snacks.player.tv.SelectRepeats.through = focusState.isFocused
         if (!focusState.hasFocus) {
@@ -424,6 +436,7 @@ private open class PressGuardNode(
 
     override fun onDetach() {
         if (onRepeat != null) com.snacks.player.tv.SelectRepeats.through = false
+        focusedHere = false
         pressedHere = false
         held = false
         end()

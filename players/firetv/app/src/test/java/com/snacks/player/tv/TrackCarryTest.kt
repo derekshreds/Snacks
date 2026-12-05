@@ -86,4 +86,17 @@ class TrackCarryTest {
         assertEquals(Ids(null, null), TrackCarry.matchOnSession(carry, alreadyAudio, alreadySubtitles))
         assertEquals("a carried off turns the server's pick off", Ids(null, "off"), TrackCarry.matchOnSession(Choice(null, null, off = true), alreadyAudio, alreadySubtitles))
     }
+
+    @Test
+    fun forcedTracksKeptOutOfAutomaticPicksOffStaysOffAndAFullChoiceNeverLandsOnOne() {
+        assertEquals("no forced Spanish track under Spanish audio", TrackCarry.OFF, TrackCarry.matchSubtitle(null, true, subtitles, "spa", "spa", autoForced = false))
+        assertEquals("allowed: as before", "s9", TrackCarry.matchSubtitle(null, true, subtitles, "spa", "spa"))
+        assertEquals("Spanish has only a forced track: none (the server, too, keeps forced out)", null,
+            TrackCarry.matchSubtitle(TrackCarry.Subtitle("spa", forced = false, sdh = false, imageBased = false), false, subtitles, autoForced = false))
+        assertEquals("the viewer's own forced pick still carries", "s9",
+            TrackCarry.matchSubtitle(TrackCarry.Subtitle("spa", forced = true, sdh = false, imageBased = false), false, subtitles, autoForced = false))
+        val off = TrackCarry.Choice(audio = TrackCarry.Audio("spa", 2, "aac"), subtitle = null, off = true)
+        assertEquals(TrackCarry.OFF, TrackCarry.carryTracks(off, audio, subtitles, autoForced = false).subtitleId)
+        assertEquals("s9", TrackCarry.carryTracks(off, audio, subtitles).subtitleId)
+    }
 }

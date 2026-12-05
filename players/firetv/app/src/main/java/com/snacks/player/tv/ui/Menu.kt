@@ -177,8 +177,13 @@ fun MenuPopover(
         }
         androidx.compose.foundation.layout.Box(
             Modifier.padding(MENU_SHADOW_ROOM)
-                // Closing: a key is kept for the page (above), not taken by the rows easing out.
-                .onPreviewKeyEvent { event -> closing && HeldKeys.take(event.nativeKeyEvent) }
+                // Closing: a key is kept for the page (above), not taken by the rows easing out. Open: a direction's press arms
+                // the cursor's tick (its own window: the activity never sees it).
+                .onPreviewKeyEvent { event ->
+                    if (closing) return@onPreviewKeyEvent HeldKeys.take(event.nativeKeyEvent)
+                    NavSound.key(menuWindow, event.nativeKeyEvent)
+                    false
+                }
                 // Closing: a Back is the closing menu's, before its window's own Back handling (which takes it first of
                 // all, and would take its key-down for a release that may never come: lost with the window).
                 .onPreInterceptKeyBeforeSoftKeyboard { event ->

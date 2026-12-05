@@ -100,6 +100,8 @@ class MainActivity : ComponentActivity() {
             !acrossScreens.passes(event.action == KeyEvent.ACTION_DOWN, event.keyCode, event.repeatCount, com.snacks.player.tv.ui.ScreenChanges.count)
         ) return true
         if (event.action == KeyEvent.ACTION_DOWN) com.snacks.player.tv.ui.KeyActivity.count++
+        // A direction's press arms the cursor's tick, played by the element it moves focus to (NavSound).
+        com.snacks.player.tv.ui.NavSound.key(window.decorView, event)
         if (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
             LeaveApp.gate.onSelectKey(event.action == KeyEvent.ACTION_DOWN, event.repeatCount, event.downTime, event.eventTime)
             // A held Select acts once: its repeats go no further than the first (a card's long press, where it has one).

@@ -54,6 +54,18 @@ test('"off" keeps a forced track only in the language the viewer reads: never a 
     { audioIndex: 2, subtitleId: 'off' });
 });
 
+test('forced subtitles kept out of automatic picks: "off" stays off, a full choice never lands on a forced track, a chosen forced one carries', () => {
+  const options = { audioLanguage: 'spa', readLanguage: 'spa', autoForced: false };
+  assert.equal(matchSubtitle('off', nextVersion.subtitles, options), 'off', 'no forced Spanish track under Spanish audio');
+  assert.equal(matchSubtitle('off', nextVersion.subtitles, { ...options, autoForced: true }), 's9', 'allowed: as before');
+  assert.equal(matchSubtitle({ language: 'spa', forced: false, sdh: false, imageBased: false }, nextVersion.subtitles, options), null,
+    'Spanish has only a forced track: none (the server decides, and it keeps forced out too)');
+  assert.equal(matchSubtitle({ language: 'spa', forced: true, sdh: false, imageBased: false }, nextVersion.subtitles, options), 's9', 'the viewer\'s own forced pick');
+  const carry = { audio: describeAudio({ language: 'spa', channels: 2, codec: 'aac' }), subtitle: 'off' };
+  assert.equal(carryTracks(carry, nextVersion, { autoForced: false }).subtitleId, 'off');
+  assert.equal(carryTracks(carry, nextVersion).subtitleId, 's9');
+});
+
 test('carryTracks: the create\'s audioIndex + subtitleId for the next title\'s one version', () => {
   const carry = { audio: { language: 'spa', channels: 6, codec: 'ac3' }, subtitle: describeSubtitle({ language: 'eng', label: 'English', forced: false }) };
   assert.deepEqual(carryTracks(carry, nextVersion), { audioIndex: 2, subtitleId: 's7' });

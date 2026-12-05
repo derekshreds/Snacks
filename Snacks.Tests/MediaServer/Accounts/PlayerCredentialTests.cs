@@ -161,8 +161,25 @@ public sealed class PlayerCredentialTests
             preferences.AudioLanguage.Should().BeNull();
             preferences.SubtitleLanguage.Should().BeNull();
             preferences.SubtitleMode.Should().Be("foreign");
+            preferences.AutoForcedSubtitles.Should().BeTrue();
             preferences.AutoplayNext.Should().BeTrue();
         }
+    }
+
+    [Fact]
+    public void Automatic_forced_subtitles_are_on_by_default_and_change_only_when_sent()
+    {
+        PlayerPreferences.Default.AutoForcedSubtitles.Should().BeTrue();
+        PlayerPreferences.Parse("""{"subtitleMode":"always"}""").AutoForcedSubtitles.Should().BeTrue("stored before the setting existed");
+        PlayerPreferences.Parse("""{"autoForcedSubtitles":"no"}""").AutoForcedSubtitles.Should().BeTrue("garbage keeps the default");
+
+        var off = PlayerPreferences.Default.Apply(Parse("""{"autoForcedSubtitles":false}"""), out var error)!;
+        error.Should().BeNull();
+        off.AutoForcedSubtitles.Should().BeFalse();
+        PlayerPreferences.Parse(off.Serialize()).AutoForcedSubtitles.Should().BeFalse("stored");
+        off.Apply(Parse("""{"subtitleType":"sdh"}"""), out _)!.AutoForcedSubtitles.Should().BeFalse("another member sent alone leaves it");
+        off.Apply(Parse("""{"autoForcedSubtitles":"off"}"""), out error).Should().BeNull();
+        error.Should().Contain("autoForcedSubtitles");
     }
 
     [Fact]
