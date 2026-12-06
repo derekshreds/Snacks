@@ -61,6 +61,8 @@ fun SnacksTvApp(graph: AppGraph) {
         if (auth.signedIn) runCatching { graph.auth.resume() }
     }
     val settings by graph.settings.collectAsState()
+    // Settings › Interface › Navigation sounds: the cursor's tick follows it at once.
+    LaunchedEffect(settings.navigationSounds) { NavSound.enabled = settings.navigationSounds }
     SnacksTheme {
       // No overscroll glow on a TV (it drew on every list in Home's first frame).
       @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)

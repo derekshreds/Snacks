@@ -20,6 +20,8 @@ data class DeviceSettings(
     val textSize: String = "medium",
     /** Previews on Home (Settings › Interface): a silent clip of the title you rest on. Off until turned on. */
     val homePreviews: Boolean = false,
+    /** Navigation sounds (Settings › Interface): the cursor's tick (NavSound). On until turned off. */
+    val navigationSounds: Boolean = true,
 )
 
 /** One choice of a settings row. */
@@ -174,6 +176,7 @@ class SettingsStore(private val store: KeyValueStore) {
             reduceMotion = store.get(MOTION) == "true",
             textSize = store.get(TEXT) ?: "medium",
             homePreviews = store.get(PREVIEWS) == "true",
+            navigationSounds = store.get(SOUNDS) != "false",
         ),
     )
 
@@ -185,6 +188,7 @@ class SettingsStore(private val store: KeyValueStore) {
         store.set(MOTION, settings.reduceMotion.toString())
         store.set(TEXT, settings.textSize)
         store.set(PREVIEWS, settings.homePreviews.toString())
+        store.set(SOUNDS, settings.navigationSounds.toString())
     }
 
     private companion object {
@@ -195,5 +199,6 @@ class SettingsStore(private val store: KeyValueStore) {
         const val MOTION = "settings.reduceMotion"
         const val TEXT = "settings.textSize"
         const val PREVIEWS = "settings.homePreviews"
+        const val SOUNDS = "settings.navigationSounds"
     }
 }

@@ -14,12 +14,22 @@ public static partial class ChapterMarkers
     /// <param name="title"> The chapter title. </param>
     public static bool IsIntro(string? title) => IntroTitle().IsMatch(title ?? "");
 
+    /// <summary>
+    ///     Whether a chapter titled <paramref name="title"/> is the opening theme (<c>Opening</c>, <c>OP</c>): where a file has
+    ///     one, it is the intro even when an <c>Intro</c> chapter comes first (some releases name the cold open so).
+    /// </summary>
+    /// <param name="title"> The chapter title. </param>
+    public static bool IsOpening(string? title) => OpeningTitle().IsMatch(title ?? "");
+
     /// <summary> Whether a chapter titled <paramref name="title"/> starts the credits. </summary>
     /// <param name="title"> The chapter title. </param>
     public static bool IsCredits(string? title) => CreditsTitle().IsMatch(title ?? "");
 
     [GeneratedRegex(@"^\s*(intro|introduction|opening|op)(\s|$|[:\-–—])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex IntroTitle();
+
+    [GeneratedRegex(@"^\s*(opening|op)(\s|$|[:\-–—])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex OpeningTitle();
 
     [GeneratedRegex(@"^\s*(credits|end credits|closing credits|ending|ed)(\s|$|[:\-–—])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CreditsTitle();

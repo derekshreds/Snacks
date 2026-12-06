@@ -3348,3 +3348,9 @@ footer a.text-muted:hover {
     color: #c4b5fd;
     white-space: nowrap;
 }
+
+/* Dropdown menus (the Media Server menu): a pressed or current row in the brand purple, not Bootstrap's blue. */
+.dropdown-menu {
+    --bs-dropdown-link-active-bg: var(--primary);
+    --bs-dropdown-link-active-color: #fff;
+}

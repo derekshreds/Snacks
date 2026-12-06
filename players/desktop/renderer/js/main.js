@@ -19,7 +19,7 @@ import { access, endFacts, ownedHoldPin } from './core/access.js';
 import { installViewTransitions } from './core/view-transitions.js';
 import { installGamepad } from './core/gamepad.js';
 import { installMotionFlag, reducedMotion } from './core/motion.js';
-import { applyUiPrefs, migrateUiPrefs, isTv } from './core/ui-prefs.js';
+import { applyUiPrefs, migrateUiPrefs, isTv, uiPrefs } from './core/ui-prefs.js';
 import { warmDeviceProbes } from './player/device-profile.js';
 import { focusFirst, focusElement, restoreFocusState, installFocusEngine, onKeyMove } from './core/focus.js';
 import { createNavSound } from './core/nav-sound.js';
@@ -223,8 +223,8 @@ function isFullscreenPlayback() {
   return Boolean(document.fullscreenElement) || (root.hasAttribute('data-player-open') && root.hasAttribute('data-fullscreen'));
 }
 
-/** The cursor's tick (core/nav-sound.js): silent while the video player is open. */
-const navSound = createNavSound({ silent: () => root.hasAttribute('data-player-open') });
+/** The cursor's tick (core/nav-sound.js): silent while the video player is open, and when Settings › Interface turns it off. */
+const navSound = createNavSound({ silent: () => root.hasAttribute('data-player-open') || uiPrefs.get('navigationSounds') === false });
 
 function installKeys() {
   keys.configure({

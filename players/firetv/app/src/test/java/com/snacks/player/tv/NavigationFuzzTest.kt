@@ -317,6 +317,20 @@ class NavigationFuzzTest {
         loaded()
         walk("Settings", down, down, down, down, down, down, right, down, down, left, up, up, up, up, up, up, up, up)
 
+        // Settings › Interface › Navigation sounds off: a move ticks no more; on again, it does.
+        val graph = shown.value!!
+        compose.runOnUiThread { graph.updateSettings { it.copy(navigationSounds = false) } }
+        settle(100)
+        var before = com.snacks.player.tv.ui.NavSound.ticks
+        key(up)
+        key(down)
+        assertEquals("no tick with Navigation sounds off", before, com.snacks.player.tv.ui.NavSound.ticks)
+        compose.runOnUiThread { graph.updateSettings { it.copy(navigationSounds = true) } }
+        settle(100)
+        before = com.snacks.player.tv.ui.NavSound.ticks
+        key(down)
+        assertTrue("ticks again with it on", com.snacks.player.tv.ui.NavSound.ticks > before)
+
         println("NavigationFuzzTest ticks: $presses presses, $moves moves")
         assertTrue("the walk moved focus (presses $presses, moves $moves)", moves >= 40)
         assertTrue("the walk met edges (presses $presses, moves $moves)", presses - moves >= 5)

@@ -127,6 +127,7 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
     fun setColor(v: String) = graph.updateSettings { it.copy(subtitleColor = v) }
     fun toggleMotion() = graph.updateSettings { it.copy(reduceMotion = !it.reduceMotion) }
     fun togglePreviews() = graph.updateSettings { it.copy(homePreviews = !it.homePreviews) }
+    fun toggleSounds() = graph.updateSettings { it.copy(navigationSounds = !it.navigationSounds) }
     fun setTextSize(v: String) = graph.updateSettings { it.copy(textSize = v) }
 
     fun switchServer() = graph.auth.forgetServer()
@@ -313,6 +314,7 @@ fun SettingsScreen(graph: AppGraph, navigator: Navigator) {
                         )
                     }
                     item { SettingRow("Previews on Home", if (device.homePreviews) "On" else "Off", vm::togglePreviews, sub = "Plays a short, silent preview when you rest on a title that has one. Never with Reduce motion.", toggle = true) }
+                    item { SettingRow("Navigation sounds", if (device.navigationSounds) "On" else "Off", vm::toggleSounds, sub = "A soft tick as the remote moves the cursor. The TV's own Navigation sounds setting also applies.", toggle = true) }
                     item { SettingRow("Reduce motion", if (device.reduceMotion) "On" else "Off", vm::toggleMotion, pos = Pos.Last, sub = "Turns off animations and transitions.", toggle = true) }
                 }
                 SettingsSection.Server -> {

@@ -26,6 +26,9 @@ object NavSound {
     private val sounds: Handler by lazy { Handler(HandlerThread("NavSound").apply { start() }.looper) }
     private var players = 0
 
+    /** Settings › Interface › Navigation sounds (the app keeps it current). */
+    @Volatile var enabled = true
+
     /** Cursor moves that ticked so far, one each (checks read it; a muted test run counts them, unheard). */
     var ticks = 0
         private set
@@ -47,7 +50,7 @@ object NavSound {
     fun focusGained(nowMs: Long = SystemClock.uptimeMillis()) {
         if (!takes(armedAt, nowMs)) return
         armedAt = -1
-        if (players > 0) return
+        if (players > 0 || !enabled) return
         ticks++
         if (com.snacks.player.tv.playback.PlaybackFlags.muted) return
         val manager = audio ?: return

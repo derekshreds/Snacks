@@ -222,7 +222,7 @@ public sealed class PlaybackAdminApiTests(PlaybackTestMedia media) : IClassFixtu
         view["paused"]!.GetValue<bool>().Should().BeFalse();
         view["pausedPinned"]!.GetValue<bool>().Should().BeFalse();
         view["concurrency"]!.GetValue<int>().Should().Be(1);
-        view["disk"]!.AsArray().Select(d => d!["kind"]!.GetValue<string>()).Should().BeEquivalentTo("trickplay", "preview", "resumeFrame");
+        view["disk"]!.AsArray().Select(d => d!["kind"]!.GetValue<string>()).Should().BeEquivalentTo("trickplay", "preview", "resumeFrame", "markers");
         view["settings"]!["trickplayCacheMaxGb"]!.GetValue<int>().Should().Be(20);
         view["settings"]!["previewCacheMaxGb"]!.GetValue<int>().Should().Be(10);
         view["libraries"]!.AsArray().Should().NotBeEmpty("the synthetic catalog's video libraries");

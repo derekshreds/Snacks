@@ -134,7 +134,7 @@ const MAIN_STUBS = {
   './core/view-transitions.js': `export const installViewTransitions = ${fnStub('U')};`,
   './core/gamepad.js': `export const installGamepad = ${fnStub('U')};`,
   './core/motion.js': `export const installMotionFlag = ${fnStub('U')}; export const reducedMotion = ${fnStub('U')};`,
-  './core/ui-prefs.js': `export const applyUiPrefs = ${fnStub('U')}; export const migrateUiPrefs = async () => {}; export const isTv = () => false;`,
+  './core/ui-prefs.js': `export const applyUiPrefs = ${fnStub('U')}; export const migrateUiPrefs = async () => {}; export const isTv = () => false; export const uiPrefs = { get: () => undefined, set: () => true, all: () => ({}), subscribe: () => () => {} };`,
   './player/device-profile.js': `export const warmDeviceProbes = ${fnStub('U')};`,
   './core/focus.js': `export const focusFirst = ${fnStub('U')}; export const focusElement = ${fnStub('U')}; export const restoreFocusState = ${fnStub('U')}; export const installFocusEngine = ${fnStub('U')}; export const onKeyMove = ${fnStub('U')};`,
   './core/focus-wiring.js': `export const keysFocusEnv = ${fnStub('U')}; export const routerFocus = ${fnStub('U')}; export const swapWithFocus = ${fnStub('U')};`,

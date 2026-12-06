@@ -348,6 +348,8 @@ export default {
             control: toggle('Previews on Home', uiPrefs.get('homePreviews') !== 'off', (value) => { uiPrefs.set('homePreviews', value ? 'on' : 'off'); draw(); }) })}
           ${row({ title: 'High-visibility focus', sub: 'Adds a white outline to whatever is selected, on this device.', key: 'settings:interface:hv-focus',
             control: toggle('High-visibility focus', uiPrefs.get('highVisibilityFocus') === true, (value) => { uiPrefs.set('highVisibilityFocus', value); draw(); }) })}
+          ${row({ title: 'Navigation sounds', sub: 'A soft tick when the arrow keys or a remote move the cursor.', key: 'settings:interface:navigation-sounds',
+            control: toggle('Navigation sounds', uiPrefs.get('navigationSounds') !== false, (value) => { uiPrefs.set('navigationSounds', value); draw(); }) })}
         </div>
         <h3 class="settings-subheading">Keyboard shortcuts</h3>
         <div class="list-group shortcuts">

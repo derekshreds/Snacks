@@ -14,6 +14,9 @@ public enum MediaAssetKind
 
     /// <summary> One frame at a profile's resume position (stored in the artwork store). </summary>
     ResumeFrame,
+
+    /// <summary> An episode's sound fingerprints and the intro and end credits found with its season (<c>MarkerAnalyzer</c>). </summary>
+    Markers,
 }
 
 /// <summary> Life cycle of a <see cref="MediaAsset"/>. Stored lower-case. </summary>

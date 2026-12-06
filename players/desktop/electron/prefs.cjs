@@ -24,6 +24,7 @@ const DEVICE = Object.freeze({
   // "frame" focus look kept as an accessibility option (Settings › Interface).
   homePreviews: { default: 'on', valid: oneOf('on', 'off') },
   highVisibilityFocus: { default: false, valid: isBool },
+  navigationSounds: { default: true, valid: isBool },
   // Updates (electron/updater.cjs): look for a new Snacks Player release (on by default; the request carries nothing
   // identifying), and download and install it by itself (opt-in, off by default).
   updateCheck: { default: true, valid: isBool },

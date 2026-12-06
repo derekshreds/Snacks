@@ -29,6 +29,7 @@ const KINDS = {
     trickplay:   { text: 'Seek thumbnails', icon: 'fa-images', unit: 'sheet', noun: 'title',   hint: 'pictures shown while seeking' },
     preview:     { text: 'Motion previews', icon: 'fa-film',   unit: 'step',  noun: 'preview', hint: 'muted clips on Home' },
     resumeFrame: { text: 'Resume frames',   icon: 'fa-image',  unit: 'step',  noun: 'frame',   hint: 'the picture where someone stopped' },
+    markers:     { text: 'Intro & credits', icon: 'fa-forward', unit: 'step', noun: 'episode', hint: 'Skip Intro and Up Next points, found from each season\u2019s shared sound' },
 };
 
 const PRIORITIES = {

@@ -28,6 +28,7 @@ using Snacks.MediaServer.Api.Playback;
 using Snacks.MediaServer.Data;
 using Snacks.MediaServer.Events;
 using Snacks.MediaServer.Library.Probing;
+using Snacks.MediaServer.Playback.Extras;
 using Snacks.MediaServer.Playback.Decisions;
 using Snacks.MediaServer.Playback.Engine;
 using Snacks.MediaServer.Playback.Ffmpeg;
@@ -3669,5 +3670,37 @@ public sealed partial class PlaybackSessionApiTests(PlaybackTestMedia media, Xun
             any.Should().HaveCount(1, "no other history Warning for this row");
             rows.Should().Be(0, "no row is written after the stop, also once the lock frees");
         }
+    }
+
+    /// <summary>
+    ///     The intro and credits detected for a version (its season's shared sound: MarkerAnalyzer) reach the session the player
+    ///     reads, at its create and again when a change of audio opens the playback anew.
+    /// </summary>
+    [FfmpegFact]
+    public async Task A_session_carries_the_intro_and_credits_detected_for_its_version_through_a_reopen()
+    {
+        await using var h = await SessionHarness.StartAsync();
+        var movie  = h.Movie();
+        var fileId = await h.UseMediaAsync(movie, media.Get("h264.mkv"));
+        await using (var db = await h.Services.GetRequiredService<IDbContextFactory<MediaServerDbContext>>().CreateDbContextAsync())
+        {
+            var file = await db.LibraryFiles.SingleAsync(f => f.Id == fileId);
+            db.MediaAssets.Add(new MediaAsset
+            {
+                Kind = MediaAssetKind.Markers, LibraryFileId = fileId, ContentKey = MarkerAnalyzer.ContentKey(file), FileSize = file.Size, FileMtime = file.Mtime,
+                GeneratorVersion = MarkerAnalyzer.Version, State = MediaAssetState.Ready, UrlKey = new string('c', 64), RequestedAt = DateTime.UtcNow,
+                ParamsJson = """{"v":1,"start":0,"intro":[5.5,12.25],"credits":20.75,"partners":4}""",
+            });
+            await db.SaveChangesAsync();
+        }
+        static double?[] Markers(JsonObject s) =>
+            [s["markers"]!["introStartSeconds"]?.GetValue<double>(), s["markers"]!["introEndSeconds"]?.GetValue<double>(), s["markers"]!["creditsStartSeconds"]?.GetValue<double>()];
+
+        var session = await h.CreateAsync(h.Browse.Adult, new { itemId = movie, startPositionSeconds = 0, subtitleId = "off", profile = Profiles.MseOnly });
+        Markers(session).Should().Equal(5.5, 12.25, 20.75);
+        var patched = JsonNode.Parse(await (await h.SendAsync(h.Browse.Adult, HttpMethod.Patch, Base(session).TrimEnd('/'), new { audioIndex = 2, positionSeconds = 3 }))
+                                          .Content.ReadAsStringAsync())!.AsObject();
+        patched["sessionId"]!.GetValue<string>().Should().Be(session["sessionId"]!.GetValue<string>());
+        Markers(patched).Should().Equal(5.5, 12.25, 20.75);
     }
 }

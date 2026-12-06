@@ -123,6 +123,17 @@ class SearchAndSettingsTest {
     }
 
     @Test
+    fun navigationSoundsAreOnUntilTurnedOffAndKeptOnTheTv() {
+        val store = MapStore()
+        val settings = SettingsStore(store)
+        assertEquals("on by default", true, settings.load().navigationSounds)
+        settings.save(DeviceSettings(navigationSounds = false))
+        assertEquals("kept", false, settings.load().navigationSounds)
+        store.values["settings.navigationSounds"] = "maybe"
+        assertEquals("anything but false: on", true, settings.load().navigationSounds)
+    }
+
+    @Test
     fun theTextSizeIsKeptOnTheTvAndScalesEveryWordButTheSubtitles() {
         val store = MapStore()
         val settings = SettingsStore(store)
