@@ -422,7 +422,7 @@
         <div class="group">Contributors</div>
         <a href="#development">Development</a>
       </nav>
-      <div class="version">Documents Snacks v3.1.0 · updated 2026-12-03</div>
+      <div class="version">Documents Snacks v3.2.0 · updated 2026-12-05</div>
       </div>
     </aside>
 
@@ -1757,7 +1757,7 @@ docker exec snacks vainfo</code></pre>
         </p>
         <div class="callout warning">
           <strong>Compatibility note.</strong> The API is not URL-versioned. Treat this reference as
-          the v3.1.0 contract and test automation against new Snacks releases before deployment.
+          the v3.2.0 contract and test automation against new Snacks releases before deployment.
         </div>
         <p>
           The running app also publishes a generated, machine-readable OpenAPI document at
@@ -2400,7 +2400,7 @@ curl -fsS \
               <tr><td><code>PreviewsEnabled</code></td><td><code>true</code></td><td>Motion previews on players' Home: about 20 s of a title, muted, at most 1920×1080 and about 11 MB, made in the background for the titles Home shows. Off: none are made and Home shows the still picture.</td></tr>
               <tr><td><code>PreviewsBackfill</code></td><td><code>true</code></td><td>Also make previews for the rest of the library while idle, newest first, until previews use 80 % of <code>PreviewCacheMaxGb</code>. Off: only the titles Home shows and recent additions get one.</td></tr>
               <tr><td><code>PreviewCacheMaxGb</code></td><td><code>10</code></td><td>Size limit (1–100000 GB) of motion previews (about 900 at 10 GB); the least recently shown are removed beyond it.</td></tr>
-              <tr><td><code>MediaJobConcurrency</code></td><td><code>1</code></td><td>Background extras (thumbnails, previews, resume frames) made at the same time (1–4), on the CPU at the lowest process priority. Applies the next time the media server starts.</td></tr>
+              <tr><td><code>MediaJobConcurrency</code></td><td><code>1</code></td><td>Background extras (thumbnails, previews, resume frames, intro and credits detection) made at the same time (1–4), on the CPU at the lowest process priority. Applies the next time the media server starts.</td></tr>
               <tr><td><code>MediaJobsPaused</code></td><td><code>false</code></td><td>Pauses background extras: queued work waits; thumbnails for a title someone starts playing are still made.</td></tr>
               <tr><td><code>MetadataPath</code></td><td>empty (default folder)</td><td>Metadata folder.</td></tr>
               <tr><td><code>TranscodeCachePath</code></td><td>empty (default folder)</td><td>Transcode cache folder: a dedicated folder (empty, or one the cache already marked); saving refuses one that overlaps the work, config, metadata or a library folder.</td></tr>
@@ -2539,9 +2539,10 @@ curl -fsS \
           </li>
         </ul>
 
-        <h3 id="media-server-extras">Seek thumbnails, motion previews and resume frames</h3>
+        <h3 id="media-server-extras">Seek thumbnails, motion previews, resume frames, intros and credits</h3>
         <p>
-          While the media server is on, Snacks makes three kinds of pictures in the background, on this server's CPU at the
+          While the media server is on, Snacks makes three kinds of pictures and finds TV episodes' intros and credits in the
+          background, on this server's CPU at the
           lowest process priority (below batch encodes and below playback), one at a time by default. Background work yields to
           playback <em>between steps</em> (one thumbnail sheet, one preview encode): while players need the encoders the next
           step waits, and a title someone starts playing stops a running encode at once so its seek thumbnails come first (the
@@ -2564,12 +2565,25 @@ curl -fsS \
             moment after a playback ends (or a resume position is saved without one). Only that profile ever gets it; it goes when
             the title is finished or removed from Continue (its picture is deleted at once). At most one is queued per profile and
             title, a profile's session ends ask for at most 30 every 10 minutes, and a profile keeps at most 200.</li>
+          <li><strong>Intros and credits</strong> (TV episodes): where players offer <em>Skip Intro</em>, where the Up Next card
+            appears and where an episode counts as watched. Snacks fingerprints the sound of each episode's opening (a quarter
+            of the episode, 5–15 minutes) and ending (a quarter, 5–10 minutes) and compares it with up to ten of the nearest
+            episodes of its season. The intro is a stretch of the opening (15 s to 2.5 minutes) that at least two of them share,
+            agreeing on its start and end; it ends a second early, so a skip never cuts the next scene. The credits are music of
+            at least 15 s shared the same way that runs on to within a minute of the end; they start a few seconds late, so the
+            last scene is never cut short. Shows whose end music changes every episode get no credits point, and a point in the
+            last 30 s is dropped (the players' own Up Next timing applies). Films, music and episodes shorter than 5 minutes
+            are never analyzed. Chapter titles still count: a chapter titled <code>Opening</code> or <code>OP</code> wins
+            over a detected intro, a detected intro wins over a chapter titled <code>Intro</code>, and a <code>Credits</code>
+            chapter wins over detected credits. Episodes are analyzed newest first, starting 10 minutes after the media server
+            starts and only while no other background work waits; a season's markers follow as its episodes are ready.</li>
         </ul>
         <p>
           Their URLs carry random keys that cannot be derived from anything a player knows, and they appear only in responses a
           profile may see (a restricted profile never gets one for a title it cannot see). Disk: <code>TrickplayCacheMaxGb</code>
           and <code>PreviewCacheMaxGb</code> under the metadata folder (<code>trickplay/</code>, <code>previews/</code>); resume frames
-          live with the artwork. A kind never stays above 110 % of its limit (the least recently used go first, never what a live
+          live with the artwork; intro and credits fingerprints (<code>markers/</code>, up to 60 KB an episode) have no limit.
+          A kind with a limit never stays above 110 % of its limit (the least recently used go first, never what a live
           session uses), and new work for it waits while it is full. Extras of a file that left every library go at the next
           clean-up; those of a file missing from disk go after a day; those an older version of Snacks made go at the first clean-up
           after an upgrade (and are made again when needed). A job whose file changes size or date on disk stops within seconds; a
@@ -2691,7 +2705,7 @@ curl -fsS \
               <tr class="api-row"><td><span class="method delete">DELETE</span></td><td><code>/api/media-server/sessions/{sessionId}</code></td><td>Session ID</td><td>Ends a playback session (<code>204</code>): its FFmpeg processes stop and its player hears <code>session.ended {reason: "admin"}</code>. Unknown → <code>404 not_found</code>.</td></tr>
               <tr class="api-row"><td><span class="method get">GET</span></td><td><code>/api/media-server/history</code></td><td><code>userId</code>, <code>deviceId</code>, <code>itemId</code> (integers); <code>from</code> (inclusive) and <code>to</code> (exclusive): ISO 8601 instants; <code>skip</code> (≥ 0), <code>take</code> (1–200, default 50)</td><td>Every profile's playback history, newest first (<strong>Media Server → History</strong>): <code>{items:[{id, userId, profileName, deviceId, deviceName, platform, itemId, itemType, title, showTitle, seasonNumber, episodeNumber, versionId, startedAt, endedAt, startPositionSeconds, endPositionSeconds, watchedSeconds, elapsedSeconds, durationSeconds, completed, method, videoNode}], total, skip, take, profiles:[{id, name}], devices:[{id, name, platform, userId, revoked}]}</code>. <code>title</code> is the title as it was when it played; <code>showTitle</code> an episode's show (a track's artist); <code>method</code> <code>directPlay</code>, <code>directStream</code> or <code>transcode</code> (a music play is <code>transcode</code> when the device was sent a FLAC or AAC transcode of the track, else <code>directPlay</code>); <code>videoNode</code> the producer that made most of a transcode's video once a cluster node took part (<code>local</code> = this server), else <code>null</code>; <code>watchedSeconds</code> = end − start position (never below 0; seeking makes it an estimate); <code>elapsedSeconds</code> = wall time, pauses included. A deleted device leaves <code>deviceId</code>/<code>deviceName</code> <code>null</code>; the row stays. <code>profiles</code> and <code>devices</code> (≤ 500, most recently seen first) feed the page's filters. Invalid input → <code>400 bad_request</code> naming every problem. A player's own <code>GET /api/media/v1/me/history</code> is unchanged (policy-filtered). While control-panel sign-in is off → <code>400 admin_auth_required</code> (a lasting log of every profile's viewing, kids included, is not readable by the whole network; Now playing stays readable).</td></tr>
               <tr class="api-row"><td><span class="method get">GET</span></td><td><code>/api/media-server/encoders</code></td><td>—</td><td>This server's playback encoders for <strong>Media Server → Encoders</strong>: <code>{probed, buildHash, h264Encoder, hevcEncoder, zscaleFilter, overlayFilter, benchmarking, encoders:[{encoder, signatureId, device, role, testing, offered, hdrSelfTest, selfTest:{signatureId, encoder, usable, forcedIdrReliable, initStable, codec, error, testedAt, elapsedMilliseconds, transient}}], toneMappers:[{mapper, consumer, passed, darkLuma, brightLuma, error, validatedAt, elapsedMilliseconds, transient}], speeds:[{signatureId, encoder, producer, sourceClass, rungClass, pipeline, speed, samples, updatedAt}], nodes:[{nodeId, name, state, encoders, selfTests}]}</code>. <code>role</code> <code>h264</code>, <code>hevc</code> or <code>fallback</code> (libx264); <code>selfTest</code> <code>null</code> until the encoder was first used or tested; a tone-mapper <code>consumer</code> is <code>software</code> or <code>hw:{encoder}</code>, with <code>+hlg</code> for the HLG pattern; a cluster producer's speed names it in <code>producer</code> (node · encoder). Memory only: nothing is started; right after start it waits at most 3 s for the FFmpeg probe and otherwise answers <code>probed: false</code>.</td></tr>
-              <tr class="api-row"><td><span class="method get">GET</span></td><td><code>/api/media-server/jobs</code></td><td>—</td><td>Background extras (seek thumbnails, motion previews, resume frames) for <strong>Media Server → Background jobs</strong>: <code>{running, paused, pausedSetting, pausedPinned, yieldingToPlayback, concurrency, active:[{assetId, kind, priority, libraryFileId, fileName, title, progress, units, startedAt, waiting}], queued:{kind:{priority:count}}, queuedTotal, disk:[{kind, assets, bytes, capBytes}], completed, failed, preempted, deferred, failedAssets, evicted, recentFailures:[{assetId, kind, libraryFileId, title, error, at}], lastMaintenanceAt, settings:{trickplayCacheMaxGb, previewsEnabled, previewsBackfill, previewCacheMaxGb, mediaJobConcurrency, mediaJobsPaused}, libraries:[{id, name, trickplayEnabled}]}</code>. Kinds <code>trickplay</code>, <code>preview</code>, <code>resumeFrame</code>; priorities (first runs first) <code>playing</code>, <code>interactive</code>, <code>homeCandidate</code>, <code>recent</code>, <code>backfill</code>; <code>waiting</code> = the job waits at a step boundary while playback needs the encoders, the work is paused, or its file is out of reach; resume frames live in the artwork store (<code>capBytes</code> 0). <code>preempted</code> = jobs stopped for a playing title (or better work) and queued again; <code>deferred</code> = jobs put back because their FFmpeg made no progress for 15 minutes without using processor time (starved behind busy encoders, or blocked on its file), their file could not be read for a minute or went out of reach while it was being read, or the keyframe-index builder was busy (no failed attempt is counted; more than four in a row without progress, or more than sixteen in all, are a failure); <code>failedAssets</code> = failed jobs waiting now (<code>POST …/jobs/retry-failed</code> queues them again). Counters count since the media server started; <code>recentFailures</code> holds the last 20 (an error's text never carries a file path under the metadata folder).</td></tr>
+              <tr class="api-row"><td><span class="method get">GET</span></td><td><code>/api/media-server/jobs</code></td><td>—</td><td>Background extras (seek thumbnails, motion previews, resume frames, intro and credits markers) for <strong>Media Server → Background jobs</strong>: <code>{running, paused, pausedSetting, pausedPinned, yieldingToPlayback, concurrency, active:[{assetId, kind, priority, libraryFileId, fileName, title, progress, units, startedAt, waiting}], queued:{kind:{priority:count}}, queuedTotal, disk:[{kind, assets, bytes, capBytes}], completed, failed, preempted, deferred, failedAssets, evicted, recentFailures:[{assetId, kind, libraryFileId, title, error, at}], lastMaintenanceAt, settings:{trickplayCacheMaxGb, previewsEnabled, previewsBackfill, previewCacheMaxGb, mediaJobConcurrency, mediaJobsPaused}, libraries:[{id, name, trickplayEnabled}]}</code>. Kinds <code>trickplay</code>, <code>preview</code>, <code>resumeFrame</code>, <code>markers</code>; priorities (first runs first) <code>playing</code>, <code>interactive</code>, <code>homeCandidate</code>, <code>recent</code>, <code>backfill</code>; <code>waiting</code> = the job waits at a step boundary while playback needs the encoders, the work is paused, or its file is out of reach; resume frames live in the artwork store and markers have no limit (<code>capBytes</code> 0 for both). <code>preempted</code> = jobs stopped for a playing title (or better work) and queued again; <code>deferred</code> = jobs put back because their FFmpeg made no progress for 15 minutes without using processor time (starved behind busy encoders, or blocked on its file), their file could not be read for a minute or went out of reach while it was being read, or the keyframe-index builder was busy (no failed attempt is counted; more than four in a row without progress, or more than sixteen in all, are a failure); <code>failedAssets</code> = failed jobs waiting now (<code>POST …/jobs/retry-failed</code> queues them again). Counters count since the media server started; <code>recentFailures</code> holds the last 20 (an error's text never carries a file path under the metadata folder).</td></tr>
               <tr class="api-row"><td><span class="method post">POST</span></td><td><code>/api/media-server/jobs/pause</code></td><td>—</td><td>Pauses background extras and saves <code>MediaJobsPaused = true</code>: <code>200</code> with the <code>GET /api/media-server/jobs</code> shape. A running job stops at its next step (one thumbnail sheet, one preview encode); thumbnails for a title someone is playing are still made (only while it plays). When <code>SNACKS_MEDIA_MediaJobsPaused</code> pins the setting, the pause lasts until Snacks restarts (<code>pausedPinned: true</code>).</td></tr>
               <tr class="api-row"><td><span class="method post">POST</span></td><td><code>/api/media-server/jobs/resume</code></td><td>—</td><td>Resumes background extras and saves <code>MediaJobsPaused = false</code>: <code>200</code> with the <code>GET /api/media-server/jobs</code> shape. A later change of <code>mediaJobsPaused</code> through <code>PUT /api/media-server/settings</code> decides again.</td></tr>
               <tr class="api-row"><td><span class="method post">POST</span></td><td><code>/api/media-server/jobs/retry-failed</code></td><td>—</td><td>Queues every failed background job (thumbnail set, preview, resume frame) again with its attempts reset: <code>200 {retried, jobs}</code> (<code>jobs</code> = the <code>GET /api/media-server/jobs</code> shape). A version that changed meanwhile is dropped when its turn comes; a retried job gets new URL keys.</td></tr>
@@ -2857,7 +2871,7 @@ node scripts/sync-version.mjs
 
       <footer>
         <p>
-          Snacks documentation for v3.1.0. This file is self-contained: save or print it for
+          Snacks documentation for v3.2.0. This file is self-contained: save or print it for
           offline use. The running app serves it at <code>/docs/index.html</code>.
         </p>
       </footer>
