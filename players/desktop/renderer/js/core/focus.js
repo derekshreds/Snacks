@@ -71,6 +71,7 @@ let current = null; // the element carrying data-current
 let recedeZone = null;
 let hosts = []; // the elements carrying data-has-current (the current's zone and its data-current-host)
 const listeners = new Set();
+const keyMoveListeners = new Set(); // onKeyMove
 let goalX = null;
 let goalOwner = null; // the element the goal x belongs to; any other focus change resets it
 const memory = new Map(); // zone key → { key, index }
@@ -436,9 +437,11 @@ export function moveCap(direction) {
  */
 export function moveFocus(direction, scope = null, info = {}) {
   const started = globalThis.performance?.now?.() ?? 0;
-  if (doc().activeElement !== goalOwner) goalX = null;
+  const from = doc().activeElement;
+  if (from !== goalOwner) goalX = null;
   const handled = moveFrom(direction, scope, info);
   goalOwner = doc().activeElement;
+  if (handled && goalOwner !== from) notifyKeyMove(direction, goalOwner);
   try {
     globalThis.performance?.measure?.('focus:move', { start: started, detail: { direction } });
   } catch {
@@ -1170,6 +1173,25 @@ const edgeHandlers = new Set();
  * with an action use it (components/toast.js: a vertical move with nothing that way enters the notice, so a remote
  * reaches Retry). Returns an unsubscribe.
  */
+/**
+ * Subscribe to the cursor's key moves: fn(direction, element) once per arrow / remote move that put focus somewhere new (not
+ * a nudge at an edge, nor the first arrow after pointer use, which only shows the caret). Returns an unsubscribe.
+ */
+export function onKeyMove(fn) {
+  keyMoveListeners.add(fn);
+  return () => keyMoveListeners.delete(fn);
+}
+
+function notifyKeyMove(direction, element) {
+  for (const fn of keyMoveListeners) {
+    try {
+      fn(direction, element);
+    } catch (error) {
+      globalThis.reportError?.(error);
+    }
+  }
+}
+
 export function onMoveEdge(fn) {
   edgeHandlers.add(fn);
   return () => edgeHandlers.delete(fn);

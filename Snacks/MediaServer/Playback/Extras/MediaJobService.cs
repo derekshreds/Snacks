@@ -398,6 +398,7 @@ public sealed partial class MediaJobService : MediaServerBackgroundService
         MediaAssetKind.Trickplay   => "trickplay",
         MediaAssetKind.Preview     => "preview",
         MediaAssetKind.ResumeFrame => "resumeFrame",
+        MediaAssetKind.Markers     => "markers",
         _                          => kind.ToString().ToLowerInvariant(),
     };
 

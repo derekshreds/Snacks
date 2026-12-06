@@ -19,9 +19,10 @@ import { access, endFacts, ownedHoldPin } from './core/access.js';
 import { installViewTransitions } from './core/view-transitions.js';
 import { installGamepad } from './core/gamepad.js';
 import { installMotionFlag, reducedMotion } from './core/motion.js';
-import { applyUiPrefs, migrateUiPrefs, isTv } from './core/ui-prefs.js';
+import { applyUiPrefs, migrateUiPrefs, isTv, uiPrefs } from './core/ui-prefs.js';
 import { warmDeviceProbes } from './player/device-profile.js';
-import { focusFirst, focusElement, restoreFocusState, installFocusEngine } from './core/focus.js';
+import { focusFirst, focusElement, restoreFocusState, installFocusEngine, onKeyMove } from './core/focus.js';
+import { createNavSound } from './core/nav-sound.js';
 import { keysFocusEnv, routerFocus, swapWithFocus } from './core/focus-wiring.js';
 import { mountBannerSlot, setBanner, clearBanner } from './components/banner.js';
 import { errorState } from './components/empty-state.js';
@@ -222,6 +223,9 @@ function isFullscreenPlayback() {
   return Boolean(document.fullscreenElement) || (root.hasAttribute('data-player-open') && root.hasAttribute('data-fullscreen'));
 }
 
+/** The cursor's tick (core/nav-sound.js): silent while the video player is open, and when Settings › Interface turns it off. */
+const navSound = createNavSound({ silent: () => root.hasAttribute('data-player-open') || uiPrefs.get('navigationSounds') === false });
+
 function installKeys() {
   keys.configure({
     // Moves, the caret, Tab wrap, what TV's OK activates on key-up, and the layer return order (core/focus-wiring.js).
@@ -251,6 +255,8 @@ function installKeys() {
   });
   installFocusEngine({ win: window });
   installGamepad({ isTvMode: isTv });
+  // A soft tick for each arrow / remote move of the cursor; none inside the video player (nothing over the film).
+  onKeyMove(() => navSound.play());
 }
 
 // ---- Server events (SSE) ------------------------------------------------------------------------
@@ -1092,6 +1098,7 @@ async function boot() {
   // channel count once it is audible.
   setTimeout(() => requestIdleCallback(() => {
     warmDeviceProbes({ preferSdr: shell.prefs.get().device?.dynamicRange === 'sdr' });
+    navSound.prepare(); // the tick's WAV and elements: nothing loads, no audio service, until the first tick plays
     // Then the first title's own first-time costs, in idle time (player/warm-start.js): hls.js and the media
     // pipeline, so the first Play after a launch starts as fast as the next ones.
     requestIdleCallback(() => {

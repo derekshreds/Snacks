@@ -42,7 +42,7 @@ test('pickNearestX enters a row at the item under the goal x', () => {
 import { createDom } from './fixtures/mini-dom.mjs';
 import {
   moveFocus, focusElement, setCurrent, currentElement, entryTarget, beginVisit, restoreFocusState, describeFocus,
-  focusZoneIndex, warmZone, focusReturn, focusReturnFirst, revealCaret,
+  focusZoneIndex, warmZone, focusReturn, focusReturnFirst, revealCaret, onKeyMove,
 } from '../../renderer/js/core/focus.js';
 import { attachTrack } from '../../renderer/js/core/track.js';
 
@@ -125,6 +125,28 @@ test('rail → grid by key: no card but the one landed on is measured, whatever 
   const measured = dom.reads.elements(zone).filter((element) => element !== zone && element !== cards[5] && element !== cards[5].parentElement);
   assert.deepEqual(measured, [], 'no other card or cell read');
   assert.ok(dom.reads.inside(zone) <= 6, `reads in the grid for the whole move: ${dom.reads.inside(zone)}`);
+});
+
+test('onKeyMove: each key move that lands somewhere new is told once; a move with nothing that way is not', () => {
+  const dom = page();
+  const { zone: rail, letters } = alphabet(dom);
+  dom.root.append(rail);
+  focusElement(letters[1], { source: 'key' });
+  const moves = [];
+  const stop = onKeyMove((direction, element) => moves.push([direction, element]));
+  try {
+    assert.equal(moveFocus('down'), true);
+    assert.deepEqual(moves, [['down', letters[2]]]);
+    moveFocus('right'); // nothing to the right of the rail: a nudge, focus stays
+    assert.equal(dom.document.activeElement, letters[2]);
+    assert.equal(moves.length, 1, 'no move, no tick');
+    focusElement(letters[0], { source: 'key' }); // the app moving focus is not a key move
+    assert.equal(moves.length, 1);
+  } finally {
+    stop();
+  }
+  moveFocus('down');
+  assert.equal(moves.length, 1, 'unsubscribed');
 });
 
 test('a grid entered over a pending row steps to the nearest loaded card; a pending page is never entered', () => {

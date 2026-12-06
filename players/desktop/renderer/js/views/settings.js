@@ -1,7 +1,8 @@
 // Settings: Profile · Playback · Interface · Server · About.
 //
 // Preference ownership:
-//   server, per user  GET/PUT /me/preferences  { audioLanguage, subtitleLanguage, subtitleMode, subtitleType, autoplayNext }
+//   server, per user  GET/PUT /me/preferences  { audioLanguage, subtitleLanguage, subtitleMode, subtitleType, autoForcedSubtitles,
+//                     autoplayNext }
 //   device, per profile  shell.prefs profile   { quality, maxBitrate, subtitleSize, subtitleBackground }
 //   device, global       shell.prefs device    { tvMode, reduceMotion, volume, muted, dynamicRange }
 // Values (the video player reads these): quality 'auto'|'original'|'2160'|'1080'|'720'|'480'; maxBitrate bps|null;
@@ -318,7 +319,9 @@ export default {
             ${row({ title: 'Subtitles', control: select('Subtitles', SUBTITLE_MODES, server.subtitleMode ?? 'foreign', (value) => saveServer({ subtitleMode: value })) })}
             ${row({ title: 'Subtitle language', control: select('Subtitle language', languageOptions('Same as audio'), server.subtitleLanguage ?? null, (value) => saveServer({ subtitleLanguage: value })) })}
             ${row({ title: 'Preferred subtitles', sub: 'Which kind to pick in your subtitle language: regular, SDH (for the deaf and hard of hearing) or forced. The other kinds there stand in when it has none.',
-              control: select('Preferred subtitles', SUBTITLE_TYPES, server.subtitleType ?? 'regular', (value) => saveServer({ subtitleType: value })) })}`
+              control: select('Preferred subtitles', SUBTITLE_TYPES, server.subtitleType ?? 'regular', (value) => saveServer({ subtitleType: value })) })}
+            ${'autoForcedSubtitles' in server ? row({ title: 'Auto-select forced subtitles', sub: 'Forced subtitles translate foreign-language parts. Off: they show only when you pick them, so image-based ones never make your server transcode to burn them in.',
+              control: toggle('Auto-select forced subtitles', server.autoForcedSubtitles !== false, (value) => saveServer({ autoForcedSubtitles: value })) }) : nothing}`
           : state.serverError
             ? row({ title: 'Language and autoplay settings are unavailable', sub: state.serverError, control: html`<button class="btn btn-ghost btn-sm" @click=${loadServerPrefs}>Retry</button>` })
             : html`<div class="list-row"><div class="list-row-text">${skeletonLines(3)}</div></div>`}
@@ -345,6 +348,8 @@ export default {
             control: toggle('Previews on Home', uiPrefs.get('homePreviews') !== 'off', (value) => { uiPrefs.set('homePreviews', value ? 'on' : 'off'); draw(); }) })}
           ${row({ title: 'High-visibility focus', sub: 'Adds a white outline to whatever is selected, on this device.', key: 'settings:interface:hv-focus',
             control: toggle('High-visibility focus', uiPrefs.get('highVisibilityFocus') === true, (value) => { uiPrefs.set('highVisibilityFocus', value); draw(); }) })}
+          ${row({ title: 'Navigation sounds', sub: 'A soft tick when the arrow keys or a remote move the cursor.', key: 'settings:interface:navigation-sounds',
+            control: toggle('Navigation sounds', uiPrefs.get('navigationSounds') !== false, (value) => { uiPrefs.set('navigationSounds', value); draw(); }) })}
         </div>
         <h3 class="settings-subheading">Keyboard shortcuts</h3>
         <div class="list-group shortcuts">

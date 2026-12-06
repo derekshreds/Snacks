@@ -19,7 +19,7 @@ test('defaults, device and per-profile values persist across reloads', () => wit
   const prefs = createPrefs({ dataDir: dir });
   await prefs.load();
   assert.deepEqual(prefs.get(null), {
-    device: { tvMode: false, reduceMotion: false, volume: 1, muted: false, dynamicRange: 'auto', homePreviews: 'on', highVisibilityFocus: false, updateCheck: true, autoUpdate: false, sandboxNoteSeen: false },
+    device: { tvMode: false, reduceMotion: false, volume: 1, muted: false, dynamicRange: 'auto', homePreviews: 'on', highVisibilityFocus: false, navigationSounds: true, updateCheck: true, autoUpdate: false, sandboxNoteSeen: false },
     profile: { quality: 'auto', maxBitrate: null, subtitleSize: 'medium', subtitleBackground: 'shadow' },
   });
   await prefs.set({ device: { tvMode: true, volume: 0.25, dynamicRange: 'sdr' } }, null);
@@ -41,7 +41,7 @@ test('unknown keys, invalid values and oversized payloads are rejected without w
   await prefs.load();
   for (const partial of [
     { device: { volume: 2 } }, { device: { tvMode: 'yes' } }, { device: { dynamicRange: 'hdr' } }, { device: { theme: 'x' } }, { profile: { quality: '4k' } },
-    { device: { homePreviews: true } }, { device: { homePreviews: 'muted' } }, { device: { highVisibilityFocus: 'on' } },
+    { device: { homePreviews: true } }, { device: { homePreviews: 'muted' } }, { device: { highVisibilityFocus: 'on' } }, { device: { navigationSounds: 'off' } },
     { profile: { maxBitrate: 5 } }, { other: {} }, null, [], { device: [] },
   ]) await assert.rejects(prefs.set(partial, KEY_A), { code: 'bad_request' }, JSON.stringify(partial));
   await assert.rejects(prefs.set({ profile: { quality: '720' } }, null), { code: 'needs_auth' });
@@ -64,7 +64,7 @@ test('legacy host preferences are migrated; forgotten profiles lose their prefs'
   await fs.writeFile(path.join(dir, 'preferences.json'), JSON.stringify({ 'snacks.tvMode': true, 'snacks.volume': 0.5, 'snacks.muted': 'nope' }));
   const prefs = createPrefs({ dataDir: dir });
   await prefs.load();
-  assert.deepEqual(prefs.get(null).device, { tvMode: true, reduceMotion: false, volume: 0.5, muted: false, dynamicRange: 'auto', homePreviews: 'on', highVisibilityFocus: false, updateCheck: true, autoUpdate: false, sandboxNoteSeen: false });
+  assert.deepEqual(prefs.get(null).device, { tvMode: true, reduceMotion: false, volume: 0.5, muted: false, dynamicRange: 'auto', homePreviews: 'on', highVisibilityFocus: false, navigationSounds: true, updateCheck: true, autoUpdate: false, sandboxNoteSeen: false });
   await prefs.set({ profile: { subtitleSize: 'large' } }, KEY_A);
   await prefs.removeProfile(KEY_A);
   const reloaded = createPrefs({ dataDir: dir });

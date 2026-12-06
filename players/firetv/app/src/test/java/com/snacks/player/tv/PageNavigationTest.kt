@@ -2154,7 +2154,7 @@ class PageNavigationTest {
                         audio = listOf(com.snacks.player.tv.playback.MenuOption("0", "English", true), com.snacks.player.tv.playback.MenuOption("1", "French", false)),
                         subtitles = listOf(com.snacks.player.tv.playback.MenuOption(null, "Off", true)),
                     ),
-                    null, scrub, {}, {}, com.snacks.player.tv.ui.player.Panel.None, motion, {}, { _, _ -> }, {},
+                    null, scrub, {}, { _, _ -> }, com.snacks.player.tv.ui.player.Panel.None, motion, {}, { _, _ -> }, {},
                 )
             }
         }

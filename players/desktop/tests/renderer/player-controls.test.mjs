@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { playerAction } from '../../renderer/js/player/keymap.js';
-import { createScrub, scrubStep } from '../../renderer/js/player/scrub.js';
+import { createScrub, scrubStep, holdSpeed, HOLD_START_SPEED, HOLD_STEP_MAX_MS, STREAK_MS } from '../../renderer/js/player/scrub.js';
 import {
   variantForQuality, qualityForVariant, qualityOptions, autoLabel, qualityMenu, requestableRungs, sourceHeightOf,
   classOfSize, variantClass, sourceAspect, sourceClassOf, withLevelWidths, variantLabel,
@@ -123,6 +123,79 @@ test('scrub: one gesture moves a preview and commits once; reversal restarts acc
 
   scrub.press(1, { position: 3595, duration: 3600 });
   assert.equal(scrub.preview, 3599, 'never past the last second');
+});
+
+/** Taps `count` times, `every` ms apart, each committed on its release (desktop): the step of each tap. */
+function tapSteps(scrub, { count, every, dir = 1, position = 3000, duration = 7200, from = 0 }) {
+  const steps = [];
+  for (let i = 0; i < count; i += 1) {
+    const preview = scrub.press(dir, { position, duration, now: from + i * every });
+    steps.push(Math.abs(preview - position));
+    assert.equal(scrub.release(0), 0, 'a desktop tap commits at once');
+    position = scrub.commit();
+  }
+  return steps;
+}
+
+test('scrub: quick taps carry on the run across commits; a lone tap and slow taps are unchanged', () => {
+  assert.deepEqual(tapSteps(createScrub(), { count: 10, every: 200 }), [10, 10, 10, 20, 20, 20, 20, 20, 30, 30]);
+  assert.deepEqual(tapSteps(createScrub(), { count: 1, every: 200 }), [10], 'a lone tap');
+  assert.deepEqual(tapSteps(createScrub(), { count: 6, every: STREAK_MS + 1 }), [10, 10, 10, 10, 10, 10], 'taps further apart than the streak');
+
+  const scrub = createScrub();
+  tapSteps(scrub, { count: 5, every: 200 });
+  assert.deepEqual(tapSteps(scrub, { count: 2, every: 200, from: 1000, dir: -1 }), [10, 10], 'reversing restarts the run');
+  // A TV remote's taps, the gesture still open (not committed between them): a slower tap still starts again at 10 s.
+  const remote = createScrub({ tapGraceMs: 400 });
+  const previews = [0, 300, 1000, 1300, 1600].map((at) => remote.press(1, { position: 0, duration: 7200, now: at }));
+  assert.deepEqual(previews, [10, 20, 30, 40, 50], 'no climb: the third tap came 700 ms after the second');
+  tapSteps(scrub, { count: 5, every: 200, from: 2000 });
+  scrub.press(1, { position: 3000, duration: 7200, now: 3000 });
+  scrub.cancel();
+  assert.deepEqual(tapSteps(scrub, { count: 1, every: 200, from: 3100 }), [10], 'Back (cancel) ends the run');
+});
+
+/** A hold from `position`: key-down at 0, the first repeat after `delay` ms, then every `every` ms. The preview after each press. */
+function hold(scrub, { presses, every, delay = 400, position = 0, duration = 7200, clock = true }) {
+  const at = (i) => (clock ? (i === 0 ? 0 : delay + (i - 1) * every) : null);
+  const previews = [scrub.press(1, { position, duration, now: at(0) })];
+  for (let i = 1; i < presses; i += 1) previews.push(scrub.press(1, { duration, repeat: true, now: at(i) }));
+  return previews;
+}
+
+test('scrub: a held key is never slower than the ladder alone, and faster on a slow key repeat', () => {
+  for (const every of [30, 50, 90]) {
+    const ladder = hold(createScrub(), { presses: 120, every, clock: false });
+    const timed = hold(createScrub(), { presses: 120, every });
+    timed.forEach((preview, i) => assert.ok(preview >= ladder[i], `${every} ms repeat, press ${i + 1}: ${preview} < ${ladder[i]}`));
+  }
+  // A 2-hour film on a 90 ms repeat: an hour ahead within 3.5 s of holding (the ladder alone took 4.5 s).
+  const previews = hold(createScrub(), { presses: 200, every: 90, delay: 375 });
+  const press = previews.findIndex((preview) => preview >= 3600);
+  assert.ok(press > 0 && 375 + (press - 1) * 90 <= 3500, `an hour ahead at press ${press + 1}`);
+  assert.equal(holdSpeed(0, 7200), HOLD_START_SPEED);
+  assert.equal(holdSpeed(10_000, 7200), 1800, 'a quarter of the title a second, at most 30 minutes a second');
+  assert.equal(holdSpeed(10_000, 1320), 330);
+  assert.equal(holdSpeed(10_000, 0), 300);
+});
+
+test('scrub: a gesture begun by a repeat (its key-down acted elsewhere) starts at the first step, whatever ran before', () => {
+  const scrub = createScrub();
+  hold(scrub, { presses: 70, every: 50 });
+  scrub.commit();
+  const first = scrub.press(1, { position: 1000, duration: 7200, repeat: true, now: 24_500 });
+  assert.equal(first, 1010, 'the first step, not the earlier run\'s');
+  assert.ok(scrub.press(1, { duration: 7200, repeat: true, now: 24_550 }) - first <= 20, 'and no leap after it');
+});
+
+test('scrub: a late or bunched repeat moves no more than HOLD_STEP_MAX_MS of travel', () => {
+  const scrub = createScrub();
+  scrub.press(1, { position: 0, duration: 7200, now: 0 });
+  for (let at = 400; at <= 3000; at += 90) scrub.press(1, { duration: 7200, repeat: true, now: at });
+  const before = scrub.preview;
+  const after = scrub.press(1, { duration: 7200, repeat: true, now: 8000 });
+  assert.ok(after - before <= Math.max(scrubStep(99, 7200), (1800 * HOLD_STEP_MAX_MS) / 1000), `${after - before} s in one late repeat`);
+  assert.equal(scrub.release(), 0, 'a held key commits on release');
 });
 
 // ---- Quality -------------------------------------------------------------------------------

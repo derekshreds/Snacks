@@ -127,6 +127,12 @@ public static class MediaPlaybackRegistration
         services.AddSingleton<Extras.IMediaJobHandler>(sp => sp.GetRequiredService<Extras.ResumeFrameGenerator>());
         services.TryAddSingleton<Extras.ResumeFrameService>();
         services.AddHostedService(sp => sp.GetRequiredService<Extras.ResumeFrameService>());
+
+        // Intro and end-credits markers of TV episodes (handler, season matching and idle requests in one).
+        services.TryAddSingleton<Extras.MarkerOptions>();
+        services.TryAddSingleton<Extras.MarkerAnalyzer>();
+        services.AddSingleton<Extras.IMediaJobHandler>(sp => sp.GetRequiredService<Extras.MarkerAnalyzer>());
+        services.AddSingleton<Extras.IMediaJobBackfill>(sp => sp.GetRequiredService<Extras.MarkerAnalyzer>());
         return services;
     }
 

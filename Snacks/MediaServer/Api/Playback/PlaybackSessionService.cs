@@ -19,6 +19,8 @@ using Snacks.MediaServer.Playback.Planning;
 using Snacks.MediaServer.Playback.Playlists;
 using Snacks.MediaServer.Playback.Sessions;
 using Snacks.MediaServer.Playback.Subtitles;
+using Snacks.MediaServer.Playback.Extras;
+using Snacks.MediaServer.Playback.Markers;
 using Snacks.MediaServer.Playback.Timeline;
 
 namespace Snacks.MediaServer.Api.Playback;
@@ -208,7 +210,8 @@ public sealed partial class PlaybackSessionService
         audioIndex ??= PreferredAudio(source, preferences.AudioLanguage);
 
         // Subtitles: the request's track, "off", or the preference default. An image track (PGS) is burned in: the
-        // session transcodes every rung with it; defaults may choose one too (forced PGS), but only one that can be burned in.
+        // session transcodes every rung with it; defaults may choose one too (forced PGS), but only one that can be burned in,
+        // and no forced track at all when the profile keeps them out of automatic picks (autoForcedSubtitles).
         var tracks = StoredJson.DeserializeList<StoredSubtitleStream>(file.SubtitleStreamsJson);
         string? subtitleId;
         switch (request.SubtitleId)
@@ -216,7 +219,8 @@ public sealed partial class PlaybackSessionService
             case null:
                 var audioLanguage = PlaybackDecider.SelectAudio(source, audioIndex)?.Language;
                 subtitleId = SubtitleDefaults.Choose(tracks, audioLanguage, preferences.SubtitleLanguage, preferences.AudioLanguage, preferences.SubtitleMode,
-                                                     burnable: t => env.Capabilities.Overlay && PlaybackDecider.BurnInFor(t) != null, type: preferences.SubtitleType);
+                                                     burnable: t => env.Capabilities.Overlay && PlaybackDecider.BurnInFor(t) != null, type: preferences.SubtitleType,
+                                                     allowForced: preferences.AutoForcedSubtitles);
                 break;
             case "off":
                 subtitleId = null;
@@ -277,8 +281,9 @@ public sealed partial class PlaybackSessionService
 
         var sessionId = PlaybackSession.NewId();
         var chapters  = Shifted(VersionViews.Chapters(file), shift);
-        var markers   = Markers(chapters);
-        var playback  = Open(sessionId, file, source, profile, options, built, tracks, subtitleId, startSeconds, markers.CreditsStartSeconds, env);
+        var detected  = await MarkerAnalyzer.ForFileAsync(db, file, cancellationToken);
+        var markers   = Markers(chapters, detected, shift);
+        var playback  = Open(sessionId, file, source, profile, options, built, tracks, subtitleId, startSeconds, markers.CreditsStartSeconds, env, detected: detected);
 
         try
         {
@@ -695,7 +700,7 @@ public sealed partial class PlaybackSessionService
     /// <summary> Opens the engine stream set (HLS) and the source lease of a prepared playback. </summary>
     private SessionPlayback Open(string sessionId, LibraryFile file, PlaybackSource source, DeviceProfile profile, PlaybackOptions requested, Prepared built,
                                  IReadOnlyList<StoredSubtitleStream> tracks, string? subtitleId, double startSeconds, double? creditsStart, PlaybackEnvironment env,
-                                 int? playingHeight = null)
+                                 int? playingHeight = null, DetectedMarkers? detected = null)
     {
         var decision = built.Decision!;
         var lease = _manager.Leases.Acquire(file.Path, file.Size, file.Mtime);
@@ -746,6 +751,7 @@ public sealed partial class PlaybackSessionService
             SubtitleId          = subtitleId,
             StartSeconds        = startSeconds,
             CreditsStartSeconds = creditsStart,
+            DetectedMarkers     = detected,
         };
     }
 
@@ -917,6 +923,7 @@ public sealed partial class PlaybackSessionService
 
         // The version: the current one, or another version of the item resolved through the profile's policy.
         var file = current.File;
+        var detected = current.DetectedMarkers;
         if (versionId is { } wantedVersion && wantedVersion != file.Id)
         {
             await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
@@ -926,6 +933,7 @@ public sealed partial class PlaybackSessionService
             if (other.MissingSince != null || !File.Exists(other.Path)) return Unavailable();
             if (await ChangedOnDiskAsync(other, cancellationToken) is { } changedOnDisk) return changedOnDisk;
             file = other;
+            detected = await MarkerAnalyzer.ForFileAsync(db, other, cancellationToken);
         }
         var source = file.Id == current.File.Id ? current.Source : PlaybackSource.From(file);
         var tracks = file.Id == current.File.Id ? current.Subtitles : StoredJson.DeserializeList<StoredSubtitleStream>(file.SubtitleStreamsJson);
@@ -981,7 +989,8 @@ public sealed partial class PlaybackSessionService
 
         var chapters = Shifted(VersionViews.Chapters(file), shift);
         var playing = current.Set?.ActiveVideoVariantId is { } activeId ? current.Decision.Variants.FirstOrDefault(v => v.Id == activeId)?.Height : null;
-        var next = Open(session.Id, file, source, current.Profile, options, built, tracks, subtitleId, position, Markers(chapters).CreditsStartSeconds, env, playing);
+        var next = Open(session.Id, file, source, current.Profile, options, built, tracks, subtitleId, position, Markers(chapters, detected, shift).CreditsStartSeconds, env, playing,
+                        detected);
         try
         {
             next.View = BuildView(session, next, position, previousView?.Next);
@@ -1461,7 +1470,7 @@ public sealed partial class PlaybackSessionService
             AudioTracks          = audio,
             SubtitleTracks       = subtitles,
             Chapters             = chapters,
-            Markers              = Markers(chapters),
+            Markers              = Markers(chapters, playback.DetectedMarkers, playback.TimelineShift),
             // Whenever this version can have a set (video, a duration, a usable tone mapper for HDR); asking for it here
             // queues it at the Playing priority (off the request) — create and every PATCH build their view through this.
             TrickplayUrl         = _trickplay?.RequestForSession(playback) == true ? TrickplayPath(basePath) : null,
@@ -1572,17 +1581,30 @@ public sealed partial class PlaybackSessionService
     }
 
     /// <summary>
-    ///     Markers from chapter titles: a chapter titled <c>Intro</c>, <c>Opening</c> or <c>OP</c> (alone or
-    ///     followed by more words) is the intro; one titled <c>Credits</c>, <c>End Credits</c>, <c>Ending</c> or <c>ED</c>
-    ///     starts the credits. Matching is anchored at the start of the title so "Bed" or "Shopping" never match.
+    ///     A playback's markers, from its chapter titles and what was detected in its season (<c>MarkerAnalyzer</c>):
+    ///     <list type="bullet">
+    ///         <item>Intro: a chapter titled <c>Opening</c> or <c>OP</c>; else the detected intro (two episodes agreeing on
+    ///               the theme beat a chapter title: releases name cold opens and cast credits <c>Intro</c>); else a chapter
+    ///               titled <c>Intro</c>.</item>
+    ///         <item>Credits: a chapter titled <c>Credits</c>, <c>End Credits</c>, <c>Ending</c> or <c>ED</c>; else the
+    ///               detected credits.</item>
+    ///     </list>
+    ///     Title matching is anchored at the start, so "Bed" or "Shopping" never match.
     /// </summary>
-    /// <param name="chapters"> The version's chapters. </param>
-    public static MarkersView Markers(IReadOnlyList<ChapterView> chapters)
+    /// <param name="chapters"> The version's chapters, on the playback's timeline. </param>
+    /// <param name="detected"> The detected markers (source timestamps), if any. </param>
+    /// <param name="shift"> The playback's timeline shift (source PTS of its time 0). </param>
+    public static MarkersView Markers(IReadOnlyList<ChapterView> chapters, DetectedMarkers? detected = null, double shift = 0)
     {
         ArgumentNullException.ThrowIfNull(chapters);
-        var intro   = chapters.FirstOrDefault(c => ChapterMarkers.IsIntro(c.Title));
+        double? On(double? seconds) => seconds is { } s ? Math.Max(0, s - shift) : null;
+        var opening = chapters.FirstOrDefault(c => ChapterMarkers.IsOpening(c.Title));
+        var titled  = chapters.FirstOrDefault(c => ChapterMarkers.IsIntro(c.Title));
         var credits = chapters.FirstOrDefault(c => ChapterMarkers.IsCredits(c.Title));
-        return new MarkersView(intro?.StartSeconds, intro?.EndSeconds, credits?.StartSeconds);
+        var (introStart, introEnd) = opening is not null ? (opening.StartSeconds, opening.EndSeconds)
+            : detected is { IntroStart: { } start, IntroEnd: { } end } ? (On(start), On(end))
+            : (titled?.StartSeconds, titled?.EndSeconds);
+        return new MarkersView(introStart, introEnd, credits?.StartSeconds ?? On(detected?.CreditsStart));
     }
 
     /// <summary>

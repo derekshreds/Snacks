@@ -7,7 +7,7 @@ namespace Snacks.MediaServer.Playback.Subtitles;
 ///     The server's default subtitle choice for a new session (<c>subtitleId: null</c>), from the profile's
 ///     preferences (<c>/me/preferences</c>: <c>subtitleLanguage</c>, else <c>audioLanguage</c>; <c>subtitleMode</c>
 ///     <c>foreign</c> | <c>always</c> | <c>forced</c> | <c>never</c>; <c>subtitleType</c> <c>regular</c> | <c>sdh</c> |
-///     <c>forced</c>) and the language of the audio track that plays.
+///     <c>forced</c>; <c>autoForcedSubtitles</c>) and the language of the audio track that plays.
 ///     Pure. Image tracks (PGS) are candidates only when the caller can burn them in (<c>burnable</c>); a text
 ///     track wins a tie over an image one (it plays without a transcode).
 /// </summary>
@@ -21,6 +21,10 @@ public static class SubtitleDefaults
     /// <param name="mode"> <c>subtitleMode</c> preference (unknown values behave like <c>foreign</c>). </param>
     /// <param name="allowImageBased"> Whether every image track may be chosen (shorthand for a <paramref name="burnable"/> that accepts all). </param>
     /// <param name="burnable"> Which image tracks may be chosen: those the server can burn in; null = none (unless <paramref name="allowImageBased"/>). </param>
+    /// <param name="allowForced">
+    ///     <c>autoForcedSubtitles</c> preference: false keeps every forced track out of the choice (in <c>forced</c> mode, and in
+    ///     <c>foreign</c> mode under audio in the wanted language, that means none).
+    /// </param>
     /// <param name="type">
     ///     <c>subtitleType</c> preference: the kind of track picked first when a full track is shown — <c>regular</c> (the
     ///     default), <c>sdh</c> or <c>forced</c> — then the other kinds in the same language (regular, SDH, forced, in that
@@ -40,10 +44,11 @@ public static class SubtitleDefaults
     /// </remarks>
     public static string? Choose(IReadOnlyList<StoredSubtitleStream> tracks, string? audioLanguage, string? preferredSubtitleLanguage,
                                  string? preferredAudioLanguage, string? mode, bool allowImageBased = false, Func<StoredSubtitleStream, bool>? burnable = null,
-                                 string? type = null)
+                                 string? type = null, bool allowForced = true)
     {
         ArgumentNullException.ThrowIfNull(tracks);
-        var candidates = tracks.Where(t => t.ImageBased ? allowImageBased || burnable?.Invoke(t) == true : VttService.IsConvertible(t)).ToList();
+        var candidates = tracks.Where(t => allowForced || !t.Forced)
+                               .Where(t => t.ImageBased ? allowImageBased || burnable?.Invoke(t) == true : VttService.IsConvertible(t)).ToList();
         if (candidates.Count == 0 || mode == "never") return null;
 
         var wanted = Language(preferredSubtitleLanguage) ?? Language(preferredAudioLanguage);

@@ -254,6 +254,90 @@ class NavigationFuzzTest {
     }
 
     /**
+     * The cursor's tick (NavSound): every direction press that moves focus somewhere new ticks once, and one that leaves focus
+     * where it is (an edge) never; across Home's rows and top bar, a tab's grid, its filter bar and a filter's menu (a window
+     * of its own), a show's page, Search's keyboard and Settings.
+     */
+    @Test
+    fun everyCursorMoveTicksOnceAndAPressThatMovesNothingNever() {
+        val faults = ArrayList<String>()
+        var presses = 0
+        var moves = 0
+        fun focusedId(): Int? = compose.onAllNodes(isFocused()).fetchSemanticsNodes(atLeastOneRootRequired = false).lastOrNull()?.id
+        fun press(code: Int, where: String) {
+            val before = focusedId()
+            val ticks = com.snacks.player.tv.ui.NavSound.ticks
+            key(code)
+            val after = focusedId()
+            val ticked = com.snacks.player.tv.ui.NavSound.ticks - ticks
+            val moved = before != null && after != null && before != after
+            presses++
+            if (moved) moves++
+            if (ticked != (if (moved) 1 else 0)) faults += "$where ${AndroidKeyEvent.keyCodeToString(code)}: moved=$moved ticked=$ticked (now ${focusLabel()} / ${focusedText()})"
+        }
+        fun walk(where: String, vararg codes: Int) = codes.forEach { press(it, where) }
+        val up = AndroidKeyEvent.KEYCODE_DPAD_UP
+        val down = AndroidKeyEvent.KEYCODE_DPAD_DOWN
+        val left = AndroidKeyEvent.KEYCODE_DPAD_LEFT
+        val right = AndroidKeyEvent.KEYCODE_DPAD_RIGHT
+
+        launch(Start.HOME)
+        loaded()
+        walk("Home", down, down, down, right, right, right, right, left, left, up, up, up, up, up, right, right, right, left, down, down)
+        // A tab's grid, its filter bar and a filter's menu.
+        toBar()
+        repeat(4) { if (focusedText() != "Movies") key(right) }
+        assertEquals("on Movies", "Movies", focusedText())
+        key(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
+        loaded()
+        walk("grid", down, down, right, right, right, left, down, up, up, up)
+        repeat(6) { if (!onChips()) key(if (focusInBar()) down else up) }
+        assertTrue("on the filter bar (${focusedText()})", onChips())
+        walk("filter bar", right, right, left, right, right, right, right, right)
+        repeat(8) { if (!focusedText().startsWith("Genre") && !focusLabel().startsWith("Genre")) key(left) }
+        repeat(8) { if (!focusedText().startsWith("Genre") && !focusLabel().startsWith("Genre")) key(right) }
+        key(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
+        settle(400)
+        val inMenu = compose.onAllNodes(isFocused() and hasAnyAncestor(hasTestTag("filter-menu")), useUnmergedTree = true).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        assertTrue("Genre's menu is open (${focusedText()})", inMenu)
+        walk("filter menu", down, down, down, up, down, down, down, down, down, down, up, up)
+        leave()
+
+        launch(Start.SHOW)
+        loaded()
+        walk("show page", down, down, right, right, left, down, down, down, right, up, up, up, up, up, up)
+        leave()
+
+        launch(Start.SEARCH)
+        loaded()
+        walk("Search", right, right, right, right, down, down, left, left, left, up, up, up, up, down, down, down, down, down)
+        leave()
+
+        launch(Start.SETTINGS)
+        loaded()
+        walk("Settings", down, down, down, down, down, down, right, down, down, left, up, up, up, up, up, up, up, up)
+
+        // Settings › Interface › Navigation sounds off: a move ticks no more; on again, it does.
+        val graph = shown.value!!
+        compose.runOnUiThread { graph.updateSettings { it.copy(navigationSounds = false) } }
+        settle(100)
+        var before = com.snacks.player.tv.ui.NavSound.ticks
+        key(up)
+        key(down)
+        assertEquals("no tick with Navigation sounds off", before, com.snacks.player.tv.ui.NavSound.ticks)
+        compose.runOnUiThread { graph.updateSettings { it.copy(navigationSounds = true) } }
+        settle(100)
+        before = com.snacks.player.tv.ui.NavSound.ticks
+        key(down)
+        assertTrue("ticks again with it on", com.snacks.player.tv.ui.NavSound.ticks > before)
+
+        println("NavigationFuzzTest ticks: $presses presses, $moves moves")
+        assertTrue("the walk moved focus (presses $presses, moves $moves)", moves >= 40)
+        assertTrue("the walk met edges (presses $presses, moves $moves)", presses - moves >= 5)
+        assertTrue("a press and its tick disagree:\n" + faults.joinToString("\n"), faults.isEmpty())
+    }
+
+    /**
      * The footlight along Home's long row of sixty films, which scrolls to keep focus in its second slot, for each scroll
      * speed in [speeds]: its centre on the screen traced every 16 ms (and its foot, for Up and Down) for single presses
      * (500 ms apart), presses 250 ms apart and a held key (its repeats 50 ms apart), Right and Left, across the slot and at
@@ -741,6 +825,38 @@ class NavigationFuzzTest {
         key(AndroidKeyEvent.KEYCODE_DPAD_LEFT)
         assertTrue("Left lands on Playback (${focusedText()})", focusedText().contains("Playback"))
         assertTrue("the Playback section still shows", compose.onAllNodes(hasText("Autoplay next episode", substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    /**
+     * Settings › Playback's "Auto-select forced subtitles": no row from a server without the setting (its forced subtitles
+     * stay automatic: nothing to switch); from one with it, Select turns it Off and On again, the server sent that member.
+     */
+    @Test
+    fun autoSelectForcedSubtitlesShowsFromAServerWithTheSettingAndSelectTurnsItOff() {
+        fun rows() = compose.onAllNodes(hasText("Auto-select forced subtitles", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
+        fun toPlayback() {
+            compose.onNode(hasText("Playback") and hasClickAction()).requestFocus()
+            settle(300)
+            key(AndroidKeyEvent.KEYCODE_DPAD_RIGHT)
+            loaded()
+        }
+        launch(Start.SETTINGS)
+        toPlayback()
+        assertTrue("no row from a server without the setting", rows().isEmpty())
+        leave()
+
+        val library = AwkwardLibrary().apply { preferences = """{"autoForcedSubtitles":true}""" }
+        launch(Start.SETTINGS, library)
+        toPlayback()
+        repeat(10) { if (!focusedText().contains("Auto-select forced")) key(AndroidKeyEvent.KEYCODE_DPAD_DOWN) }
+        assertTrue("on the row (${focusedText()})", focusedText().contains("Auto-select forced"))
+        key(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
+        loaded()
+        assertTrue("the server keeps Off (${library.preferences})", library.preferences.contains("\"autoForcedSubtitles\":false"))
+        assertTrue("still on the row (${focusedText()})", focusedText().contains("Auto-select forced"))
+        key(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
+        loaded()
+        assertTrue("and On again (${library.preferences})", library.preferences.contains("\"autoForcedSubtitles\":true"))
     }
 
     @Test
@@ -1964,6 +2080,66 @@ class NavigationFuzzTest {
         assertTrue("its cues show once it arrives (${seen.cues})", "LATE CUE" in seen.cues)
         assertTrue("LATE CUE at its time (${seen.at})", seen.at.getValue("LATE CUE") in 125_000L..127_100L)
         assertEquals("no notice", null, playerModel()?.state?.value?.notice)
+    }
+
+    /**
+     * The remote's scrub in the player (playback/Scrub.kt), on a 3-minute film: with the controls hidden, Right held jumps
+     * 10 s at once, then moves the timeline's preview while the playhead stays, and plays from the preview on the release
+     * (not a rest later); held again that way once the controls have gone, it starts at the first step (nothing of the
+     * first hold times it); Left held at the start keeps the preview there however long it is held, playing from it only
+     * on the release; Fast-forward held previews from its own 30 s; Back drops a preview, the playhead staying.
+     */
+    @Test
+    fun aHeldKeyScrubsThePreviewAndPlaysFromItOnTheRelease() {
+        val library = AwkwardLibrary().apply { directFile = media("srt-180s.mkv"); directSeconds = 180.0; busyEveryThird = false }
+        launch(Start.PLAY_FILM, library)
+        repeat(100) { if (playerModel()?.state?.value?.starting != false) { settle(100); network() } }
+        val model = playerModel()!!
+        assertTrue("playing", !model.state.value.starting)
+        fun at() = model.player.currentPosition
+        fun near(what: String, want: Long, slack: Long = 3_000) = at().let { assertTrue("$what: at $it ms, not about $want", kotlin.math.abs(it - want) <= slack) }
+        // The controls go 5 s after the last key.
+        fun controlsGone() = repeat(80) { settle(100) }
+        /** [code] held: its key-down, [repeats] repeats 50 ms apart ([during] after them), the release. */
+        fun held(code: Int, repeats: Int, during: () -> Unit = {}) {
+            val down = SystemClock.uptimeMillis()
+            for (r in 0..repeats) {
+                send(AndroidKeyEvent(down, down + r * 50L, AndroidKeyEvent.ACTION_DOWN, code, r, 0, 0, 0, if (r == 1) AndroidKeyEvent.FLAG_LONG_PRESS else 0))
+                settle(50)
+            }
+            during()
+            send(AndroidKeyEvent(down, down + (repeats + 1) * 50L, AndroidKeyEvent.ACTION_UP, code, 0))
+            settle(100)
+        }
+        val right = AndroidKeyEvent.KEYCODE_DPAD_RIGHT
+
+        controlsGone()
+        var from = at()
+        held(right, 6) { near("the key-down jumped 10 s; the repeats only move the preview", from + 10_000) }
+        near("played from the preview (six 10 s steps) on the release", from + 70_000)
+
+        controlsGone()
+        from = at()
+        held(right, 2)
+        near("a second hold starts at the first step", from + 30_000)
+
+        controlsGone()
+        from = at()
+        held(AndroidKeyEvent.KEYCODE_DPAD_LEFT, 40) { near("pinned at the start past the rest, still not played from", from - 10_000) }
+        near("played from the start on the release", 0)
+
+        controlsGone()
+        from = at()
+        held(AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD, 1) { near("Fast-forward's key-down jumped 30 s", from + 30_000) }
+        near("its repeat previewed its own 30 s, played from on the release", from + 60_000)
+
+        from = at()
+        tap(right)
+        settle(100)
+        back()
+        repeat(15) { settle(100) }
+        near("Back dropped the preview", from + 1_600, slack = 1_500)
+        assertTrue("the player stays (${screens()})", screens().last() is com.snacks.player.tv.ui.Screen.Player)
     }
 
     /**
@@ -7805,6 +7981,8 @@ class NavigationFuzzTest {
         if (!acrossScreens.passes(event.action == AndroidKeyEvent.ACTION_DOWN, event.keyCode, event.repeatCount, com.snacks.player.tv.ui.ScreenChanges.count)) return
         // Counted as MainActivity counts keys (a restore of focus stops asking when one comes).
         if (event.action == AndroidKeyEvent.ACTION_DOWN) com.snacks.player.tv.ui.KeyActivity.count++
+        // As MainActivity: a direction arms the cursor's tick (a menu's window arms it itself, as its keys come in).
+        if (!inMenu) com.snacks.player.tv.ui.NavSound.key(compose.activity.window.decorView, event)
         try {
             target.performKeyPress(androidx.compose.ui.input.key.KeyEvent(event))
         } catch (lookup: AssertionError) {

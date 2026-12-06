@@ -49,7 +49,11 @@ test('set validates, updates the synchronous read at once, persists through the 
   assert.equal(uiPrefs.get('homePreviews'), 'off', 'synchronous');
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(stored.device.homePreviews, 'off', 'written to the shell');
-  assert.deepEqual(seen.at(-1), { homePreviews: 'off', highVisibilityFocus: true });
+  assert.deepEqual(seen.at(-1), { homePreviews: 'off', highVisibilityFocus: true, navigationSounds: true });
+  assert.equal(uiPrefs.set('navigationSounds', 'off'), false);
+  assert.equal(uiPrefs.set('navigationSounds', false), true);
+  assert.equal(uiPrefs.get('navigationSounds'), false, 'the cursor\'s tick turned off');
+  assert.deepEqual(seen.at(-1), { homePreviews: 'off', highVisibilityFocus: true, navigationSounds: false });
   const count = seen.length;
   await shell.prefs.set({ device: { tvMode: true } });
   assert.equal(seen.length, count, 'other device prefs do not notify UI listeners');

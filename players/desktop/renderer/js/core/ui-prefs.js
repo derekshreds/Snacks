@@ -1,5 +1,5 @@
 // UI preferences: small per-device conveniences, kept in the shell's device prefs (electron/prefs.cjs allow-list:
-// `prefs.device.{homePreviews, highVisibilityFocus}`), so they live with TV mode and Reduce motion in
+// `prefs.device.{homePreviews, highVisibilityFocus, navigationSounds}`), so they live with TV mode and Reduce motion in
 // userData/preferences.json instead of the renderer's localStorage. Reads are synchronous (shell.prefs keeps a cached
 // copy after boot) and every value is validated.
 //
@@ -24,6 +24,8 @@ const LEGACY_PREFIX = 'snacks.ui.'; // the localStorage keys older builds used
 const SPEC = {
   homePreviews: { fallback: 'on', valid: (value) => value === 'on' || value === 'off' },
   highVisibilityFocus: { fallback: false, valid: (value) => typeof value === 'boolean' },
+  // The cursor's tick (core/nav-sound.js): on unless turned off.
+  navigationSounds: { fallback: true, valid: (value) => typeof value === 'boolean' },
 };
 
 const listeners = new Set();

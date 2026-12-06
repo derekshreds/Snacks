@@ -152,6 +152,9 @@ public sealed class SessionPlayback
     /// <summary> Credits marker (completion), if known, in this playback's time. </summary>
     public double? CreditsStartSeconds { get; init; }
 
+    /// <summary> The file's detected intro and credits (source timestamps), when its season was matched (<c>MarkerAnalyzer</c>). </summary>
+    public Snacks.MediaServer.Playback.Markers.DetectedMarkers? DetectedMarkers { get; init; }
+
     /// <summary>
     ///     Source PTS of this playback's time 0: the plan's origin for HLS (<c>SegmentPlan.Origin</c>), 0 for Direct Play
     ///     (Chromium shows source PTS). Chapters, markers, the duration and every position of this playback are
