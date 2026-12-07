@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using Microsoft.EntityFrameworkCore;
 using Snacks.MediaServer.Catalog.Artwork;
 using Snacks.MediaServer.Data;
 using Snacks.MediaServer.Playback.Encoders;
@@ -67,8 +68,31 @@ public sealed class PreviewOptions
 ///     early (ffmpeg exits 0 after a read error, with a valid shorter clip) is never published — deferred when its file could not be
 ///     read meanwhile, a failure otherwise (<see cref="CutShortAsync"/>).
 /// </summary>
-public sealed partial class PreviewGenerator : IMediaJobHandler, IMediaJobCapped, IMediaJobSettled, IMediaJobVersioned
+public sealed partial class PreviewGenerator : IMediaJobHandler, IMediaJobCapped, IMediaJobSettled, IMediaJobVersioned, IMediaJobMaintained
 {
+    /// <summary>
+    ///     Previews the idle path queued (<see cref="MediaJobPriority.Recent"/> or <see cref="MediaJobPriority.Backfill"/>, not
+    ///     running) of titles no Home list holds (<see cref="PreviewService.HomeCandidatesAsync"/>): an earlier idle path queued one
+    ///     for every title, and they would still be made. A preview <c>/home</c> asked for (<see cref="MediaJobPriority.HomeCandidate"/>:
+    ///     a card it showed, featured's never-watched picks included) is kept; finished previews stay until the cap evicts them.
+    /// </summary>
+    /// <param name="db"> A context. </param>
+    /// <param name="cancellationToken"> Cancellation. </param>
+    public async Task<IReadOnlyList<int>> StaleAsync(MediaServerDbContext db, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        if (_settings == null) return [];
+        var queued = await (from a in db.MediaAssets.AsNoTracking()
+                            where a.Kind == MediaAssetKind.Preview && a.State == MediaAssetState.Queued && a.Priority >= (int)MediaJobPriority.Recent
+                            join i in db.CatalogItems.AsNoTracking() on a.CatalogItemId equals (int?)i.Id
+                            select new { a.Id, i.Type, ItemId = i.Id, Show = i.GrandparentId }).ToListAsync(cancellationToken).ConfigureAwait(false);
+        if (queued.Count == 0) return [];
+        var cards = (await PreviewService.HomeCandidatesAsync(db, _settings.Current.HomeMinGenreRowItems, cancellationToken).ConfigureAwait(false)).ToHashSet();
+        // A movie's card is the movie; an episode's preview is its show's card.
+        return queued.Where(q => q.Type == CatalogItemType.Episode ? q.Show is not { } show || !cards.Contains(show) : !cards.Contains(q.ItemId))
+                     .Select(q => q.Id).Take(500).ToList();
+    }
+
     /// <summary> Units of a preview job: keyframes + samples, up to <see cref="PreviewPlan.MaxTries"/> encodes, the poster. </summary>
     public const int Units = PreviewPlan.MaxTries + 2;
 

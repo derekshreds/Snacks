@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Microsoft.EntityFrameworkCore;
 using Snacks.MediaServer.Accounts;
+using Snacks.MediaServer.Api.Browse;
 using Snacks.MediaServer.Data;
 using Snacks.MediaServer.Playback.Encoders;
 using Snacks.MediaServer.Playback.Ffmpeg;
@@ -173,9 +174,11 @@ public sealed record PreviewRef(string Url, string? PosterKey);
 ///               <see cref="MediaJobPriority.HomeCandidate"/> — at most <see cref="HomeBudget"/> per page, each title at most once
 ///               per <see cref="PreviewOptions.RequestWindow"/>, off the request (a page never waits for or starts an encode), and
 ///               only for a file on disk long enough to have a window.</item>
-///         <item><see cref="NextAsync"/> (idle backfill) — movies and shows added in the last 14 days (<see cref="MediaJobPriority.Recent"/>),
-///               then, with <c>PreviewsBackfill</c>, the rest newest first; never once ready previews use 80 % of
-///               <c>PreviewCacheMaxGb</c> (no make–evict churn).</item>
+///         <item><see cref="NextAsync"/> (idle backfill, <see cref="MediaJobPriority.Backfill"/>) — only the titles a Home list can show
+///               (<see cref="HomeCandidatesAsync"/>), in Home's order, so the first look at a list finds them ready; never a title
+///               on no list, and never once ready previews use 80 % of <c>PreviewCacheMaxGb</c> (no make–evict churn). Previews run
+///               after every other kind's work of their priority, and after all intro and credits detection
+///               (<see cref="MediaJobQueue.Compare"/>).</item>
 ///     </list>
 ///     Nothing happens while <c>PreviewsEnabled</c> is off (or the media server is off).
 /// </summary>
@@ -183,9 +186,6 @@ public sealed class PreviewService : IMediaJobBackfill
 {
     /// <summary> Cards of one <c>/home</c> response whose missing preview may be queued. </summary>
     public const int HomeBudget = 12;
-
-    /// <summary> Titles added this recently are backfilled first (and also when <c>PreviewsBackfill</c> is off). </summary>
-    public static readonly TimeSpan RecentWindow = TimeSpan.FromDays(14);
 
     /// <summary> Share of the cap above which the idle path asks for no more previews. </summary>
     public const double BackfillCapShare = 0.8;
@@ -206,7 +206,7 @@ public sealed class PreviewService : IMediaJobBackfill
     /// <summary> Creates the service (DI). </summary>
     /// <param name="jobs"> The background media-job service. </param>
     /// <param name="contexts"> mediaserver.db. </param>
-    /// <param name="settings"> Settings (<c>PreviewsEnabled</c>, <c>PreviewsBackfill</c>, <c>PreviewCacheMaxGb</c>). </param>
+    /// <param name="settings"> Settings (<c>PreviewsEnabled</c>, <c>PreviewCacheMaxGb</c>, <c>HomeMinGenreRowItems</c>). </param>
     /// <param name="options"> Tunables. </param>
     /// <param name="index"> The ready previews in memory (kept by the preview handler's hooks). </param>
     /// <param name="logger"> Logger. </param>
@@ -439,52 +439,111 @@ public sealed class PreviewService : IMediaJobBackfill
         var used = await db.MediaAssets.Where(a => a.Kind == MediaAssetKind.Preview && a.State == MediaAssetState.Ready).SumAsync(a => a.Bytes, cancellationToken)
                            .ConfigureAwait(false);
         if (used >= cap * BackfillCapShare) return [];
-        var recentSince = _clock() - RecentWindow;
+        var candidates = await HomeCandidatesAsync(db, settings.HomeMinGenreRowItems, cancellationToken).ConfigureAwait(false);
+        if (candidates.Count == 0) return [];
         var generator = PreviewPlan.GeneratorVersion;
         var minimum = MinimumSeconds;
-        var skip = _ineligible.Keys.ToArray();
         var take = Math.Max(1, max);
+
         // A movie's default version; a show's S1 E1 (its first regular episode) — what a new or caught-up viewer's card shows.
-        var movieQuery = db.CatalogItems.AsNoTracking()
-            .Where(i => i.Type == CatalogItemType.Movie && i.IsAvailable && i.DefaultFileId != null && !skip.Contains(i.DefaultFileId.Value)
-                        && db.LibraryFiles.Any(f => f.Id == i.DefaultFileId && f.MissingSince == null && f.DurationSeconds >= minimum)
-                        && !db.MediaAssets.Any(a => a.Kind == MediaAssetKind.Preview && a.LibraryFileId == i.DefaultFileId && a.GeneratorVersion == generator));
-        if (!settings.PreviewsBackfill) movieQuery = movieQuery.Where(i => i.AddedAt >= recentSince);
-        var movies = await movieQuery.OrderByDescending(i => i.AddedAt).ThenByDescending(i => i.Id)
-                                     .Select(i => new Candidate(i.Id, i.DefaultFileId!.Value, i.AddedAt)).Take(take).ToListAsync(cancellationToken).ConfigureAwait(false);
-        var showQuery = from show in db.CatalogItems.AsNoTracking()
-                        where show.Type == CatalogItemType.Show && show.IsAvailable && (settings.PreviewsBackfill || show.AddedAt >= recentSince)
-                        // (Scalar subqueries: an IQueryable held in a range variable cannot be projected.)
-                        let episodeId = db.CatalogItems.Where(e => e.Type == CatalogItemType.Episode && e.GrandparentId == show.Id && e.ParentIndex > 0
-                                                                   && e.IsAvailable && e.DefaultFileId != null)
-                                          .OrderBy(e => e.ParentIndex).ThenBy(e => e.Index).ThenBy(e => e.Id).Select(e => (int?)e.Id).FirstOrDefault()
-                        where episodeId != null
-                        let fileId = db.CatalogItems.Where(e => e.Id == episodeId).Select(e => e.DefaultFileId).FirstOrDefault()
-                        where fileId != null && !skip.Contains(fileId.Value)
-                              && db.LibraryFiles.Any(f => f.Id == fileId && f.MissingSince == null && f.DurationSeconds >= minimum)
-                              && !db.MediaAssets.Any(a => a.Kind == MediaAssetKind.Preview && a.LibraryFileId == fileId && a.GeneratorVersion == generator)
-                        orderby show.AddedAt descending, show.Id descending
-                        select new Candidate(episodeId!.Value, fileId!.Value, show.AddedAt);
-        var shows = await showQuery.Take(take).ToListAsync(cancellationToken).ConfigureAwait(false);
-        var picked = movies.Concat(shows).OrderByDescending(c => c.AddedAt).Take(take).ToList();
-        if (picked.Count == 0) return [];
-        var ids = picked.Select(p => p.FileId).Distinct().ToArray();
-        var files = await db.LibraryFiles.AsNoTracking().Where(f => ids.Contains(f.Id)).ToDictionaryAsync(f => f.Id, cancellationToken).ConfigureAwait(false);
+        var movies = await db.CatalogItems.AsNoTracking()
+                             .Where(i => candidates.Contains(i.Id) && i.Type == CatalogItemType.Movie && i.DefaultFileId != null)
+                             .Select(i => new CardFile(i.Id, i.Id, i.DefaultFileId!.Value)).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var shows = await (from show in db.CatalogItems.AsNoTracking()
+                           where candidates.Contains(show.Id) && show.Type == CatalogItemType.Show
+                           // (Scalar subqueries: an IQueryable held in a range variable cannot be projected.)
+                           let episodeId = db.CatalogItems.Where(e => e.Type == CatalogItemType.Episode && e.GrandparentId == show.Id && e.ParentIndex > 0
+                                                                      && e.IsAvailable && e.DefaultFileId != null)
+                                             .OrderBy(e => e.ParentIndex).ThenBy(e => e.Index).ThenBy(e => e.Id).Select(e => (int?)e.Id).FirstOrDefault()
+                           where episodeId != null
+                           let fileId = db.CatalogItems.Where(e => e.Id == episodeId).Select(e => e.DefaultFileId).FirstOrDefault()
+                           where fileId != null
+                           select new CardFile(show.Id, episodeId!.Value, fileId!.Value)).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var byCard = movies.Concat(shows).ToDictionary(c => c.CardId);
+
+        // Versions on disk, long enough for a window, and without a preview of this generator (any state: queued, failed, made).
+        var fileIds = byCard.Values.Select(c => c.FileId).Where(id => !_ineligible.ContainsKey(id)).Distinct().ToArray();
+        var files = await db.LibraryFiles.AsNoTracking()
+                            .Where(f => fileIds.Contains(f.Id) && f.MissingSince == null && f.DurationSeconds >= minimum
+                                        && !db.MediaAssets.Any(a => a.Kind == MediaAssetKind.Preview && a.LibraryFileId == f.Id && a.GeneratorVersion == generator))
+                            .ToDictionaryAsync(f => f.Id, cancellationToken).ConfigureAwait(false);
         var requests = new List<MediaJobRequest>();
-        foreach (var candidate in picked)
+        foreach (var cardId in candidates)
         {
+            if (requests.Count >= take) break;
+            if (!byCard.TryGetValue(cardId, out var card) || !files.Remove(card.FileId, out var file)) continue;
             // A version that cannot have a window (its chapters leave none) or is not on disk is skipped from now on (no row is made).
-            if (!files.TryGetValue(candidate.FileId, out var file) || RequestFor(file, candidate.ItemId, strict: false) is not { } request)
+            if (RequestFor(file, card.ItemId, strict: false) is not { } request)
             {
-                if (_ineligible.Count < 10_000) _ineligible[candidate.FileId] = 0;
+                if (_ineligible.Count < 10_000) _ineligible[card.FileId] = 0;
                 continue;
             }
-            requests.Add(request with { Priority = candidate.AddedAt >= recentSince ? MediaJobPriority.Recent : MediaJobPriority.Backfill });
+            requests.Add(request with { Priority = MediaJobPriority.Backfill });
         }
         return requests;
     }
 
+    /// <summary>
+    ///     The titles a Home list can show, in Home's order, each once: featured's recent and My List picks, Recently added movies,
+    ///     New episodes, every profile's My List, and the rows of the largest movie genres that reach the floor — as a profile that may
+    ///     see every library sees them (<see cref="HomeQuery"/>'s rules and sizes). Featured's seeded never-watched picks are left
+    ///     out: they could be any title, and <c>/home</c> queues them as it shows them (<see cref="ReadyAsync"/>).
+    /// </summary>
+    /// <param name="db"> A context. </param>
+    /// <param name="minGenreRowItems"> Fewest titles a genre row needs to be shown (<c>HomeMinGenreRowItems</c>). </param>
+    /// <param name="cancellationToken"> Cancellation. </param>
+    internal static async Task<List<int>> HomeCandidatesAsync(MediaServerDbContext db, int minGenreRowItems, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        var available = db.CatalogItems.AsNoTracking().Where(i => i.IsAvailable);
+        var titles = available.Where(i => i.Type == CatalogItemType.Movie || i.Type == CatalogItemType.Show);
+        var ids = new List<int>();
+
+        // Featured's recent picks: titles with a backdrop and a logo, by their newest episode (an unrestricted profile's date).
+        ids.AddRange(await titles.Where(i => i.BackdropKey != null && i.LogoKey != null)
+                                 .OrderByDescending(i => i.LastLeafAddedAt ?? i.AddedAt).ThenByDescending(i => i.Id).Select(i => i.Id)
+                                 .Take(HomeQuery.FeaturedRecentPool).ToListAsync(cancellationToken).ConfigureAwait(false));
+        // Recently added movies; New episodes (shows by their newest episode).
+        ids.AddRange(await available.Where(i => i.Type == CatalogItemType.Movie).OrderByDescending(i => i.AddedAt).ThenByDescending(i => i.Id)
+                                    .Select(i => i.Id).Take(HomeQuery.RowSize).ToListAsync(cancellationToken).ConfigureAwait(false));
+        ids.AddRange(await available.Where(i => i.Type == CatalogItemType.Show).OrderByDescending(i => i.LastLeafAddedAt ?? i.AddedAt)
+                                    .ThenByDescending(i => i.Id).Select(i => i.Id).Take(HomeQuery.RowSize).ToListAsync(cancellationToken).ConfigureAwait(false));
+
+        // Every profile's My List row (it lists unavailable titles too, so they count for its length) and featured's My List picks.
+        var listed = await (from s in db.UserItemStates.AsNoTracking()
+                            where s.InMyList
+                            join i in db.CatalogItems.AsNoTracking() on s.CatalogItemId equals i.Id
+                            where i.Type == CatalogItemType.Movie || i.Type == CatalogItemType.Show
+                            select new { s.PlayerUserId, i.Id, s.MyListAddedAt, Stage = i.IsAvailable && i.BackdropKey != null && i.LogoKey != null })
+                           .ToListAsync(cancellationToken).ConfigureAwait(false);
+        foreach (var profile in listed.GroupBy(l => l.PlayerUserId))
+        {
+            var ordered = profile.OrderByDescending(l => l.MyListAddedAt).ThenBy(l => l.Id).ToList();
+            ids.AddRange(ordered.Where(l => l.Stage).Take(HomeQuery.FeaturedListedPool).Select(l => l.Id));
+            ids.AddRange(ordered.Take(HomeQuery.RowSize).Select(l => l.Id));
+        }
+
+        // The genre rows: Home picks three of the largest movie genres a few hours at a time, so every one of them counts.
+        var genres = await (from i in available
+                            where i.Type == CatalogItemType.Movie
+                            join link in db.ItemGenres on i.Id equals link.CatalogItemId
+                            group link by link.GenreId into g
+                            orderby g.Count() descending, g.Key
+                            select g.Key).Take(HomeQuery.GenrePool).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var floor = Math.Clamp(minGenreRowItems, 1, HomeQuery.RowSize);
+        foreach (var genreId in genres)
+        {
+            var row = await (from i in titles
+                             where i.PosterKey != null && db.ItemGenres.Any(link => link.CatalogItemId == i.Id && link.GenreId == genreId)
+                             orderby i.CommunityRating == null, i.CommunityRating descending, i.Id
+                             select i.Id).Take(HomeQuery.RowSize).ToListAsync(cancellationToken).ConfigureAwait(false);
+            if (row.Count >= floor) ids.AddRange(row);                 // a thinner genre is never a row
+        }
+        return ids.Distinct().ToList();
+    }
+
     private readonly ConcurrentDictionary<int, byte> _ineligible = new();
 
-    private sealed record Candidate(int ItemId, int FileId, DateTime AddedAt);
+    /// <summary> A card (a movie or a show), the item its preview belongs to (the movie or the episode) and that item's version. </summary>
+    private sealed record CardFile(int CardId, int ItemId, int FileId);
 }

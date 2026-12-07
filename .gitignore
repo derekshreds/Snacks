@@ -419,11 +419,11 @@ players/desktop/demo/artwork/
 players/desktop/demo/sources/
 players/desktop/demo/fixtures/*-provenance.md
 players/desktop/renderer/vendor/
-players/firetv/build/
-players/firetv/app/build/
-players/firetv/.gradle/
-players/firetv/.kotlin/
-players/firetv/.idea/
+players/android/build/
+players/android/app/build/
+players/android/.gradle/
+players/android/.kotlin/
+players/android/.idea/
 players/**/*.iml
 players/**/local.properties
 players/**/*.jks

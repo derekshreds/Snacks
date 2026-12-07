@@ -315,8 +315,13 @@ public sealed partial class PreviewPlanTests
     public void Preview_settings_have_defaults_and_bounds()
     {
         var settings = new MediaServerSettings();
-        (settings.PreviewsEnabled, settings.PreviewsBackfill, settings.PreviewCacheMaxGb).Should().Be((true, true, 10));
+        (settings.PreviewsEnabled, settings.PreviewCacheMaxGb).Should().Be((true, 10));
         settings.Validate().Should().BeEmpty();
+        // The setting that made previews for the rest of the library is gone: a saved file that still names it loads as before.
+        typeof(MediaServerSettings).GetProperty("PreviewsBackfill").Should().BeNull();
+        System.Text.Json.JsonSerializer.Deserialize<MediaServerSettings>("""{"PreviewsEnabled":false,"PreviewsBackfill":true,"PreviewCacheMaxGb":7}""",
+                                                                         new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true })!
+            .Should().Match<MediaServerSettings>(s => !s.PreviewsEnabled && s.PreviewCacheMaxGb == 7);
         new MediaServerSettings { PreviewCacheMaxGb = 0 }.Validate().Should().ContainSingle(e => e.Contains("Motion previews size"));
         new MediaServerSettings { PreviewCacheMaxGb = 100_001 }.Validate().Should().ContainSingle(e => e.Contains("Motion previews size"));
     }

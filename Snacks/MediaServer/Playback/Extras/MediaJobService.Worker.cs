@@ -31,7 +31,11 @@ public sealed partial class MediaJobService
             if (_sessions != null) _sessions.Finished += OnSessionFinished;
             Interlocked.Increment(ref _period);
             _active = true;
-            _backfillQuietUntil = Now + _options.BackfillInterval;    // idle work starts one interval after the media server
+            lock (_gate)
+            {
+                _backfillQuietUntil.Clear();
+                _backfillStartsAt = Now + _options.BackfillInterval;  // idle work starts one interval after the media server
+            }
             var workers = Enumerable.Range(0, Concurrency).Select(_ => Task.Run(() => WorkerAsync(cancellationToken), CancellationToken.None)).ToList();
             workers.Add(Task.Run(() => MaintenanceLoopAsync(cancellationToken), CancellationToken.None));
             await Task.WhenAll(workers).ConfigureAwait(false);
@@ -70,6 +74,17 @@ public sealed partial class MediaJobService
                 .ExecuteUpdateAsync(set => set.SetProperty(a => a.Priority, (int)MediaJobPriority.Interactive), cancellationToken).ConfigureAwait(false);
         await LoadReadyBytesAsync(db, cancellationToken).ConfigureAwait(false);
         TryDeleteDirectory(ScratchRoot);
+        // Before the queue is loaded: work its handler no longer wants never starts (previews an earlier idle path queued for
+        // titles no Home list holds). Best effort, as the sweep below: a failure never stops the period from starting.
+        try
+        {
+            var dropped = await DropUnwantedAsync(db, [], rounds: 40, cancellationToken).ConfigureAwait(false);
+            if (dropped > 0) _logger?.LogInformation("Media jobs: dropped {Count} queued assets no longer wanted", dropped);
+        }
+        catch (Exception ex) when (ex is DbUpdateException or InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException or UnauthorizedAccessException)
+        {
+            _logger?.LogWarning(ex, "Media jobs: dropping unwanted assets at the start failed; maintenance tries again");
+        }
         await TopUpAsync(db, cancellationToken).ConfigureAwait(false);
         // The start's sweep of files no asset names is best effort, as the maintenance pass's is (it runs again every SweepInterval) —
         // a file it could not delete or a folder gone under it never fails the start of the whole period (the service would then
@@ -96,7 +111,7 @@ public sealed partial class MediaJobService
         }
     }
 
-    /// <summary> Loads queued rows that are not in memory, best first, as far as each class has room. </summary>
+    /// <summary> Loads queued rows that are not in memory, best first (the queue's order), as far as each class has room. </summary>
     private async Task TopUpAsync(MediaServerDbContext db, CancellationToken cancellationToken)
     {
         var capacity = _options.Capacity ?? MediaJobQueue.DefaultCapacity;
@@ -104,8 +119,12 @@ public sealed partial class MediaJobService
         int inQueue;
         lock (_gate) inQueue = _queue.Count;
         if (inQueue >= total) return;
+        // MediaJobQueue.Compare in SQL: the effective priority (intro and credits lifted to HomeCandidate), the kind, the own
+        // priority — so rows the queue had no room for come back in the order they run (intro and credits before previews).
+        const int homeCandidate = (int)MediaJobPriority.HomeCandidate;
         var rows = await db.MediaAssets.AsNoTracking().Where(a => a.State == MediaAssetState.Queued)
-                           .OrderBy(a => a.Priority).ThenBy(a => a.RequestedAt).ThenBy(a => a.Id)
+                           .OrderBy(a => a.Kind == MediaAssetKind.Markers && a.Priority > homeCandidate ? homeCandidate : a.Priority)
+                           .ThenBy(MediaJobQueue.KindRankOf).ThenBy(a => a.Priority).ThenBy(a => a.RequestedAt).ThenBy(a => a.Id)
                            .Take(total).ToListAsync(cancellationToken).ConfigureAwait(false);
         var added = false;
         var full = rows.Count >= total;
@@ -128,6 +147,7 @@ public sealed partial class MediaJobService
     {
         while (!cancellationToken.IsCancellationRequested)
         {
+            await LookAheadAsync(cancellationToken).ConfigureAwait(false);
             MediaJobQueue.Entry? entry;
             var paused = Paused;
             lock (_gate)
@@ -173,29 +193,30 @@ public sealed partial class MediaJobService
         }
     }
 
-    /// <summary> Nothing queued for a while: refill from the database, then look for backfill work (when allowed). </summary>
+    /// <summary> Nothing queued for a while: refill from the database, then look for backfill work of every kind (when allowed). </summary>
     private async Task IdleAsync(CancellationToken cancellationToken)
     {
         try
         {
             await using var db = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
             // Only rows the queue had no room for are read back (nothing else is queued outside memory): an idle service reads
-            // nothing more than its backfill look, once per BackfillInterval.
+            // nothing more than its backfill look, once per BackfillInterval per kind.
             if (_overflow) await TopUpAsync(db, cancellationToken).ConfigureAwait(false);
             int queued;
             lock (_gate) queued = _queue.Count + _running.Count;
             var backfills = _peers?.Backfills ?? [];
-            if (queued > 0 || backfills.Count == 0 || Paused || Now < _backfillQuietUntil || PlaybackPressure()) return;
-            var found = 0;
-            foreach (var backfill in backfills)
+            if (queued > 0 || backfills.Count == 0 || Paused || PlaybackPressure() || !_looking.Wait(0)) return;
+            try
             {
-                foreach (var request in await backfill.NextAsync(db, 16, cancellationToken).ConfigureAwait(false))
-                    // Recent is an ordering label of idle work (recent additions before the rest), never above it.
-                    if (await RequestAsync(request with { Priority = request.Priority == MediaJobPriority.Recent ? MediaJobPriority.Recent : MediaJobPriority.Backfill },
-                                           cancellationToken).ConfigureAwait(false) == MediaJobRequestOutcome.Queued)
-                        found++;
+                // Best kind first (intro and credits before previews); the queue orders what they add in any case.
+                foreach (var kind in backfills.Select(b => b.Kind).Distinct().OrderBy(k => MediaJobQueue.EffectivePriority(k, MediaJobPriority.Recent))
+                                              .ThenBy(MediaJobQueue.KindRank).ToList())
+                    if (BackfillDue(kind)) await LookAsync(db, backfills, kind, cancellationToken).ConfigureAwait(false);
             }
-            if (found == 0) _backfillQuietUntil = Now + _options.BackfillInterval;
+            finally
+            {
+                _looking.Release();
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -206,6 +227,73 @@ public sealed partial class MediaJobService
             _logger?.LogDebug(ex, "Media jobs: looking for idle work failed");
         }
     }
+
+    /// <summary>
+    ///     Before a worker takes the next queued job: idle work of a kind that would run before it (<see cref="MediaJobQueue.Compare"/>
+    ///     at <see cref="MediaJobPriority.Recent"/>, the best idle work gets) is looked for first, when none of that kind is queued —
+    ///     intro and credits detection never waits for the queue to empty while Home keeps it busy with previews. Nothing while the
+    ///     queue is empty (<see cref="IdleAsync"/> looks then), while paused or while playback needs the encoders; one look at a time,
+    ///     and a kind whose look found nothing is not looked for again for <see cref="MediaJobOptions.BackfillInterval"/>.
+    /// </summary>
+    private async Task LookAheadAsync(CancellationToken cancellationToken)
+    {
+        var backfills = _peers?.Backfills ?? [];
+        if (backfills.Count == 0) return;
+        List<MediaAssetKind> kinds;
+        lock (_gate)
+        {
+            if (_queue.Peek() is not { } next) return;
+            var now = Now;
+            kinds = backfills.Select(b => b.Kind).Distinct()
+                             .Where(k => k != next.Kind && _queue.CountOfKind(k) == 0 && BackfillDueLocked(k, now)
+                                         && MediaJobQueue.Compare(k, MediaJobPriority.Recent, next.Kind, next.Priority) < 0)
+                             .OrderBy(k => MediaJobQueue.EffectivePriority(k, MediaJobPriority.Recent)).ThenBy(MediaJobQueue.KindRank).ToList();
+        }
+        if (kinds.Count == 0 || Paused || PlaybackPressure() || !_looking.Wait(0)) return;
+        try
+        {
+            await using var db = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+            foreach (var kind in kinds) await LookAsync(db, backfills, kind, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is DbUpdateException or InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            _logger?.LogDebug(ex, "Media jobs: looking for idle work failed");
+        }
+        finally
+        {
+            _looking.Release();
+        }
+    }
+
+    /// <summary>
+    ///     Asks every supplier of <paramref name="kind"/> for up to 16 requests and queues them (at <see cref="MediaJobPriority.Recent"/>
+    ///     or <see cref="MediaJobPriority.Backfill"/>); none queued quiets the kind for <see cref="MediaJobOptions.BackfillInterval"/>.
+    /// </summary>
+    private async Task LookAsync(MediaServerDbContext db, IReadOnlyList<IMediaJobBackfill> backfills, MediaAssetKind kind, CancellationToken cancellationToken)
+    {
+        var found = 0;
+        foreach (var backfill in backfills.Where(b => b.Kind == kind))
+            foreach (var request in await backfill.NextAsync(db, 16, cancellationToken).ConfigureAwait(false))
+                // Recent is an ordering label of idle work (recent additions before the rest), never above it.
+                if (await RequestAsync(request with { Priority = request.Priority == MediaJobPriority.Recent ? MediaJobPriority.Recent : MediaJobPriority.Backfill },
+                                       cancellationToken).ConfigureAwait(false) == MediaJobRequestOutcome.Queued)
+                    found++;
+        if (found == 0)
+            lock (_gate) _backfillQuietUntil[kind] = Now + _options.BackfillInterval;
+    }
+
+    private bool BackfillDue(MediaAssetKind kind)
+    {
+        lock (_gate) return BackfillDueLocked(kind, Now);
+    }
+
+    /// <summary> Whether idle work of <paramref name="kind"/> may be looked for: the start delay is over and its last look found something (or long enough ago). </summary>
+    private bool BackfillDueLocked(MediaAssetKind kind, DateTime now)
+        => now >= _backfillStartsAt && now >= _backfillQuietUntil.GetValueOrDefault(kind, DateTime.MinValue);
 
     /// <summary>
     ///     Whether playback needs this host's encoders now (a transcode chunk this host could take waits, or every one of its own
@@ -701,7 +789,7 @@ public sealed partial class MediaJobService
             }
             unreachableSince = null;
             bool preempt;
-            lock (_gate) preempt = _queue.HasBetterThan(job.Priority) && _idleWorkers == 0 && job.Priority != MediaJobPriority.Playing;
+            lock (_gate) preempt = _queue.HasBetterThan(job.Asset.Kind, job.Priority) && _idleWorkers == 0 && job.Priority != MediaJobPriority.Playing;
             if (preempt) throw new MediaJobInterruptedException(MediaJobInterruption.Preempted);
             var wait = job.Priority != MediaJobPriority.Playing && (Paused || PlaybackPressure());
             job.Waiting = wait;

@@ -231,52 +231,110 @@ public sealed partial class PreviewApiTests(PlaybackTestMedia media) : IClassFix
     }
 
     [FfmpegFact]
-    public async Task Idle_backfill_offers_recent_additions_first_and_the_rest_only_with_the_setting()
+    public async Task Idle_backfill_offers_the_versions_of_titles_on_home_lists_at_backfill_and_never_one_with_a_preview_row()
     {
         await using var h = await StartAsync();
         var movie = h.Movie();
-        var file = await h.UseMediaAsync(movie, media.Get("engine.mkv"));            // the one title whose file is on disk
+        var file = await h.UseMediaAsync(movie, media.Get("engine.mkv"));            // the one movie whose file is on disk
         var previews = h.Services.GetRequiredService<PreviewService>();
-        var store = h.Services.GetRequiredService<MediaServerSettingsStore>();
         async Task<IReadOnlyList<MediaJobRequest>> NextAsync()
         {
             await using var db = h.Browse.Db();
             return await previews.NextAsync(db, 16, CancellationToken.None);
         }
 
-        // A show whose first regular episode has its file on disk too (its preview is cut from S1 E1).
+        // A show (on New episodes) whose first regular episode has its file on disk too (its preview is cut from S1 E1).
         var show = h.Browse.Catalog.OfType(CatalogItemType.Show).First().Id;
         int episode;
         await using (var db = h.Browse.Db())
-        {
             episode = await db.CatalogItems.Where(e => e.GrandparentId == show && e.Type == CatalogItemType.Episode)
                               .OrderBy(e => e.ParentIndex).ThenBy(e => e.Index).Select(e => e.Id).FirstAsync();
-            await db.CatalogItems.Where(i => i.Id == movie || i.Id == show).ExecuteUpdateAsync(set => set.SetProperty(i => i.AddedAt, DateTime.UtcNow.AddDays(-60)));
-        }
         var episodeFile = await h.UseMediaAsync(episode, media.Get("engine.mkv"));
 
-        // Backfill on: both are offered (old additions: Backfill); every synthetic title without a file on disk is not.
+        // Both are on a Home list (a dozen movies all fit Recently added; two shows, New episodes): both are offered, at
+        // Backfill whatever their age; every synthetic title without a file on disk is not.
         var first = await NextAsync();
         first.Should().HaveCount(2).And.OnlyContain(r => r.Priority == MediaJobPriority.Backfill && r.Kind == MediaAssetKind.Preview);
         first.Should().Contain(r => r.LibraryFileId == file && r.CatalogItemId == movie);
         first.Should().Contain(r => r.LibraryFileId == episodeFile && r.CatalogItemId == episode, "a show's preview is its first regular episode's");
         (await NextAsync()).Should().HaveCount(2, "titles without a window or a file are skipped from then on; these two are still not made");
-        (await h.Services.GetRequiredService<MediaJobService>().RequestAsync(first.Single(r => r.CatalogItemId == episode), CancellationToken.None))
-            .Should().Be(MediaJobRequestOutcome.Queued);
-
-        // Backfill off: only recent additions (the last 14 days) — and then as Recent.
-        var settings = store.Current.Clone();
-        settings.PreviewsBackfill = false;
-        store.Save(settings);
-        (await NextAsync()).Should().BeEmpty("an old addition waits for /home or the backfill setting");
-        await using (var db = h.Browse.Db())
-            await db.CatalogItems.Where(i => i.Id == movie).ExecuteUpdateAsync(set => set.SetProperty(i => i.AddedAt, DateTime.UtcNow.AddDays(-1)));
-        (await NextAsync()).Should().ContainSingle().Which.Priority.Should().Be(MediaJobPriority.Recent);
 
         // A version that has a preview row (any state) is never offered again.
-        var request = (await NextAsync()).Single();
-        (await h.Services.GetRequiredService<MediaJobService>().RequestAsync(request, CancellationToken.None)).Should().Be(MediaJobRequestOutcome.Queued);
+        var jobs = h.Services.GetRequiredService<MediaJobService>();
+        (await jobs.RequestAsync(first.Single(r => r.CatalogItemId == episode), CancellationToken.None)).Should().Be(MediaJobRequestOutcome.Queued);
+        var request = (await NextAsync()).Should().ContainSingle().Which;
+        request.CatalogItemId.Should().Be(movie);
+        (await jobs.RequestAsync(request, CancellationToken.None)).Should().Be(MediaJobRequestOutcome.Queued);
         (await NextAsync()).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Idle_previews_are_for_the_titles_home_lists_hold_every_poster_row_title_included_and_never_one_on_no_list()
+    {
+        await using var browse = await BrowseHarness.StartAsync();               // 30 movies: more than a row holds
+        int offList, listedOnly;
+        await using (var db = browse.Db())
+        {
+            // Two available movies taken off every list: the oldest, in no genre, without a backdrop and a logo.
+            var two = await db.CatalogItems.Where(i => i.Type == CatalogItemType.Movie && i.IsAvailable).OrderBy(i => i.Id).Select(i => i.Id).Take(2).ToListAsync();
+            (offList, listedOnly) = (two[0], two[1]);
+            await db.CatalogItems.Where(i => two.Contains(i.Id))
+                    .ExecuteUpdateAsync(set => set.SetProperty(i => i.AddedAt, DateTime.UtcNow.AddYears(-30))
+                                                  .SetProperty(i => i.LastLeafAddedAt, (DateTime?)null)
+                                                  .SetProperty(i => i.BackdropKey, (string?)null).SetProperty(i => i.LogoKey, (string?)null));
+            await db.ItemGenres.Where(l => two.Contains(l.CatalogItemId)).ExecuteDeleteAsync();
+        }
+        // One of them on a profile's My List: a list holds it again.
+        (await browse.SendAsync(browse.Adult, HttpMethod.Put, $"items/{listedOnly}/state", new { inMyList = true })).IsSuccessStatusCode.Should().BeTrue();
+
+        var home = await browse.JsonAsync(browse.Adult, "home");
+        var posterRows = home["rows"]!.AsArray().Select(r => r!.AsObject())
+                             .Where(r => r["id"]!.GetValue<string>() is "recent-movies" or "recent-shows" or "mylist" || r["id"]!.GetValue<string>().StartsWith("genre:"))
+                             .ToList();
+        posterRows.Select(r => r["id"]!.GetValue<string>()).Should().Contain(["recent-movies", "recent-shows", "mylist"]).And.Contain(id => id.StartsWith("genre:"));
+        var rowTitles = posterRows.SelectMany(r => r["items"]!.AsArray().Select(c => c!["id"]!.GetValue<int>())).ToHashSet();
+        rowTitles.Should().NotContain(offList, "the movie really is on no row");
+
+        await using var read = browse.Db();
+        var floor = browse.Services.GetRequiredService<MediaServerSettingsStore>().Current.HomeMinGenreRowItems;
+        var candidates = await PreviewService.HomeCandidatesAsync(read, floor, CancellationToken.None);
+        candidates.Should().OnlyHaveUniqueItems();
+        candidates.Should().Contain(rowTitles, "every title of an unrestricted profile's poster rows is offered (Home's rules and sizes, shared)");
+        candidates.Should().Contain(listedOnly, "a title on someone's My List");
+        candidates.Should().NotContain(offList, "a title on no list never gets a preview made while idle");
+        (await read.CatalogItems.CountAsync(i => (i.Type == CatalogItemType.Movie || i.Type == CatalogItemType.Show) && i.IsAvailable))
+            .Should().BeGreaterThan(candidates.Count, "not the whole library");
+
+        // Previews an earlier idle path queued for every title: those of titles on no list are dropped (they have not run);
+        // one /home asked for (HomeCandidate: featured's never-watched picks can be any title) and those of list titles are kept.
+        var onList = rowTitles.First(id => read.CatalogItems.Any(i => i.Id == id && i.Type == CatalogItemType.Movie && i.DefaultFileId != null));
+        var listedShow = rowTitles.First(id => read.CatalogItems.Any(i => i.Id == id && i.Type == CatalogItemType.Show));
+        var episode = await read.CatalogItems.Where(e => e.GrandparentId == listedShow && e.Type == CatalogItemType.Episode && e.DefaultFileId != null)
+                                .Select(e => new { e.Id, File = e.DefaultFileId!.Value }).FirstAsync();
+        async Task<int> Queued(int itemId, int fileId, MediaJobPriority priority)
+        {
+            await using var db = browse.Db();
+            var file = await db.LibraryFiles.AsNoTracking().SingleAsync(f => f.Id == fileId);
+            var asset = new MediaAsset
+            {
+                Kind = MediaAssetKind.Preview, LibraryFileId = fileId, CatalogItemId = itemId, ContentKey = TrickplayLayout.NewUrlKey(), FileSize = file.Size, FileMtime = file.Mtime,
+                GeneratorVersion = PreviewPlan.GeneratorVersion, State = MediaAssetState.Queued, Priority = (int)priority, ParamsJson = "{}", Units = 1,
+                RequestedAt = DateTime.UtcNow,
+            };
+            db.MediaAssets.Add(asset);
+            await db.SaveChangesAsync();
+            return asset.Id;
+        }
+        int FileOf(int itemId) => read.CatalogItems.Where(i => i.Id == itemId).Select(i => i.DefaultFileId!.Value).First();
+        var offListBackfill = await Queued(offList, FileOf(offList), MediaJobPriority.Backfill);
+        var offListRecent   = await Queued(offList, FileOf(offList), MediaJobPriority.Recent);
+        var offListAsked    = await Queued(offList, FileOf(offList), MediaJobPriority.HomeCandidate);
+        var onListBackfill  = await Queued(onList, FileOf(onList), MediaJobPriority.Backfill);
+        var episodeBackfill = await Queued(episode.Id, episode.File, MediaJobPriority.Backfill);
+        await using var maintenanceDb = browse.Db();
+        var stale = await browse.Services.GetRequiredService<PreviewGenerator>().StaleAsync(maintenanceDb, CancellationToken.None);
+        stale.Should().BeEquivalentTo([offListBackfill, offListRecent], "the idle path's previews of a title on no list");
+        stale.Should().NotContain([offListAsked, onListBackfill, episodeBackfill]);
     }
 
     [FfmpegFact]

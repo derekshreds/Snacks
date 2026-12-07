@@ -1,0 +1,117 @@
+@{
+    ViewData["Title"] = "Import watch history";
+    ViewData["Page"]  = "media-server-import";
+    Layout = "~/Views/Shared/_Layout.cshtml";
+}
+
+@*
+    Media Server → Import watch history (optional module). Rendered by wwwroot/js/media-server/import.js from
+    /api/media-server/watch-import (Plex and Jellyfin over the transcoder's Settings → Connections). An administrator maps each
+    Plex or Jellyfin account to a Snacks profile (or a new one, with the password typed here, used once), previews, imports, and
+    may turn on a scheduled sync of the mapped accounts (off by default). Every id starts with "mediaServer" (main.js
+    NON_ENCODER_ID_PREFIXES keeps the settings auto-save away from it, the password fields included). Account, profile and title
+    names are untrusted text: the script escapes all of it.
+         *@
+<div class="media-server-page ms-import-page">
+
+    <div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
+        <div>
+            <h3 class="mb-0"><i class="fas fa-file-import me-2 text-primary"></i>Import watch history</h3>
+            <small class="text-muted">Bring watched titles and resume points over from Plex or Jellyfin. It only ever adds: nothing watched in Snacks is un-marked, and a title someone un-watches in Snacks stays that way.</small>
+        </div>
+        <div class="d-flex gap-2">
+            <button id="mediaServerImportRefreshBtn" class="btn btn-sm btn-outline-secondary" title="Reload the accounts"><i class="fas fa-arrows-rotate"></i><span class="d-none d-sm-inline ms-1">Refresh</span></button>
+        </div>
+    </div>
+
+    <div id="mediaServerImportAuthOff" class="card d-none">
+        <div class="card-body text-center py-5 px-3">
+            <div class="ms-libraries-empty-icon mb-3"><i class="fas fa-lock"></i></div>
+            <h5 class="mb-2">Importing watch history needs control-panel sign-in</h5>
+            <p class="text-muted mb-3 mx-auto" style="max-width: 560px;">
+                It reads and writes what every profile has watched, and creates profiles with passwords. With sign-in off anyone on your
+                network could do that, so it stays hidden until sign-in is on.
+            </p>
+            <button type="button" class="btn btn-sm btn-primary" id="mediaServerImportSecurityLink"><i class="fas fa-shield-halved me-1"></i>Turn sign-in on under Settings &rarr; System &rarr; Security</button>
+        </div>
+    </div>
+
+    <div id="mediaServerImportError" class="alert alert-danger small d-none" role="alert"></div>
+
+    <div id="mediaServerImportOff" class="card d-none">
+        <div class="card-body text-center py-5 px-3">
+            <div class="ms-libraries-empty-icon mb-3"><i class="fas fa-power-off"></i></div>
+            <h5 class="mb-2">The media server is off</h5>
+            <p class="text-muted mb-0">Turn it on under Settings &rarr; Media Server to import watch history.</p>
+        </div>
+    </div>
+
+    <div id="mediaServerImportContent" class="d-none">
+        <ul class="nav nav-tabs mb-3" id="mediaServerImportTabs" role="tablist"></ul>
+
+        <div id="mediaServerImportNotConfigured" class="card d-none mb-3">
+            <div class="card-body text-center py-4 px-3">
+                <div class="ms-libraries-empty-icon mb-3"><i class="fas fa-plug"></i></div>
+                <h5 class="mb-2" id="mediaServerImportNotConfiguredTitle">Not set up</h5>
+                <p class="text-muted mb-3 mx-auto" style="max-width: 560px;">
+                    The import uses the same connection as library rescans. Turn it on and enter its address and token or API key under
+                    Settings &rarr; Connections, then come back here.
+                </p>
+                <button type="button" class="btn btn-sm btn-primary" id="mediaServerImportConnectionsLink"><i class="fas fa-plug me-1"></i>Open Settings &rarr; Connections</button>
+            </div>
+        </div>
+
+        <div id="mediaServerImportAccounts" class="card mb-3 d-none">
+            <div class="card-header d-flex align-items-center justify-content-between flex-wrap gap-2">
+                <span><i class="fas fa-users me-2"></i>Accounts</span>
+                <small class="text-muted">Choose a profile for each account to import. Accounts left on Skip are not touched.</small>
+            </div>
+            <div class="card-body p-0 position-relative">
+                <div id="mediaServerImportUsersLoading" class="text-center text-muted py-4"><div class="spinner-border spinner-border-sm" role="status"></div><span class="ms-2">Asking the server for its accounts&hellip;</span></div>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0" id="mediaServerImportUsersTable">
+                        <thead><tr><th style="width: 32%;">Account</th><th>Import into</th></tr></thead>
+                        <tbody id="mediaServerImportUsers"></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="card-footer d-flex align-items-center justify-content-between flex-wrap gap-2">
+                <small class="text-muted">Titles match by file first, then by their TMDB, IMDb or TVDB ids. Resume points come over only where Snacks has nothing for that movie or show.</small>
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="mediaServerImportPreviewBtn"><i class="fas fa-eye me-1"></i>Preview</button>
+                    <button type="button" class="btn btn-sm btn-primary" id="mediaServerImportRunBtn"><i class="fas fa-file-import me-1"></i>Import</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="mediaServerImportResults" class="card mb-3 d-none">
+            <div class="card-header d-flex align-items-center justify-content-between flex-wrap gap-2">
+                <span id="mediaServerImportResultsTitle"><i class="fas fa-list-check me-2"></i>Results</span>
+                <small class="text-muted" id="mediaServerImportResultsStep"></small>
+            </div>
+            <div class="card-body" id="mediaServerImportResultsBody"></div>
+        </div>
+
+        <div id="mediaServerImportSchedule" class="card mb-3 d-none">
+            <div class="card-header"><i class="fas fa-clock me-2"></i>Scheduled sync</div>
+            <div class="card-body">
+                <div class="row g-3 align-items-end">
+                    <div class="col-12 col-md-6">
+                        <div class="form-check form-switch mb-1">
+                            <input class="form-check-input" type="checkbox" role="switch" id="mediaServerImportScheduleEnabled">
+                            <label class="form-check-label" for="mediaServerImportScheduleEnabled">Sync the mapped accounts automatically</label>
+                        </div>
+                        <div class="form-text">Off by default. For households that watch in both places: new watches and resume points keep coming over. It never creates a profile and never un-marks anything.</div>
+                    </div>
+                    <div class="col-12 col-md-3">
+                        <label class="form-label small mb-1" for="mediaServerImportScheduleInterval">Every</label>
+                        <select class="form-select form-select-sm" id="mediaServerImportScheduleInterval"></select>
+                    </div>
+                    <div class="col-12 col-md-3">
+                        <small class="text-muted" id="mediaServerImportLastRun"></small>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

@@ -3,7 +3,8 @@ using Snacks.MediaServer.Data;
 namespace Snacks.MediaServer.Playback.Extras;
 
 /// <summary>
-///     Order of the background media-job service's work; lower runs first. A request for an
+///     Why the background media-job service's work is wanted; lower runs first, and between kinds
+///     <see cref="MediaJobQueue.Compare"/> decides (intro and credits detection before every motion preview). A request for an
 ///     asset already queued raises its priority, never lowers it.
 /// </summary>
 public enum MediaJobPriority
@@ -20,7 +21,7 @@ public enum MediaJobPriority
     /// <summary> A recent addition. </summary>
     Recent = 3,
 
-    /// <summary> Idle backfill (libraries with trickplay on; previews when the setting allows). </summary>
+    /// <summary> Idle backfill (trickplay of libraries with it on, intro and credits of episodes, previews of the titles Home lists). </summary>
     Backfill = 4,
 }
 

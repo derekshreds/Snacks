@@ -10,6 +10,7 @@ using Snacks.MediaServer.Events;
 using Snacks.MediaServer.Library;
 using Snacks.MediaServer.Playback;
 using Snacks.MediaServer.Realtime;
+using Snacks.MediaServer.WatchImport;
 
 namespace Snacks.MediaServer;
 
@@ -52,6 +53,7 @@ public static class MediaServerRegistration
         services.AddMediaEvents();
         services.AddMediaServerApi();
         services.AddMediaServerAdmin();
+        services.AddMediaWatchImport();
         return services;
     }
 

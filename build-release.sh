@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Snacks - every release package a Mac can build, in one run, collected flat into release-out/<version>/: only files that
-# belong on the GitHub release (the Fire TV APK, Snacks-FireTV-<its versionName>.apk, included), with
-# SHA256SUMS-mac-linux.txt.
+# belong on the GitHub release (the TV APKs, Snacks-FireTV-<versionName>.apk and Snacks-AndroidTV-<versionName>.apk,
+# included), with SHA256SUMS-mac-linux.txt.
 #
 #   ./build-release.sh                       everything below, in this order
 #   ./build-release.sh --only <step>         one step again: mac | linux | docker | tarballs | firetv
-#   ./build-release.sh --skip-firetv         everything but the Fire TV APK
+#   ./build-release.sh --skip-firetv         everything but the Fire TV and Android TV APKs
 #   ./build-release.sh --push                the Docker step also PUSHES the image (owner only; asks first)
 #   ./build-release.sh --publish             afterwards, applies scripts/release-draft.sh: creates the DRAFT v<version>
 #                                            if missing, refreshes its notes, uploads with --clobber (owner only; never
@@ -16,7 +16,8 @@
 #   linux     build-linux.sh all all (both apps, x64 + arm64: tar.gz, .deb, AppImage)
 #   docker    build-and-export.sh: the multi-arch image, cache only (with --push: published)
 #   tarballs  build-server-tarballs.sh all (the in-container updater's releases; signed when the release key is set)
-#   firetv    players/firetv ./gradlew assembleRelease, headless (signed only through ~/.snacks-firetv-signing.properties)
+#   firetv    players/android ./gradlew assembleRelease: the firetv and androidtv flavors, headless (signed only through
+#             ~/.snacks-firetv-signing.properties)
 # Each step's artifacts are moved into release-out/<version>/ as soon as it finishes, and its intermediates are deleted.
 # Windows is built on Windows with build-release.bat (its own folder; the summary lists its files).
 
@@ -32,7 +33,7 @@ while [[ $# -gt 0 ]]; do
         --skip-firetv) SKIP_FIRETV=1; shift ;;
         --push)        PUSH=1; shift ;;
         --publish)     PUBLISH=1; shift ;;
-        -h|--help)     sed -n '2,20p' "$0"; exit 0 ;;
+        -h|--help)     sed -n '2,21p' "$0"; exit 0 ;;
         *) echo "Unknown option: $1 (see --help)" >&2; exit 2 ;;
     esac
 done
@@ -48,7 +49,7 @@ wants() { local s; for s in "${STEPS[@]:-}"; do [[ "$s" == "$1" ]] && return 0; 
 
 VERSION="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Snacks/Snacks.csproj | head -n1)"
 PLAYER_VERSION="$(node -p "require('./players/desktop/package.json').version" 2>/dev/null || echo "?")"
-FIRETV_VERSION="$(sed -n 's/.*versionName *= *"\([^"]*\)".*/\1/p' players/firetv/app/build.gradle.kts 2>/dev/null | head -n1)"
+FIRETV_VERSION="$(sed -n 's/.*versionName *= *"\([^"]*\)".*/\1/p' players/android/app/build.gradle.kts 2>/dev/null | head -n1)"
 OUT="$ROOT/release-out/$VERSION"
 
 # Peak disk use per step, measured on a 2026 arm64 Mac (GB, rounded up). The Mac and Fire TV steps sign with the owner's
@@ -74,7 +75,7 @@ NOTES=()
 # ---------------------------------------------------------------------------
 echo
 echo "  ======================================================="
-echo "   Snacks release $VERSION  (Player $PLAYER_VERSION, Fire TV ${FIRETV_VERSION:-?})"
+echo "   Snacks release $VERSION  (Player $PLAYER_VERSION, Fire TV and Android TV ${FIRETV_VERSION:-?})"
 echo "   Steps: ${STEPS[*]:-none}"
 echo "  ======================================================="
 problems=0
@@ -102,8 +103,8 @@ if wants firetv; then
     done
     if [[ -n "$JDK17" ]]; then echo "  JDK 17: $JDK17"
     else echo "  JDK 17 is required for the Fire TV build (set JAVA_HOME to it, or: brew install openjdk@17)"; problems=$((problems + 1)); fi
-    if [[ -z "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}" ]] && ! grep -q '^sdk.dir=' players/firetv/local.properties 2>/dev/null; then
-        echo "  The Android SDK is required (ANDROID_HOME, or sdk.dir in players/firetv/local.properties)"; problems=$((problems + 1))
+    if [[ -z "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}" ]] && ! grep -q '^sdk.dir=' players/android/local.properties 2>/dev/null; then
+        echo "  The Android SDK is required (ANDROID_HOME, or sdk.dir in players/android/local.properties)"; problems=$((problems + 1))
     fi
 fi
 (( PUBLISH )) && need gh "GitHub CLI (--publish)"
@@ -153,7 +154,7 @@ if wants tarballs; then
 fi
 if wants firetv; then
     if [[ -f "$HOME/.snacks-firetv-signing.properties" ]]; then echo "  Fire TV signing properties: present."
-    else echo "  Fire TV signing properties: MISSING."; UNSIGNED+=("Fire TV APK: UNSIGNED (no ~/.snacks-firetv-signing.properties)"); fi
+    else echo "  Fire TV signing properties: MISSING."; UNSIGNED+=("Fire TV and Android TV APKs: UNSIGNED (no ~/.snacks-firetv-signing.properties)"); fi
 fi
 if (( problems )); then echo; echo "  Preflight failed ($problems problem(s)); nothing was built."; exit 1; fi
 
@@ -212,16 +213,22 @@ step_tarballs() {
 }
 
 step_firetv() {
-    # The Fire TV APK goes onto the release as Snacks-FireTV-<versionName>.apk (its own version, Fire TV 1.x; it is
-    # sideloaded, no updater reads it). Only a signed build is collected: an unsigned APK cannot be installed.
+    # The TV APKs go onto the release as Snacks-FireTV-<versionName>.apk and Snacks-AndroidTV-<versionName>.apk (one
+    # version for both flavors of players/android, 1.x; they are sideloaded, no updater reads them). Only a signed build
+    # is collected: an unsigned APK cannot be installed.
     local opts="-Djava.awt.headless=true -Dapple.awt.UIElement=true"
-    local apk="players/firetv/app/build/outputs/apk/release/app-release.apk"
-    ( cd players/firetv && JAVA_HOME="$JDK17" GRADLE_OPTS="$opts" JAVA_TOOL_OPTIONS="$opts" ./gradlew --no-daemon assembleRelease )
-    if [[ -f "$apk" ]]; then
-        cp -f "$apk" "$OUT/Snacks-FireTV-${FIRETV_VERSION:?no versionName in players/firetv/app/build.gradle.kts}.apk"
-    else
-        NOTES+=("Fire TV APK not collected: the build is unsigned (no ~/.snacks-firetv-signing.properties).")
-    fi
+    local version="${FIRETV_VERSION:?no versionName in players/android/app/build.gradle.kts}"
+    ( cd players/android && JAVA_HOME="$JDK17" GRADLE_OPTS="$opts" JAVA_TOOL_OPTIONS="$opts" ./gradlew --no-daemon assembleRelease )
+    local flavor name apk
+    for flavor in firetv:FireTV androidtv:AndroidTV; do
+        name="${flavor#*:}"; flavor="${flavor%%:*}"
+        apk="players/android/app/build/outputs/apk/$flavor/release/app-$flavor-release.apk"
+        if [[ -f "$apk" ]]; then
+            cp -f "$apk" "$OUT/Snacks-$name-$version.apk"
+        else
+            NOTES+=("Snacks-$name APK not collected: the build is unsigned (no ~/.snacks-firetv-signing.properties).")
+        fi
+    done
 }
 
 for s in "${STEPS[@]:-}"; do run_step "$s" "step_$s"; done
@@ -250,12 +257,14 @@ if (( ${#UNSIGNED[@]} )); then
 fi
 if (( ${#NOTES[@]} )); then echo; printf '  Note: %s\n' "${NOTES[@]}"; fi
 echo
-FIRETV_APK="Snacks-FireTV-${FIRETV_VERSION:-?}.apk"
-if [[ -f "$OUT/$FIRETV_APK" ]]; then
-    echo "  Fire TV: $FIRETV_APK is in this folder (and in $SUMS); it goes on the release with the rest."
-else
-    echo "  Fire TV: $FIRETV_APK is NOT in this folder yet (--skip-firetv, or an unsigned build); the release needs it."
-fi
+for TV in "Fire TV:FireTV" "Android TV:AndroidTV"; do
+    TV_APK="Snacks-${TV#*:}-${FIRETV_VERSION:-?}.apk"
+    if [[ -f "$OUT/$TV_APK" ]]; then
+        echo "  ${TV%%:*}: $TV_APK is in this folder (and in $SUMS); it goes on the release with the rest."
+    else
+        echo "  ${TV%%:*}: $TV_APK is NOT in this folder yet (--skip-firetv, or an unsigned build); the release needs it."
+    fi
+done
 echo "  Windows comes from build-release.bat on the Windows PC (its own release-out\\$VERSION\\ folder):"
 echo "    Snacks-Setup-$VERSION.exe, Snacks-Setup-$VERSION.exe.blockmap, latest.yml,"
 echo "    Snacks-Player-$PLAYER_VERSION-win-x64.exe, Snacks-Player-$PLAYER_VERSION-win-x64.exe.blockmap, player.yml,"

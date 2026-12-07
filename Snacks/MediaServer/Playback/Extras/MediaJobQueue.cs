@@ -20,11 +20,55 @@ public enum MediaJobEnqueueResult
 
 /// <summary>
 ///     The in-memory order of the background media-job service: one entry per content key,
-///     ordered by priority then arrival, each priority class bounded so no caller can grow it without limit. Not thread-safe —
-///     the service calls it under its own lock. Pure; unit-tested.
+///     ordered by <see cref="Compare"/> then arrival, each priority class bounded so no caller can grow it without limit. Not
+///     thread-safe — the service calls it under its own lock. Pure; unit-tested.
 /// </summary>
 public sealed class MediaJobQueue
 {
+    /// <summary>
+    ///     The priority a job is ordered by: its own, except that intro and credits detection (<see cref="MediaAssetKind.Markers"/>)
+    ///     below <see cref="MediaJobPriority.HomeCandidate"/> counts as <see cref="MediaJobPriority.HomeCandidate"/> — with the kind
+    ///     order (<see cref="KindRank"/>) it runs before every motion preview, a Home card's included: it is about a second of work an
+    ///     episode, only idle time makes it, and a session only finds the intro to skip once it is made.
+    /// </summary>
+    /// <param name="kind"> The job's kind. </param>
+    /// <param name="priority"> Its own priority. </param>
+    public static MediaJobPriority EffectivePriority(MediaAssetKind kind, MediaJobPriority priority)
+        => kind == MediaAssetKind.Markers && priority > MediaJobPriority.HomeCandidate ? MediaJobPriority.HomeCandidate : priority;
+
+    /// <summary>
+    ///     Ties between kinds at one effective priority: trickplay, resume frames, intro and credits, then motion previews (the
+    ///     most expensive and the least needed). <see cref="KindRankOf"/> is the same order in SQL.
+    /// </summary>
+    /// <param name="kind"> A kind. </param>
+    public static int KindRank(MediaAssetKind kind) => kind switch
+    {
+        MediaAssetKind.Trickplay   => 0,
+        MediaAssetKind.ResumeFrame => 1,
+        MediaAssetKind.Markers     => 2,
+        _                          => 3,
+    };
+
+    /// <summary> <see cref="KindRank"/> of a row, translatable to SQL (the database's queued rows are read back in the queue's order). </summary>
+    public static readonly System.Linq.Expressions.Expression<Func<MediaAsset, int>> KindRankOf = a =>
+        a.Kind == MediaAssetKind.Trickplay ? 0 : a.Kind == MediaAssetKind.ResumeFrame ? 1 : a.Kind == MediaAssetKind.Markers ? 2 : 3;
+
+    /// <summary>
+    ///     The order of two jobs (negative: <paramref name="kindA"/>'s first): <see cref="EffectivePriority"/>, then
+    ///     <see cref="KindRank"/>, then the own priority. One key per job, so the order is total; arrival breaks what remains.
+    /// </summary>
+    /// <param name="kindA"> The first job's kind. </param>
+    /// <param name="priorityA"> Its priority. </param>
+    /// <param name="kindB"> The second job's kind. </param>
+    /// <param name="priorityB"> Its priority. </param>
+    public static int Compare(MediaAssetKind kindA, MediaJobPriority priorityA, MediaAssetKind kindB, MediaJobPriority priorityB)
+    {
+        var byEffective = EffectivePriority(kindA, priorityA).CompareTo(EffectivePriority(kindB, priorityB));
+        if (byEffective != 0) return byEffective;
+        var byKind = KindRank(kindA).CompareTo(KindRank(kindB));
+        return byKind != 0 ? byKind : priorityA.CompareTo(priorityB);
+    }
+
     /// <summary> Default capacity per priority class. </summary>
     public static IReadOnlyDictionary<MediaJobPriority, int> DefaultCapacity { get; } = new Dictionary<MediaJobPriority, int>
     {
@@ -72,14 +116,15 @@ public sealed class MediaJobQueue
             if (ReferenceEquals(x, y)) return 0;
             if (x is null) return -1;
             if (y is null) return 1;
-            var byPriority = x.Priority.CompareTo(y.Priority);
-            return byPriority != 0 ? byPriority : x.Sequence.CompareTo(y.Sequence);
+            var byRank = MediaJobQueue.Compare(x.Kind, x.Priority, y.Kind, y.Priority);
+            return byRank != 0 ? byRank : x.Sequence.CompareTo(y.Sequence);
         }
     }
 
     private readonly Dictionary<string, Entry> _byKey = new(StringComparer.Ordinal);
     private readonly SortedSet<Entry> _order = new(Order.Instance);
     private readonly Dictionary<MediaJobPriority, int> _counts = new();
+    private readonly Dictionary<MediaAssetKind, int> _kindCounts = new();
     private readonly IReadOnlyDictionary<MediaJobPriority, int> _capacity;
     private long _sequence;
 
@@ -93,12 +138,24 @@ public sealed class MediaJobQueue
     /// <summary> Entries in order (best first). </summary>
     public IEnumerable<Entry> Entries => _order;
 
-    /// <summary> The best priority queued, or null when empty. </summary>
-    public MediaJobPriority? Best => _order.Count == 0 ? null : _order.Min!.Priority;
+    /// <summary> The best priority queued (whatever the kind), or null when empty. </summary>
+    public MediaJobPriority? Best
+    {
+        get
+        {
+            foreach (var priority in Enum.GetValues<MediaJobPriority>())
+                if (CountOf(priority) > 0) return priority;
+            return null;
+        }
+    }
 
     /// <summary> Entries queued at <paramref name="priority"/>. </summary>
     /// <param name="priority"> A class. </param>
     public int CountOf(MediaJobPriority priority) => _counts.GetValueOrDefault(priority);
+
+    /// <summary> Entries of <paramref name="kind"/> queued. </summary>
+    /// <param name="kind"> A kind. </param>
+    public int CountOfKind(MediaAssetKind kind) => _kindCounts.GetValueOrDefault(kind);
 
     /// <summary> Whether <paramref name="contentKey"/> is queued. </summary>
     /// <param name="contentKey"> A content key. </param>
@@ -136,6 +193,7 @@ public sealed class MediaJobQueue
         _byKey[contentKey] = entry;
         _order.Add(entry);
         _counts[priority] = CountOf(priority) + 1;
+        _kindCounts[kind] = CountOfKind(kind) + 1;
         return MediaJobEnqueueResult.Added;
     }
 
@@ -174,6 +232,7 @@ public sealed class MediaJobQueue
         if (!_byKey.Remove(contentKey, out var entry)) return false;
         _order.Remove(entry);
         _counts[entry.Priority]--;
+        _kindCounts[entry.Kind]--;
         return true;
     }
 
@@ -186,7 +245,16 @@ public sealed class MediaJobQueue
         return removed;
     }
 
-    /// <summary> Whether something strictly better than <paramref name="priority"/> is queued. </summary>
-    /// <param name="priority"> A running job's priority. </param>
+    /// <summary> Whether something of a strictly better priority than <paramref name="priority"/> is queued (whatever the kind). </summary>
+    /// <param name="priority"> A priority. </param>
     public bool HasBetterThan(MediaJobPriority priority) => Best is { } best && best < priority;
+
+    /// <summary>
+    ///     Whether a job that runs before a <paramref name="kind"/> job of <paramref name="priority"/> is queued
+    ///     (<see cref="Compare"/>, arrival aside): a running job gives way to it at its next step.
+    /// </summary>
+    /// <param name="kind"> A running job's kind. </param>
+    /// <param name="priority"> Its priority. </param>
+    public bool HasBetterThan(MediaAssetKind kind, MediaJobPriority priority)
+        => _order.Count > 0 && Compare(_order.Min!.Kind, _order.Min.Priority, kind, priority) < 0;
 }

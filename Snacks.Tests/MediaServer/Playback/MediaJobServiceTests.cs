@@ -41,11 +41,15 @@ public sealed class MediaJobServiceTests
 
         public Func<IMediaJobContext, MediaJobResult>? Result { get; set; }
 
+        /// <summary> Every run's start, shared between handlers of several kinds (the order across kinds). </summary>
+        public ConcurrentQueue<(MediaAssetKind Kind, int AssetId)>? Order { get; set; }
+
         public long CapBytes(MediaServerSettings settings) => Cap;
 
         public async Task<MediaJobResult> RunAsync(IMediaJobContext context, CancellationToken cancellationToken)
         {
             Runs.Enqueue((context.Asset.Id, context.Asset.Progress));
+            Order?.Enqueue((Kind, context.Asset.Id));
             Directory.Exists(context.ScratchDirectory).Should().BeTrue("each job gets an empty scratch folder");
             for (var unit = context.Asset.Progress; unit < context.Asset.Units; unit++)
             {
@@ -152,7 +156,41 @@ public sealed class MediaJobServiceTests
         }
     }
 
-    private static Rig NewRig(Action<MediaJobOptions>? tune = null, Action<MediaServerTestContext>? role = null, IMediaJobHandler? extra = null, ScriptedHandler? main = null)
+    /// <summary> A handler that names some of its assets as no longer wanted (<see cref="IMediaJobMaintained"/>). </summary>
+    private sealed class MaintainedHandler(MediaAssetKind kind) : ScriptedHandler(kind), IMediaJobMaintained
+    {
+        public ConcurrentBag<int> Unwanted { get; } = [];
+
+        public Task<IReadOnlyList<int>> StaleAsync(MediaServerDbContext db, CancellationToken cancellationToken)
+            => Task.FromResult<IReadOnlyList<int>>(Unwanted.ToList());
+    }
+
+    /// <summary> Idle work of one kind: hands out what <see cref="Offer"/> holds once, then nothing (counts its looks). </summary>
+    private sealed class OfferedBackfill(MediaAssetKind kind) : IMediaJobBackfill
+    {
+        private readonly ConcurrentQueue<MediaJobRequest> _offer = new();
+        private int _looks;
+
+        public MediaAssetKind Kind => kind;
+
+        public int Looks => Volatile.Read(ref _looks);
+
+        public void Offer(IEnumerable<MediaJobRequest> requests)
+        {
+            foreach (var request in requests) _offer.Enqueue(request);
+        }
+
+        public Task<IReadOnlyList<MediaJobRequest>> NextAsync(MediaServerDbContext db, int max, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _looks);
+            var taken = new List<MediaJobRequest>();
+            while (taken.Count < max && _offer.TryDequeue(out var request)) taken.Add(request);
+            return Task.FromResult<IReadOnlyList<MediaJobRequest>>(taken);
+        }
+    }
+
+    private static Rig NewRig(Action<MediaJobOptions>? tune = null, Action<MediaServerTestContext>? role = null, IMediaJobHandler? extra = null, ScriptedHandler? main = null,
+                              IMediaJobBackfill? backfill = null)
     {
         var handler = main ?? new ScriptedHandler();
         Rig? rig = null;
@@ -167,6 +205,7 @@ public sealed class MediaJobServiceTests
         {
             services.AddSingleton<IMediaJobHandler>(handler);
             if (extra != null) services.AddSingleton(extra);
+            if (backfill != null) services.AddSingleton(backfill);
             services.AddSingleton(options);
         });
         var media = Path.Combine(context.WorkDir, "media");
@@ -255,6 +294,96 @@ public sealed class MediaJobServiceTests
         foreach (var n in new[] { 1, 2, 4 }) await rig.WaitStateAsync(Key(n), MediaAssetState.Ready);
         var ids = new[] { 2, 4, 1 }.Select(n => rig.RowAsync(Key(n)).GetAwaiter().GetResult()!.Id).ToList();
         rig.Handler.Runs.Select(r => r.AssetId).Should().Equal(ids, "interactive, then home candidate, then backfill");
+    }
+
+    [Fact]
+    public async Task Intro_and_credits_work_is_looked_for_and_runs_before_queued_previews_while_home_keeps_the_queue_busy()
+    {
+        // Idle work used to be looked for only once the queue was empty: a Home that kept queueing previews held intro and
+        // credits detection back. Now it is looked for before a preview is taken, and runs first.
+        var order = new ConcurrentQueue<(MediaAssetKind Kind, int AssetId)>();
+        var previews = new ScriptedHandler(MediaAssetKind.Preview) { Order = order };
+        var markers = new ScriptedHandler(MediaAssetKind.Markers) { Order = order };
+        var supplier = new OfferedBackfill(MediaAssetKind.Markers);
+        await using var rig = NewRig(o => o.BackfillInterval = TimeSpan.Zero, main: previews, extra: markers, backfill: supplier);
+        await rig.StartAsync();
+        var file = await rig.FileAsync("episode.mkv");
+        rig.Service.Pause();
+        foreach (var n in new[] { 1, 2, 3 })
+            (await rig.Service.RequestAsync(Rig.Request(file, Key(n), MediaJobPriority.HomeCandidate, units: 2) with { Kind = MediaAssetKind.Preview }, default))
+                .Should().Be(MediaJobRequestOutcome.Queued, "Home's cards queue their previews");
+        await Task.Delay(200);                                            // a look begun before the pause has finished
+        var looksWhilePaused = supplier.Looks;
+        supplier.Offer(new[] { 11, 12 }.Select(n => Rig.Request(file, Key(n), MediaJobPriority.Backfill, units: 1) with { Kind = MediaAssetKind.Markers }));
+        await Task.Delay(200);
+        supplier.Looks.Should().Be(looksWhilePaused, "nothing is looked for while paused");
+
+        rig.Service.Resume();
+        foreach (var n in new[] { 1, 2, 3, 11, 12 }) await rig.WaitStateAsync(Key(n), MediaAssetState.Ready);
+        order.Select(o => o.Kind).Should().Equal([MediaAssetKind.Markers, MediaAssetKind.Markers, MediaAssetKind.Preview, MediaAssetKind.Preview, MediaAssetKind.Preview],
+            "intro and credits work is found before the first preview is taken, and runs before every preview, a Home card's included");
+    }
+
+    [Fact]
+    public async Task Queued_work_its_handler_no_longer_wants_is_dropped_when_the_service_starts_before_it_can_run()
+    {
+        var handler = new MaintainedHandler(MediaAssetKind.Preview);
+        await using var rig = NewRig(main: handler);
+        await rig.StartAsync();
+        var file = await rig.FileAsync("old-backfill.mkv");
+        var settings = rig.Context.Settings.Current.Clone();
+        settings.MediaJobsPaused = true;                                  // queued, never started
+        rig.Context.Settings.Save(settings);
+        (await rig.Service.RequestAsync(Rig.Request(file, Key(1), MediaJobPriority.Backfill, units: 1) with { Kind = MediaAssetKind.Preview }, default))
+            .Should().Be(MediaJobRequestOutcome.Queued);
+        (await rig.Service.RequestAsync(Rig.Request(file, Key(2), MediaJobPriority.Backfill, units: 1) with { Kind = MediaAssetKind.Preview }, default))
+            .Should().Be(MediaJobRequestOutcome.Queued);
+        handler.Unwanted.Add((await rig.RowAsync(Key(1)))!.Id);
+
+        await rig.Context.SetEnabledAsync(false);
+        await EngineTestSupport.WaitUntilAsync(() => !rig.Service.IsRunning, "the service stops with the media server");
+        settings = rig.Context.Settings.Current.Clone();
+        settings.MediaJobsPaused = false;
+        rig.Context.Settings.Save(settings);
+        await rig.Context.SetEnabledAsync(true);
+        await rig.WaitStateAsync(Key(2), MediaAssetState.Ready);
+        (await rig.RowAsync(Key(1))).Should().BeNull("dropped as the service started, before the queue was loaded");
+        handler.Runs.Should().ContainSingle("only the wanted job ran");
+    }
+
+    [Fact]
+    public async Task Rows_the_queue_had_no_room_for_come_back_in_its_order_intro_and_credits_before_previews()
+    {
+        await using var rig = NewRig(o => o.Capacity = new Dictionary<MediaJobPriority, int>
+        {
+            [MediaJobPriority.Playing] = 4, [MediaJobPriority.Interactive] = 4, [MediaJobPriority.HomeCandidate] = 4,
+            [MediaJobPriority.Recent] = 4, [MediaJobPriority.Backfill] = 1,
+        });
+        await rig.StartAsync();
+        var file = await rig.FileAsync("rows.mkv");
+        var settings = rig.Context.Settings.Current.Clone();
+        settings.MediaJobsPaused = true;                                  // the lasting switch: nothing runs after the restart
+        rig.Context.Settings.Save(settings);
+        await rig.Context.SetEnabledAsync(false);
+        await EngineTestSupport.WaitUntilAsync(() => !rig.Service.IsRunning, "the service stops with the media server");
+
+        // Two queued rows of the one-slot Backfill class: the older a preview, the newer intro and credits.
+        await using (var db = rig.Db())
+        {
+            var at = DateTime.UtcNow.AddHours(-1);
+            foreach (var (n, kind, minutes) in new[] { (1, MediaAssetKind.Preview, 0), (2, MediaAssetKind.Markers, 5) })
+                db.MediaAssets.Add(new MediaAsset
+                {
+                    Kind = kind, LibraryFileId = file.Id, ContentKey = Key(n), FileSize = file.Size, FileMtime = file.Mtime, GeneratorVersion = 1,
+                    State = MediaAssetState.Queued, Priority = (int)MediaJobPriority.Backfill, ParamsJson = "{}", Units = 1, RequestedAt = at.AddMinutes(minutes),
+                });
+            await db.SaveChangesAsync();
+        }
+        await rig.Context.SetEnabledAsync(true);
+        await EngineTestSupport.WaitUntilAsync(() => rig.Service.IsRunning, "the service starts again");
+        var queued = (await rig.Service.SnapshotAsync(default)).Queued;
+        queued.Should().ContainKey("markers").WhoseValue.Should().BeEquivalentTo(new Dictionary<string, int> { ["backfill"] = 1 });
+        queued.Should().NotContainKey("preview", "the newer intro and credits row took the one slot (it runs first), not the older preview");
     }
 
     /******************************************************************

@@ -1198,6 +1198,30 @@ namespace Snacks.MediaServer.Data.Migrations
                     b.ToTable("UserItemStates", (string)null);
                 });
 
+            modelBuilder.Entity("Snacks.MediaServer.Data.WatchImportMark", b =>
+                {
+                    b.Property<int>("PlayerUserId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("CatalogItemId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("MarkedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("PlayerUserId", "CatalogItemId");
+
+                    b.HasIndex("CatalogItemId")
+                        .HasDatabaseName("IX_WatchImportMarks_CatalogItemId");
+
+                    b.ToTable("WatchImportMarks", (string)null);
+                });
+
             modelBuilder.Entity("Snacks.MediaServer.Data.CatalogItem", b =>
                 {
                     b.HasOne("Snacks.MediaServer.Data.LibraryFile", null)
@@ -1425,6 +1449,21 @@ namespace Snacks.MediaServer.Data.Migrations
                         .WithMany()
                         .HasForeignKey("LastFileId")
                         .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("Snacks.MediaServer.Data.PlayerUser", null)
+                        .WithMany()
+                        .HasForeignKey("PlayerUserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Snacks.MediaServer.Data.WatchImportMark", b =>
+                {
+                    b.HasOne("Snacks.MediaServer.Data.CatalogItem", null)
+                        .WithMany()
+                        .HasForeignKey("CatalogItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
 
                     b.HasOne("Snacks.MediaServer.Data.PlayerUser", null)
                         .WithMany()

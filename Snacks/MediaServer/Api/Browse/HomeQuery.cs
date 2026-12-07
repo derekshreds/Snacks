@@ -35,6 +35,15 @@ public static class HomeQuery
     /// <summary> Featured items. </summary>
     public const int FeaturedSize = 8;
 
+    /// <summary> Most recently added titles (with a backdrop and a logo) the featured selection draws from. </summary>
+    public const int FeaturedRecentPool = 12;
+
+    /// <summary> My List titles (with a backdrop and a logo) the featured selection draws from. </summary>
+    public const int FeaturedListedPool = 4;
+
+    /// <summary> The profile's largest movie genres the genre rows are picked from. </summary>
+    public const int GenrePool = 8;
+
     /// <summary> The featured selection's stability window. </summary>
     public static readonly TimeSpan FeaturedWindow = TimeSpan.FromHours(6);
 
@@ -71,12 +80,12 @@ public static class HomeQuery
         var eligible = available.Where(i => (i.Type == CatalogItemType.Movie || i.Type == CatalogItemType.Show) && i.BackdropKey != null && i.LogoKey != null);
         var newest = ItemsQuery.NewestLeafAdded(db, principal);
         var recent = await eligible.OrderByDescending(newest).ThenByDescending(i => i.Id)
-                                   .Select(i => i.Id).Take(12).ToListAsync(cancellationToken);
+                                   .Select(i => i.Id).Take(FeaturedRecentPool).ToListAsync(cancellationToken);
         var listedFeatured = await (from i in eligible
                                     join s in states on i.Id equals s.CatalogItemId
                                     where s.InMyList
                                     orderby s.MyListAddedAt descending, i.Id
-                                    select i.Id).Take(4).ToListAsync(cancellationToken);
+                                    select i.Id).Take(FeaturedListedPool).ToListAsync(cancellationToken);
         var unwatched = await ShuffledIds(eligible.Where(i => !states.Any(s => s.CatalogItemId == i.Id && (s.Completed || s.LastPlayedAt != null))),
                                           seed, 16, cancellationToken);
         var featuredIds = PickFeatured(recent, listedFeatured, unwatched, seed);
@@ -101,7 +110,7 @@ public static class HomeQuery
                                join link in db.ItemGenres on i.Id equals link.CatalogItemId
                                group link by link.GenreId into g
                                orderby g.Count() descending, g.Key
-                               select g.Key).Take(8).ToListAsync(cancellationToken);
+                               select g.Key).Take(GenrePool).ToListAsync(cancellationToken);
         // Whether each candidate genre's row reaches the floor, with its name (one statement): genres below it are skipped
         // and the next of the seeded order takes their place, so a thin genre never becomes a one-card row. Each
         // count stops at the floor (a LIMIT per genre, not a count of every title of the eight genres).

@@ -116,15 +116,10 @@ public sealed partial class MediaServerSettings
 
     /// <summary>
     ///     Muted motion previews on Home: short clips of a title, made in the background (never while you wait) for the titles Home
-    ///     shows, at the lowest process priority. Off: none are made and Home shows the still picture.
+    ///     shows and, while idle, the titles its lists hold (never one on no list), at the lowest process priority, after intro and
+    ///     credits detection. Off: none are made and Home shows the still picture.
     /// </summary>
     public bool PreviewsEnabled { get; set; } = true;
-
-    /// <summary>
-    ///     Also make previews for the rest of the library while the server is idle (newest first, until the preview size limit is
-    ///     80 % used). Off: only the titles Home shows and recent additions get one.
-    /// </summary>
-    public bool PreviewsBackfill { get; set; } = true;
 
     /// <summary>
     ///     Size limit of motion previews, in GB (each is at most about 11 MB). The least recently shown are removed beyond it; they

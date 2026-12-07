@@ -355,6 +355,30 @@ public sealed class IntegrationService
     private static void AddJellyfinAuth(HttpRequestMessage req, string apiKey) =>
         req.Headers.TryAddWithoutValidation("Authorization", $"MediaBrowser Token=\"{apiKey}\"");
 
+    /// <summary> Authenticates a Jellyfin request as <see cref="AddJellyfinAuth"/> does (the media server's watch-history import). </summary>
+    /// <param name="request"> The request. </param>
+    /// <param name="apiKey"> The Jellyfin API key. </param>
+    internal static void AuthorizeJellyfin(HttpRequestMessage request, string apiKey) => AddJellyfinAuth(request, apiKey);
+
+    /// <summary>
+    ///     A Plex server's video library folders as Plex sees them (music and photo libraries left out), cached as the rescan
+    ///     lookups are: the media server's watch-history import maps Snacks paths onto them (<see cref="MapLibraryPath"/>). Empty on
+    ///     failure.
+    /// </summary>
+    /// <param name="baseUrl"> The server's base URL. </param>
+    /// <param name="token"> The owner's token. </param>
+    internal async Task<IReadOnlyList<string>> PlexVideoRootsAsync(string baseUrl, string token)
+        => (await GetPlexRootsAsync(_httpClientFactory.CreateClient(), baseUrl.TrimEnd('/'), token))
+           .Where(r => r.Type is not ("artist" or "photo")).Select(r => r.Path).Distinct().ToList();
+
+    /// <summary> A Jellyfin server's video library folders as it sees them (music left out), as <see cref="PlexVideoRootsAsync"/>. </summary>
+    /// <param name="baseUrl"> The server's base URL. </param>
+    /// <param name="apiKey"> The API key. </param>
+    internal async Task<IReadOnlyList<string>> JellyfinVideoRootsAsync(string baseUrl, string apiKey)
+        => (await GetJellyfinRootsAsync(_httpClientFactory.CreateClient(), baseUrl.TrimEnd('/'), apiKey))
+           .Where(r => !string.Equals(r.Type, JellyfinMusicCollectionType, StringComparison.OrdinalIgnoreCase) && !string.Equals(r.Type, "photos", StringComparison.OrdinalIgnoreCase))
+           .Select(r => r.Path).Distinct().ToList();
+
     /// <summary> Result of a path-remap attempt. </summary>
     /// <param name="Root">       The library root that matched.                 </param>
     /// <param name="MappedPath"> The Snacks file path translated into that root. </param>

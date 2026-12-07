@@ -140,7 +140,7 @@ public sealed class MediaJobsController : ControllerBase
             lastMaintenanceAt = snapshot.LastMaintenanceAt is { } at ? Utc(at) : (DateTime?)null,
             settings = new
             {
-                settings.TrickplayCacheMaxGb, settings.PreviewsEnabled, settings.PreviewsBackfill, settings.PreviewCacheMaxGb,
+                settings.TrickplayCacheMaxGb, settings.PreviewsEnabled, settings.PreviewCacheMaxGb,
                 settings.MediaJobConcurrency, settings.MediaJobsPaused,
             },
             libraries,

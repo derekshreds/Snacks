@@ -243,4 +243,22 @@ export const mediaServerApi = {
 
     /** Queues every failed background job again (attempts reset); resolves `{ retried, jobs }` (`jobs` = the `getJobs` shape). */
     retryFailedJobs: () => envelopeRequest('POST', '/api/media-server/jobs/retry-failed', {}),
+
+    /** Watch-history import: `{ sources:[{ source, name, configured, mappedAccounts, schedule, lastRun }], run }`. */
+    getWatchImport: () => envelopeRequest('GET', '/api/media-server/watch-import'),
+
+    /** A source's accounts and the Snacks profiles: `{ serverId, users, profiles }` (asks Plex or Jellyfin). */
+    getWatchImportUsers: (source) => envelopeRequest('GET', `/api/media-server/watch-import/${encodeURIComponent(source)}/users`),
+
+    /** Starts a preview (nothing written); resolves the run. `body` = `{ users:[{ sourceUserId, playerUserId } | { sourceUserId, create }] }`. */
+    previewWatchImport: (source, body) => envelopeRequest('POST', `/api/media-server/watch-import/${encodeURIComponent(source)}/preview`, body),
+
+    /** Starts an import (creates the profiles to create first); resolves the run. Same body, `create` with a `password`. */
+    runWatchImport: (source, body) => envelopeRequest('POST', `/api/media-server/watch-import/${encodeURIComponent(source)}/import`, body),
+
+    /** The current or last run. */
+    getWatchImportRun: () => envelopeRequest('GET', '/api/media-server/watch-import/run'),
+
+    /** Saves a source's scheduled sync: `{ enabled, intervalHours }`. */
+    saveWatchImportSchedule: (source, body) => envelopeRequest('PUT', `/api/media-server/watch-import/${encodeURIComponent(source)}/schedule`, body),
 };

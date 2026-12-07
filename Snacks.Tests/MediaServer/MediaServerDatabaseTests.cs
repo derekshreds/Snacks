@@ -160,6 +160,9 @@ public sealed class MediaServerDatabaseTests : IDisposable
         ["MediaAssets.LibraryFileId"]          = "CASCADE",
         ["MediaAssets.CatalogItemId"]          = "SET NULL",
         ["MediaAssets.PlayerUserId"]           = "CASCADE",
+        // What the watch-history import marked: a record of its own (merges re-point it; a deletion takes it, never watch state).
+        ["WatchImportMarks.PlayerUserId"]      = "CASCADE",
+        ["WatchImportMarks.CatalogItemId"]     = "CASCADE",
 };
 
     [Fact]

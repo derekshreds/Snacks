@@ -37,7 +37,7 @@ const PRIORITIES = {
     interactive:   'Opened or just watched',
     homeCandidate: 'On Home',
     recent:        'Recently added',
-    backfill:      'Rest of the library',
+    backfill:      'While idle',
 };
 
 const $ = (id) => document.getElementById(id);
@@ -129,8 +129,8 @@ function renderState() {
         sentence = `Runs ${plural(data.concurrency, 'job')} at a time on the CPU at the lowest priority, below batch encodes and playback.`;
     } else {
         [label, cls] = ['Idle', 'text-bg-success'];
-        sentence = 'Nothing to do. New work arrives when titles are played, opened or shown on Home'
-            + (data.settings?.previewsBackfill || (data.libraries ?? []).some(l => l.trickplayEnabled) ? ', and for the rest of the library while the server is idle.' : '.');
+        // Idle time always has work of its own: intro and credits of every episode (and, with previews on, the titles Home lists).
+        sentence = 'Nothing to do. New work arrives when titles are played, opened or shown on Home, and for the rest of the library while the server is idle.';
     }
     if (data.pausedPinned) sentence += ' The pause switch is pinned by SNACKS_MEDIA_MediaJobsPaused: a change here lasts until Snacks restarts.';
     if (data.settings && !data.settings.previewsEnabled) sentence += ' Motion previews are turned off.';
