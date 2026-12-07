@@ -1054,7 +1054,10 @@ public sealed class MediaJobServiceTests
         made.Attempts.Should().Be(0);
         rig.Handler.Runs.Where(r => r.AssetId == made.Id).Should().Contain(r => r.StartedAt >= 1, "a later run resumed where the first stopped");
 
-        // An ffmpeg that failed while its file was out of reach (seen by the watch) is deferred, not a failed attempt.
+        // An ffmpeg that failed while its file was out of reach (seen by the watch) is deferred, not a failed attempt. The outage
+        // is shorter than the grace: a step boundary may meet it too (on a busy machine the outage can begin before the first
+        // step or outlast the unit), and it waits it out instead of deferring; only the failure defers.
+        rig.Options.FileUnreachableGrace = TimeSpan.FromSeconds(20);
         var failures = 0;
         rig.Handler.Result = context => context.Asset.ContentKey == Key(3) && Interlocked.Increment(ref failures) == 1
                                             ? MediaJobResult.Failure("synthetic read error during the outage")
