@@ -18,7 +18,8 @@ public sealed record WatchImportAssignment(string SourceUserId, int? PlayerUserI
 /// <param name="Username"> Username. </param>
 /// <param name="DisplayName"> Display name. </param>
 /// <param name="Password"> Password (an import needs one; a preview does not). </param>
-public sealed record WatchImportNewProfile(string Username, string? DisplayName, string? Password);
+/// <param name="Household"> A household profile: offered in the profile picker of every household device, as the Players page's switch. </param>
+public sealed record WatchImportNewProfile(string Username, string? DisplayName, string? Password, bool Household = false);
 
 /// <summary> What a run did for one source account. </summary>
 /// <param name="SourceUserId"> The source account. </param>
@@ -533,15 +534,27 @@ public sealed partial class WatchImportService
         return problems;
     }
 
-    private Task<PlayerOutcome<PlayerAdminDetail>> CreateProfileAsync(WatchImportNewProfile create, CancellationToken cancellationToken)
+    private async Task<PlayerOutcome<PlayerAdminDetail>> CreateProfileAsync(WatchImportNewProfile create, CancellationToken cancellationToken)
     {
         var body = JsonSerializer.SerializeToElement(new
         {
             username    = PlayerCredentialRules.NormalizeUsername(create.Username),
             password    = create.Password,
             displayName = string.IsNullOrWhiteSpace(create.DisplayName) ? create.Username.Trim() : create.DisplayName.Trim(),
+            avatarColor = await UnusedAvatarColorAsync(cancellationToken).ConfigureAwait(false),
+            isHouseholdProfile = create.Household,
         });
-        return _players.CreateAsync(body, cancellationToken);
+        return await _players.CreateAsync(body, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary> The first palette color no profile shows (its own color, or the automatic one of its username); else the least used. </summary>
+    private async Task<string> UnusedAvatarColorAsync(CancellationToken cancellationToken)
+    {
+        await using var db = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var shown = (await db.PlayerUsers.AsNoTracking().Select(u => new { u.AvatarColor, u.Username }).ToListAsync(cancellationToken).ConfigureAwait(false))
+            .Select(u => (string.IsNullOrEmpty(u.AvatarColor) ? PlayerCredentialRules.DefaultAvatarColor(u.Username) : u.AvatarColor).ToLowerInvariant())
+            .ToList();
+        return PlayerCredentialRules.AvatarPalette.OrderBy(color => shown.Count(c => c == color)).First();
     }
 
     private async Task<string> ProfileNameAsync(int id, CancellationToken cancellationToken)

@@ -83,7 +83,7 @@ public sealed class MediaWatchImportController : ControllerBase
     }
 
     /// <summary>
-    ///     Starts a preview (nothing written): <c>{users:[{sourceUserId, playerUserId} | {sourceUserId, create:{username, displayName?}}]}</c>
+    ///     Starts a preview (nothing written): <c>{users:[{sourceUserId, playerUserId} | {sourceUserId, create:{username, displayName?, household?}}]}</c>
     ///     → <c>202</c> with the run.
     /// </summary>
     /// <param name="source"> <c>plex</c> or <c>jellyfin</c>. </param>
@@ -92,8 +92,9 @@ public sealed class MediaWatchImportController : ControllerBase
     public Task<IActionResult> Preview(string source, [FromBody] JsonElement body) => StartAsync(source, body, write: false);
 
     /// <summary>
-    ///     Starts an import: <c>{users:[{sourceUserId, playerUserId} | {sourceUserId, create:{username, displayName?, password}}]}</c>. Profiles
-    ///     to create are created first (the password is used once and never kept) and the mappings are saved; then <c>202</c> with the run.
+    ///     Starts an import: <c>{users:[{sourceUserId, playerUserId} | {sourceUserId, create:{username, displayName?, password, household?}}]}</c>.
+    ///     Profiles to create are created first (the password is used once and never kept; <c>household</c>: a household profile,
+    ///     default false) and the mappings are saved; then <c>202</c> with the run.
     /// </summary>
     /// <param name="source"> <c>plex</c> or <c>jellyfin</c>. </param>
     /// <param name="body"> The accounts to import and where. </param>
@@ -152,7 +153,8 @@ public sealed class MediaWatchImportController : ControllerBase
             if (user.TryGetProperty("create", out var c) && c.ValueKind == JsonValueKind.Object)
             {
                 string? Text(string name) => c.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-                create = new WatchImportNewProfile(Text("username") ?? "", Text("displayName"), Text("password"));
+                create = new WatchImportNewProfile(Text("username") ?? "", Text("displayName"), Text("password"),
+                                                   Household: c.TryGetProperty("household", out var household) && household.ValueKind == JsonValueKind.True);
             }
             if (profile == null && create == null) return null;
             list.Add(new WatchImportAssignment(id.GetString()!, create == null ? profile : null, create));

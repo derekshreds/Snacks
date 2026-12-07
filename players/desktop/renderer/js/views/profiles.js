@@ -374,6 +374,11 @@ export default {
 
     ctx.subscribe(session.state, () => draw());
     draw();
+    // The server's list read again on every showing of the picker, never only the one saved at sign-in: a household profile created
+    // (or made household) since shows. Its state is committed only while no pick or Remove is under way (session.readProfile's rule).
+    shell.refreshProfiles().then(() => {
+      if (!ctx.signal.aborted && !state.busyKey) session.refresh().catch(() => {});
+    }, () => {});
   },
 
   onBack(ctx) {

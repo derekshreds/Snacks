@@ -37,7 +37,7 @@ let generation = 0;
 let overview   = null;   // { sources, run }
 let active     = null;   // 'plex' | 'jellyfin'
 let accounts   = null;   // { serverId, users, profiles } of the active source
-let choices    = [];     // per user: { mode: 'skip'|'profile'|'create', profileId, username, displayName, password }
+let choices    = [];     // per user: { mode: 'skip'|'profile'|'create', profileId, username, displayName, password, household }
 let run        = null;   // the current or last run
 let poller     = null;
 
@@ -90,6 +90,7 @@ async function loadAccounts() {
             username:    u.suggestedUsername ?? '',
             displayName: u.name ?? '',
             password:    '',
+            household:   true,
         }));
         hideError();
         renderAccounts();
@@ -157,6 +158,13 @@ function renderAccounts() {
                 <div class="col-12 col-md-4">
                     <label class="form-label small mb-0" for="mediaServerImportUser${i}Password">Password</label>
                     <input class="form-control form-control-sm" type="password" id="mediaServerImportUser${i}Password" data-index="${i}" data-field="password" autocomplete="new-password" value="${escapeHtml(c.password)}">
+                </div>
+                <div class="col-12">
+                    <div class="form-check form-switch mb-0">
+                        <input class="form-check-input" type="checkbox" role="switch" id="mediaServerImportUser${i}Household" data-index="${i}" data-field="household" ${c.household ? 'checked' : ''}>
+                        <label class="form-check-label small" for="mediaServerImportUser${i}Household"><strong>Household profile</strong>
+                            <span class="text-muted">· listed on devices where a household member signed in, so family members switch without a password</span></label>
+                    </div>
                 </div>
             </div>`;
         return `
@@ -236,7 +244,7 @@ function assignments(withPasswords) {
         const c = choices[i];
         if (!u.importable || c.mode === 'skip') return [];
         if (c.mode === 'profile') return [{ sourceUserId: u.id, playerUserId: c.profileId }];
-        const create = { username: c.username.trim(), displayName: c.displayName.trim() };
+        const create = { username: c.username.trim(), displayName: c.displayName.trim(), household: c.household };
         if (withPasswords) create.password = c.password;
         return [{ sourceUserId: u.id, create }];
     });
@@ -329,6 +337,8 @@ function onAccountsInput(e) {
         renderAccounts();
     } else if (field === 'username' || field === 'displayName' || field === 'password') {
         c[field] = e.target.value;
+    } else if (field === 'household') {
+        c.household = e.target.checked;
     }
 }
 

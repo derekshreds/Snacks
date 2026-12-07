@@ -332,6 +332,11 @@ class ProfilesViewModel(private val graph: AppGraph) : ViewModel() {
     fun signOut() {
         graph.auth.signOut()
     }
+
+    /** Reads the device's profiles from the server again: one added, removed or made a household profile since shows at once. */
+    fun refreshProfiles() {
+        viewModelScope.launch(com.snacks.player.tv.LaunchFailures.handler) { graph.auth.refreshProfiles() }
+    }
 }
 
 @Composable
@@ -339,6 +344,8 @@ fun ProfilesScreen(graph: AppGraph) {
     val vm = viewModel { ProfilesViewModel(graph) }
     val state by vm.state.collectAsState()
     val auth by graph.auth.state.collectAsState()
+    // Every time the picker shows (launch, Switch profile, a profile signed out), never only the list saved at sign-in.
+    LaunchedEffect(Unit) { vm.refreshProfiles() }
 
     val pinUser = state.pinFor
     // The desktop's onboarding backdrop (onboarding.css:24-33): violet, blue and pink pools of light over the canvas.

@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Snacks.MediaServer.Accounts;
 using Snacks.MediaServer.Data;
 using Snacks.MediaServer.WatchImport;
 using Snacks.Tests.MediaServer.Accounts;
@@ -133,7 +134,7 @@ public sealed class WatchImportApiTests
             users = new object[]
             {
                 new { sourceUserId = "a1", playerUserId = adult },
-                new { sourceUserId = "b2", create = new { username = "bob.import", displayName = "Bob", password = "correct horse battery" } },
+                new { sourceUserId = "b2", create = new { username = "bob.import", displayName = "Bob", password = "correct horse battery", household = true } },
             },
         });
         var started = await JsonAsync(start, HttpStatusCode.Accepted);
@@ -162,6 +163,15 @@ public sealed class WatchImportApiTests
             bob = await db.PlayerUsers.Where(u => u.Username == "bob.import").Select(u => u.Id).SingleAsync();
         (await browse.Accounts.LoginAsync("bob.import", "correct horse battery")).Should().NotBeNull();
         (await RowAsync(browse, bob, seeded.WatchedThere))!.Completed.Should().BeTrue();
+        await using (var db = browse.Db())
+        {
+            var others = (await db.PlayerUsers.Where(u => u.Id != bob).Select(u => new { u.AvatarColor, u.Username }).ToListAsync())
+                .Select(u => u.AvatarColor ?? PlayerCredentialRules.DefaultAvatarColor(u.Username)).ToList();
+            (await db.PlayerUsers.Where(u => u.Id == bob).Select(u => u.IsHouseholdProfile).SingleAsync()).Should().BeTrue("created as a household profile, as asked");
+            var color = await db.PlayerUsers.Where(u => u.Id == bob).Select(u => u.AvatarColor).SingleAsync();
+            color.Should().NotBeNull("the import picks the profile's color");
+            others.Should().NotContain(color, "a color no other profile shows");
+        }
 
         // The mappings are remembered for this server.
         users = await JsonAsync(await browse.Accounts.AdminAsync(HttpMethod.Get, $"{Base}/jellyfin/users"), HttpStatusCode.OK);

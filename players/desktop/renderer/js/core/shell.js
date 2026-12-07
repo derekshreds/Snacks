@@ -117,6 +117,8 @@ export const shell = {
   signInHint: (profileKey) => call('signInHint', profileKey),
   /** One profile's facts as the server lists them now (GET /profiles; nothing minted), or null. */
   readProfile: (profileKey) => call('readProfile', profileKey),
+  /** The household profiles the server lists now, read again (the picker's mount) → the shell state after it. */
+  refreshProfiles: () => call('refreshProfiles'),
   flushDone: () => call('flushDone'),
   setFullscreen: (value) => call('setFullscreen', Boolean(value)),
   /** Without `stage`: the system browser. With a stage rect (CSS px): in-app over that rect. */

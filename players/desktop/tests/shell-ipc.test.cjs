@@ -57,7 +57,7 @@ function setup({ clearHttpCache, profilesSettled = null, getState = null, accoun
 test('every shell method has a handler and untrusted senders are refused', async () => {
   const { handlers, calls } = setup();
   // (leaveSwitch is in the contract too: no arguments)
-  const expected = ['getState', 'connect', 'signIn', 'activate', 'settleAsk', 'leaveSwitch', 'reauthenticate', 'signOut', 'forget', 'signInHint', 'readProfile', 'prefsGet', 'prefsSet', 'setFullscreen', 'openTrailer', 'openCredit', 'setTrailerBounds', 'closeTrailer', 'secureStorageMode', 'updateState', 'updateRestart', 'updateDownload'];
+  const expected = ['getState', 'connect', 'signIn', 'activate', 'settleAsk', 'leaveSwitch', 'reauthenticate', 'signOut', 'forget', 'signInHint', 'readProfile', 'refreshProfiles', 'prefsGet', 'prefsSet', 'setFullscreen', 'openTrailer', 'openCredit', 'setTrailerBounds', 'closeTrailer', 'secureStorageMode', 'updateState', 'updateRestart', 'updateDownload'];
   assert.deepEqual([...handlers.keys()].sort(), expected.map(name => CHANNELS[name]).sort());
   const foreign = { sender: {}, senderFrame: { url: 'snacks://app/' } };
   for (const channel of handlers.keys()) {
@@ -201,7 +201,7 @@ test('the preload exposes exactly the Shell contract surface (+ the unpackaged f
   assert.match(source, /exposeInMainWorld\('snacks', Object\.freeze\(\{ shell, unpackaged \}\)\)/);
   // `unpackaged` is a boolean from the window's own argument alone (window.cjs passes it only with DevTools on).
   assert.match(source, /\nconst unpackaged = Array\.isArray\(process\.argv\) && process\.argv\.includes\('--snacks-unpackaged'\);\n/);
-  for (const name of ['getState', 'connect', 'signIn', 'activate', 'settleAsk', 'leaveSwitch', 'signOut', 'forget', 'signInHint', 'readProfile', 'prefs', 'onEvent', 'flushDone', 'setFullscreen', 'openTrailer', 'openCredit', 'setTrailerBounds', 'closeTrailer', 'secureStorageMode']) {
+  for (const name of ['getState', 'connect', 'signIn', 'activate', 'settleAsk', 'leaveSwitch', 'signOut', 'forget', 'signInHint', 'readProfile', 'refreshProfiles', 'prefs', 'onEvent', 'flushDone', 'setFullscreen', 'openTrailer', 'openCredit', 'setTrailerBounds', 'closeTrailer', 'secureStorageMode']) {
     assert.match(source, new RegExp(`\\n  ${name}[,:]`), name);
   }
   for (const channel of Object.values(CHANNELS)) assert.ok(source.includes(`'${channel}'`), channel);
