@@ -128,14 +128,16 @@ public sealed partial class MediaJobService
 
     /// <summary>
     ///     The running job a new <see cref="MediaJobPriority.Playing"/> entry stops at once — the worst one below
-    ///     <see cref="MediaJobPriority.Playing"/> — when no worker is idle, none is starting (a starting job meets the entry at its
-    ///     first step) and none was already asked to stop. Marked here; cancelled by the caller outside the lock.
+    ///     <see cref="MediaJobPriority.Playing"/> in the queue's order (<see cref="MediaJobQueue.Compare"/>) — when no worker is idle,
+    ///     none is starting (a starting job meets the entry at its first step) and none was already asked to stop. Marked here;
+    ///     cancelled by the caller outside the lock.
     /// </summary>
     private Running? PreemptionVictimLocked()
     {
         if (_idleWorkers > 0 || _claimed.Count > _running.Count || _running.Values.Any(r => r.PreemptRequested)) return null;
         var victim = _running.Values.Where(r => r.Priority != MediaJobPriority.Playing && !r.StaleRequested)
-                             .OrderByDescending(r => r.Priority).ThenByDescending(r => r.StartedAt).FirstOrDefault();
+                             .OrderByDescending(r => MediaJobQueue.EffectivePriority(r.Asset.Kind, r.Priority)).ThenByDescending(r => MediaJobQueue.KindRank(r.Asset.Kind))
+                             .ThenByDescending(r => r.Priority).ThenByDescending(r => r.StartedAt).FirstOrDefault();
         if (victim != null) victim.PreemptRequested = true;
         return victim;
     }

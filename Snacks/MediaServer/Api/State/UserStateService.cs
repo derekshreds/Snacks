@@ -394,6 +394,67 @@ public sealed class UserStateService
     private static string Snapshot(string title) => title.Length <= 1024 ? title : title[..1024];
 
     /******************************************************************
+     *  Bulk writes
+     ******************************************************************/
+
+    /// <summary> A profile's state rows inside <see cref="UnderProfileLockAsync{T}"/>: read when asked, created on first use. </summary>
+    public sealed class ProfileRows
+    {
+        private readonly StateRows _rows;
+
+        internal ProfileRows(object rows) => _rows = (StateRows)rows;
+
+        /// <summary> Reads the profile's rows of <paramref name="itemIds"/> (those not read yet). </summary>
+        /// <param name="itemIds"> Catalog item ids. </param>
+        /// <param name="cancellationToken"> Cancellation. </param>
+        public Task LoadAsync(IEnumerable<int> itemIds, CancellationToken cancellationToken) => _rows.LoadAsync(itemIds, cancellationToken);
+
+        /// <summary> The read row of <paramref name="itemId"/>, or <see langword="null"/> (none is created). </summary>
+        /// <param name="itemId"> A catalog item. </param>
+        public UserItemState? Find(int itemId) => _rows.Find(itemId);
+
+        /// <summary> The row of <paramref name="itemId"/>, created when the profile has none (load it first). </summary>
+        /// <param name="itemId"> A catalog item. </param>
+        public UserItemState Ensure(int itemId) => _rows.Ensure(itemId);
+    }
+
+    /// <summary>
+    ///     A bulk write to one profile's state (the watch-history import): <paramref name="work"/> runs under the profile's lock — the
+    ///     one every state write takes, so a playback session's progress and a bulk write never interleave — in one transaction. It
+    ///     reads the rows it needs now (never a copy read before the lock), changes them and may add rows of its own through the
+    ///     context; anything changed is then saved and the profile's revision moves, so cached views revalidate (no per-item
+    ///     <c>userState.changed</c>: a client re-reads what it shows).
+    /// </summary>
+    /// <param name="userId"> The profile. </param>
+    /// <param name="work"> Reads, decides and changes (context, rows, UTC now). </param>
+    /// <param name="cancellationToken"> Cancellation. </param>
+    /// <typeparam name="T"> What <paramref name="work"/> answers. </typeparam>
+    public async Task<T> UnderProfileLockAsync<T>(int userId, Func<MediaServerDbContext, ProfileRows, DateTime, Task<T>> work, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        var gate = _locks[(userId & int.MaxValue) % _locks.Length];
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+            var now = _clock.GetUtcNow().UtcDateTime;
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            var result = await work(db, new ProfileRows(new StateRows(db, userId, now)), now);
+            if (db.ChangeTracker.HasChanges())
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                _notifier.Bump(userId);
+            }
+            return result;
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    /******************************************************************
      *  Unit of work
      ******************************************************************/
 

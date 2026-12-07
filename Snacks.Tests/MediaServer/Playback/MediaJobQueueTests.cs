@@ -83,6 +83,71 @@ public sealed class MediaJobQueueTests
     }
 
     [Fact]
+    public void Intro_and_credits_run_before_every_preview_and_kinds_break_ties_within_a_priority()
+    {
+        var queue = new MediaJobQueue();
+        queue.Enqueue(Key(1), 1, MediaAssetKind.Preview, MediaJobPriority.HomeCandidate);
+        queue.Enqueue(Key(2), 2, MediaAssetKind.Preview, MediaJobPriority.Backfill);
+        queue.Enqueue(Key(3), 3, MediaAssetKind.Trickplay, MediaJobPriority.Backfill);
+        queue.Enqueue(Key(4), 4, MediaAssetKind.Markers, MediaJobPriority.Backfill);
+        queue.Enqueue(Key(5), 5, MediaAssetKind.Markers, MediaJobPriority.Recent);
+        queue.Enqueue(Key(6), 6, MediaAssetKind.Trickplay, MediaJobPriority.HomeCandidate);
+        queue.Enqueue(Key(7), 7, MediaAssetKind.ResumeFrame, MediaJobPriority.Interactive);
+        queue.Enqueue(Key(8), 8, MediaAssetKind.Trickplay, MediaJobPriority.Playing);
+        queue.Entries.Select(e => e.AssetId).Should().Equal([8, 7, 6, 5, 4, 1, 3, 2],
+            "work someone waits on first; a Continue card's thumbnails; every intro and credits job (recent first) before any preview — "
+            + "a Home card's included; then by priority, the kinds of one priority in their order (thumbnails before previews)");
+        queue.CountOfKind(MediaAssetKind.Markers).Should().Be(2);
+        queue.Best.Should().Be(MediaJobPriority.Playing);
+
+        queue.Remove(Key(8));
+        queue.Remove(Key(7));
+        queue.Remove(Key(6));
+        queue.Best.Should().Be(MediaJobPriority.HomeCandidate, "Best is the best priority queued, whatever the kind (the HomeCandidate preview)");
+        queue.Peek()!.Kind.Should().Be(MediaAssetKind.Markers);
+        queue.HasBetterThan(MediaAssetKind.Preview, MediaJobPriority.HomeCandidate).Should().BeTrue("a running Home card's preview gives way to intro and credits");
+        queue.HasBetterThan(MediaAssetKind.Trickplay, MediaJobPriority.HomeCandidate).Should().BeFalse("a Continue card's thumbnails do not");
+        queue.HasBetterThan(MediaAssetKind.Markers, MediaJobPriority.Recent).Should().BeFalse("not by another intro and credits job");
+        queue.HasBetterThan(MediaAssetKind.Trickplay, MediaJobPriority.Backfill).Should().BeTrue();
+        queue.RemoveWhere(e => e.Kind == MediaAssetKind.Markers).Should().HaveCount(2);
+        queue.CountOfKind(MediaAssetKind.Markers).Should().Be(0);
+        queue.HasBetterThan(MediaAssetKind.Preview, MediaJobPriority.HomeCandidate).Should().BeFalse();
+    }
+
+    [Fact]
+    public void The_kind_order_in_sql_is_the_queues()
+    {
+        // Rows the queue had no room for are read back in SQL (KindRankOf): the same order as the queue's, kind for kind.
+        var inSql = MediaJobQueue.KindRankOf.Compile();
+        foreach (var kind in Enum.GetValues<MediaAssetKind>())
+            inSql(new MediaAsset { Kind = kind }).Should().Be(MediaJobQueue.KindRank(kind), kind.ToString());
+    }
+
+    [Fact]
+    public void The_order_is_total_over_every_kind_and_priority()
+    {
+        // The queue is a SortedSet: an order that is not total (a rule "markers before previews" laid over priorities) would
+        // lose or misplace entries. Every pair is antisymmetric, every triple transitive.
+        var jobs = (from kind in Enum.GetValues<MediaAssetKind>() from priority in Enum.GetValues<MediaJobPriority>() select (kind, priority)).ToList();
+        int Compare((MediaAssetKind Kind, MediaJobPriority Priority) a, (MediaAssetKind Kind, MediaJobPriority Priority) b)
+            => Math.Sign(MediaJobQueue.Compare(a.Kind, a.Priority, b.Kind, b.Priority));
+        foreach (var a in jobs)
+        foreach (var b in jobs)
+        {
+            Compare(a, b).Should().Be(-Compare(b, a), $"{a} against {b}");
+            if (a != b) Compare(a, b).Should().NotBe(0, $"{a} and {b} are told apart (arrival only breaks ties of one key)");
+            foreach (var c in jobs)
+                if (Compare(a, b) <= 0 && Compare(b, c) <= 0)
+                    Compare(a, c).Should().BeLessThanOrEqualTo(0, $"{a} ≤ {b} ≤ {c}");
+        }
+        foreach (var priority in Enum.GetValues<MediaJobPriority>())
+        foreach (var other in Enum.GetValues<MediaJobPriority>().Where(p => p > MediaJobPriority.Interactive))
+            if (priority > MediaJobPriority.Interactive)
+                MediaJobQueue.Compare(MediaAssetKind.Markers, priority, MediaAssetKind.Preview, other).Should().BeNegative($"markers at {priority} before a preview at {other}");
+        MediaJobQueue.Compare(MediaAssetKind.Trickplay, MediaJobPriority.Playing, MediaAssetKind.Markers, MediaJobPriority.Recent).Should().BeNegative("playback first");
+    }
+
+    [Fact]
     public void Lower_moves_an_entry_down_only_and_keeps_the_counts_right()
     {
         // A playing title's queued set is lowered to Interactive once its session ended.

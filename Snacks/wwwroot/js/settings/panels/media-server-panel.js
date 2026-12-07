@@ -65,7 +65,6 @@ const FIELDS = {
     ratingCountry:              'mediaServerRatingCountry',
     homeMinGenreRowItems:       'mediaServerHomeMinGenreRowItems',
     previewsEnabled:            'mediaServerPreviewsEnabled',
-    previewsBackfill:           'mediaServerPreviewsBackfill',
     previewCacheMaxGb:          'mediaServerPreviewCacheMaxGb',
     trickplayCacheMaxGb:        'mediaServerTrickplayCacheMaxGb',
     mediaJobConcurrency:        'mediaServerMediaJobConcurrency',

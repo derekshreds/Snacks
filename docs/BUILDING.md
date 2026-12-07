@@ -440,11 +440,12 @@ Snacks/
 1. **On the Mac:** bump the version (`node scripts/sync-version.mjs`, and the Player's `version` in
    `players/desktop/package.json` when it changed), write `release-notes/vX.Y.Z.md`, commit and push.
 2. **`./build-release.sh`** builds everything a Mac can into `release-out/<version>/`: the Mac apps (arm64), both apps'
-   Linux packages (x64 and arm64), the server tarballs for the in-container updater, the Fire TV APK
-   (`Snacks-FireTV-<its versionName>.apk`, signed builds only), and checks the Docker image (cache only). It checks
+   Linux packages (x64 and arm64), the server tarballs for the in-container updater, the TV APKs
+   (`Snacks-FireTV-<versionName>.apk` and `Snacks-AndroidTV-<versionName>.apk` from `players/android`, signed builds
+   only), and checks the Docker image (cache only). It checks
    tools, versions, disk and which signing material is present first (never its contents), flags what is unsigned,
-   and prints each step's time and peak disk. `--only mac|linux|docker|tarballs|firetv` re-runs one step;
-   `--skip-firetv` leaves the APK out.
+   and prints each step's time and peak disk. `--only mac|linux|docker|tarballs|firetv` re-runs one step (`firetv`
+   builds both APKs); `--skip-firetv` leaves both APKs out.
    The Linux step peaks at about 8 GB of disk. The Docker step's 8 GB is a lower bound (the arm64 image alone); a
    two-arch Docker build on a Mac needs at least about 10 GB free.
 3. **On Windows: `build-release.bat`** builds and signs both Windows installers into its own `release-out\<version>\`.

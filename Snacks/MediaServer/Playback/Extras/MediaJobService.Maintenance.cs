@@ -41,6 +41,33 @@ public sealed partial class MediaJobService
     }
 
     /// <summary>
+    ///     Drops the assets the handlers no longer want (<see cref="IMediaJobMaintained.StaleAsync"/>; never one in
+    ///     <paramref name="running"/>), up to 500 per handler and round, for at most <paramref name="rounds"/> rounds or until a round
+    ///     finds none. Returns how many were dropped.
+    /// </summary>
+    private async Task<int> DropUnwantedAsync(MediaServerDbContext db, IReadOnlyCollection<int> running, int rounds, CancellationToken cancellationToken)
+    {
+        var dropped = 0;
+        for (var round = 0; round < Math.Max(1, rounds); round++)
+        {
+            var thisRound = 0;
+            foreach (var maintained in _handlers.Values.OfType<IMediaJobMaintained>())
+            {
+                var ids = (await maintained.StaleAsync(db, cancellationToken).ConfigureAwait(false)).Where(id => !running.Contains(id)).Distinct().Take(500).ToArray();
+                if (ids.Length == 0) continue;
+                foreach (var row in await db.MediaAssets.Where(a => ids.Contains(a.Id)).ToListAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    await DropAsync(db, row, cancellationToken).ConfigureAwait(false);
+                    thisRound++;
+                }
+            }
+            dropped += thisRound;
+            if (thisRound == 0) break;
+        }
+        return dropped;
+    }
+
+    /// <summary>
     ///     One maintenance pass (also callable by tests): served times are written, assets of versions that changed or went are
     ///     dropped (also of a file in no library any more, or missing for <see cref="MediaJobOptions.MissingGrace"/>),
     ///     each kind is kept within its cap (least recently used first; never one a live session uses or — up to
@@ -85,14 +112,9 @@ public sealed partial class MediaJobService
             foreach (var row in old.Where(r => !running.Contains(r.Id))) await DropAsync(db, row, cancellationToken).ConfigureAwait(false);
         }
 
-        // ---- assets their handler no longer wants (resume frames of a moved, watched or hidden position) ----
-        foreach (var maintained in _handlers.Values.OfType<IMediaJobMaintained>())
-        {
-            var ids = (await maintained.StaleAsync(db, cancellationToken).ConfigureAwait(false)).Where(id => !running.Contains(id)).Distinct().Take(500).ToArray();
-            if (ids.Length == 0) continue;
-            foreach (var row in await db.MediaAssets.Where(a => ids.Contains(a.Id)).ToListAsync(cancellationToken).ConfigureAwait(false))
-                await DropAsync(db, row, cancellationToken).ConfigureAwait(false);
-        }
+        // ---- assets their handler no longer wants (resume frames of a moved, watched or hidden position; previews the idle path
+        //      queued for titles no Home list holds) ----
+        await DropUnwantedAsync(db, running, rounds: 1, cancellationToken).ConfigureAwait(false);
 
         // ---- the handlers' own clean-up (pictures of dropped resume frames that were too young to delete) ----
         foreach (var housekeeping in _handlers.Values.OfType<IMediaJobHousekeeping>())

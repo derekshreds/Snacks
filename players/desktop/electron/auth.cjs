@@ -1156,6 +1156,50 @@ function createAccounts({ dataDir, fetch: fetchUpstream, credentials, emit = () 
     return entry;
   }
 
+  /**
+   * The picker's read of what the server lists NOW for each household sign-in on this server (GET /profiles with its refresh token:
+   * a read, nothing minted). A household profile created, or made a household profile, since the sign-in is offered at once; the
+   * profiles already here take the server's facts (name, avatar, PIN). Nothing is dropped here: a profile the server stopped
+   * listing goes the way it always has, when its mint is refused (relist). A 401 forgets the sign-in, as relist does. Chained with
+   * relist (profilesSettled waits for it); never throws; a sign-in the server does not answer for keeps its profiles as they were.
+   */
+  function relistHousehold() {
+    const server = state.server;
+    if (!server) return relisting ?? Promise.resolve();
+    const before = relisting;
+    const task = (async () => {
+      await before;
+      let changed = false;
+      for (const login of state.logins.filter(other => other.serverUrl === server.url && other.householdScoped)) {
+        const refreshToken = refreshTokens.get(login.id);
+        if (!refreshToken) continue;
+        let listed = null;
+        try {
+          const answer = await call(login.serverUrl, 'profiles', { bearer: refreshToken, timeoutMs: RELIST_TIMEOUT_MS });
+          if (answer.status === 401) {
+            await forgetToken(login.id);
+            changed = true;
+            continue;
+          }
+          if (answer.status === 200 && Array.isArray(answer.data?.items)) listed = answer.data.items.slice(0, 50).map(sanitizeUser).filter(Boolean);
+        } catch { /* unreachable or timed out: this sign-in's profiles stay as they were */ }
+        if (!listed) continue;
+        for (const user of listed) {
+          const key = profileKeyFor(login.serverUrl, user.id);
+          const stored = state.profiles.find(other => other.key === key);
+          if (!stored) state.profiles.push(toStoredProfile(user, login.serverUrl, login.id));
+          else if (stored.loginId === login.id) Object.assign(stored, toStoredProfile(user, login.serverUrl, login.id));
+          else continue; // (another sign-in on this device holds that profile: left to it)
+          changed = true;
+        }
+      }
+      if (changed) await persist();
+    })().catch(() => {});
+    const entry = task.finally(() => { if (relisting === entry) relisting = null; });
+    relisting = entry;
+    return entry;
+  }
+
   /** The re-list of a 'profile' end in flight (relist), or nothing: what the renderer reads next is the device's list after it. */
   function profilesSettled() {
     return relisting ?? Promise.resolve();
@@ -1455,7 +1499,7 @@ function createAccounts({ dataDir, fetch: fetchUpstream, credentials, emit = () 
   }
 
   return {
-    init, getState, secureStorageMode, connect, signIn, activate, settleAsk, signOut, forget, signInHint, profilesSettled, readProfile,
+    init, getState, secureStorageMode, connect, signIn, activate, settleAsk, signOut, forget, signInHint, profilesSettled, readProfile, relistHousehold,
     context, ensureFresh, handleUnauthorized, shutdown, reauthenticate, notePinRequired, noteAccessEnd, playbackStarted,
     leaveSwitch, rendererReset, // (the renderer's switch end and page reset)
     // The renewal's clock: the proxy's readings of the server's clock; the OS's wake from sleep. serverNow: the

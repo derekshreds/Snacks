@@ -239,8 +239,9 @@ public sealed class CatalogIdentityService
         await db.Database.ExecuteSqlInterpolatedAsync(
             $"""UPDATE "CatalogItemFiles" SET "CatalogItemId" = {t} WHERE "CatalogItemId" = {s}""", cancellationToken);
 
-        // 3. Per-user state.
+        // 3. Per-user state, and what the watch-history import marked (its un-watch protection follows the title).
         await MergeUserStateAsync(session, s, t, cancellationToken);
+        await RepointLinkAsync(db, "WatchImportMarks", "CatalogItemId", "PlayerUserId", s, t, cancellationToken);
 
         // 4. History follows the title.
         await db.Database.ExecuteSqlInterpolatedAsync(

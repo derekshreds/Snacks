@@ -132,7 +132,9 @@ public sealed record MediaAssetInfo(int Id, MediaAssetKind Kind, MediaAssetState
 /// <summary>
 ///     The one background media-job service of the media server: trickplay sheets now, motion
 ///     previews and resume frames through further <see cref="IMediaJobHandler"/>s. One entry per content key, ordered by
-///     <see cref="MediaJobPriority"/>, bounded per class; jobs run on the CPU at the lowest process priority, one at a time by
+///     <see cref="MediaJobPriority"/> and kind (<see cref="MediaJobQueue.Compare"/>: intro and credits detection before every
+///     motion preview), bounded per class; idle work of a kind that ranks above the next queued job is looked for before that job
+///     is taken, the rest once the queue is empty; jobs run on the CPU at the lowest process priority, one at a time by
 ///     default (<c>MediaJobConcurrency</c>); a job below <see cref="MediaJobPriority.Playing"/> waits at its step boundaries
 ///     while playback needs this host's encoders or the work is paused, and gives way to better work there; queued and running
 ///     jobs survive a restart (their <see cref="MediaAsset"/> rows), a changed or deleted file stops its job.
@@ -221,7 +223,9 @@ public sealed partial class MediaJobService : MediaServerBackgroundService
     private DateTime _lastEarlyMaintenance = DateTime.MinValue;
     private DateTime? _lastMaintenanceAt;
     private DateTime _lastSweepAt = DateTime.MinValue;
-    private DateTime _backfillQuietUntil = DateTime.MinValue;
+    private DateTime _backfillStartsAt = DateTime.MinValue;          // idle work starts one BackfillInterval after the media server
+    private readonly Dictionary<MediaAssetKind, DateTime> _backfillQuietUntil = new();  // per kind, after a look that found nothing (under _gate)
+    private readonly SemaphoreSlim _looking = new(1, 1);             // one look for idle work at a time, across workers
     private volatile bool _overflow;                                 // queued rows may exist that the queue had no room for
 
     /// <summary> Creates the service (DI). </summary>

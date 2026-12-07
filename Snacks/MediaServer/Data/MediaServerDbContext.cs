@@ -100,6 +100,9 @@ public class MediaServerDbContext : DbContext
     /// <summary> Playback history. </summary>
     public DbSet<PlaybackHistory> PlaybackHistory => Set<PlaybackHistory>();
 
+    /// <summary> Titles the watch-history import marked watched, per profile (an un-watch in Snacks is then respected). </summary>
+    public DbSet<WatchImportMark> WatchImportMarks => Set<WatchImportMark>();
+
     /******************************************************************
      *  Extras
      ******************************************************************/
@@ -472,6 +475,19 @@ public class MediaServerDbContext : DbContext
             // Watch state is never deleted by a catalog delete — merges move it first.
             entity.HasOne<CatalogItem>().WithMany().HasForeignKey(e => e.CatalogItemId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<LibraryFile>().WithMany().HasForeignKey(e => e.LastFileId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<WatchImportMark>(entity =>
+        {
+            entity.ToTable("WatchImportMarks");
+            entity.HasKey(e => new { e.PlayerUserId, e.CatalogItemId });
+            entity.Property(e => e.Source).IsRequired().HasMaxLength(16);
+            entity.HasIndex(e => e.CatalogItemId).HasDatabaseName("IX_WatchImportMarks_CatalogItemId");
+
+            // A pure record of what an import did: it goes with its profile or title (a merged title loses its mark, so only
+            // its un-watch protection, never any watch state).
+            entity.HasOne<PlayerUser>().WithMany().HasForeignKey(e => e.PlayerUserId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<CatalogItem>().WithMany().HasForeignKey(e => e.CatalogItemId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<PlaybackHistory>(entity =>

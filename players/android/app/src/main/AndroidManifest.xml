@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Music keeps streaming while the TV shows something else (ExoPlayer's network wake lock). -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Music switches the TV's virtual surround (an output-mix effect) off while it plays (SurroundBypass). -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+    <uses-feature
+        android:name="android.software.leanback"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.touchscreen"
+        android:required="false" />
+
+    <!-- The Trailer button deep-links into a YouTube app (Fire TV, Google TV, phone): visible to the package manager on
+         Android 11+ only when declared. -->
+    <queries>
+        <package android:name="com.amazon.firetv.youtube" />
+        <package android:name="com.google.android.youtube.tv" />
+        <package android:name="com.google.android.youtube" />
+    </queries>
+
+    <application
+        android:name=".SnacksApp"
+        android:allowBackup="false"
+        android:enableOnBackInvokedCallback="true"
+        android:icon="@drawable/icon_square"
+        android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Snacks">
+
+        <!-- The Fire OS launcher draws a SIDELOADED app's tile from android:banner when one is declared, squeezed into a
+             SQUARE tile; without one it uses android:icon. So the Fire TV build declares no banner (the Android TV build adds
+             one in src/androidtv: those launchers draw a 16:9 tile from it), and the tile is the square icon:
+             icon_square, the hand-made mark (only scaled) with the "snacks" wordmark below it on a Cinema-dark background,
+             512 px in drawable-nodpi (seen on the owner's Fire OS 7 TV: part 43 kept a banner and still showed it squeezed;
+             part 44 has none). The label is "Snacks". Icon and label are on the LEANBACK_LAUNCHER activity too, for
+             launchers that read the activity. The launcher caches the tile per package: only an uninstall + install
+             refreshes it. -->
+        <activity
+            android:name=".MainActivity"
+            android:icon="@drawable/icon_square"
+            android:label="@string/app_name"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="landscape">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <!-- Lets an explicit launch (am start -a MAIN -c LEANBACK_LAUNCHER -p …) resolve: implicit starts add DEFAULT. -->
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

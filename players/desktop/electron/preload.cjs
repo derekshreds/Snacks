@@ -67,6 +67,7 @@ const shell = Object.freeze({
   forget: profileKey => invoke('snacks:forget', profileKey),
   signInHint: profileKey => invoke('snacks:sign-in-hint', profileKey),
   readProfile: profileKey => invoke('snacks:read-profile', profileKey),
+  refreshProfiles: () => invoke('snacks:refresh-profiles'), // (no arguments)
   prefs: Object.freeze({
     get: () => invoke('snacks:prefs-get'),
     set: partial => invoke('snacks:prefs-set', partial),

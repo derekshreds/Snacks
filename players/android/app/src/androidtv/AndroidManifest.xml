@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The Android TV build (NVIDIA Shield, Google TV devices, TVs with Android TV or Google TV built in): the app of
+    src/main, unchanged but for two things where those platforms differ from Fire OS.
+
+    - The launcher tile. Android TV and Google TV draw an app's tile from android:banner (16:9, 320 x 180 at xhdpi), so
+      this build declares one: the mark and the "snacks" wordmark as the top bar sets them, in a violet halo on the
+      near-black canvas. (Fire OS squeezes a declared banner into its square tile, so the Fire TV build declares none: see
+      src/main's manifest.)
+    - Back on Android 13 and later. With android:enableOnBackInvokedCallback="true" (src/main), Android 13+ hands
+      KEYCODE_BACK to the window's OnBackInvokedCallback before the view tree sees it (ViewRootImpl's
+      NativePreImeInputStage), so MainActivity.dispatchKeyEvent, and all it does with Back (backOnceShown, HeldKeys, a
+      closing menu's Back), would never run. Fire OS (Android 11 at most) ignores the attribute and always delivers Back
+      to the views; "false" here makes Android 13+ deliver it the same way, so Back behaves exactly as on a Fire TV.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application
+        android:banner="@drawable/banner"
+        android:enableOnBackInvokedCallback="false"
+        tools:replace="android:enableOnBackInvokedCallback">
+
+        <activity
+            android:name=".MainActivity"
+            android:banner="@drawable/banner" />
+    </application>
+</manifest>

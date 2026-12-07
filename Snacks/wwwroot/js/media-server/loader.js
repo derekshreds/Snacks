@@ -28,6 +28,7 @@ const PAGE_MODULES = Object.freeze({
     'media-server-libraries':   './libraries.js',
     'media-server-catalog':     './catalog.js',
     'media-server-players':     './players.js',
+    'media-server-import':      './import.js',
     'media-server-now-playing': './now-playing.js',
     'media-server-history':     './history.js',
     'media-server-encoders':    './encoders.js',

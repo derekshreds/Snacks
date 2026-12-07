@@ -23,6 +23,7 @@ const CHANNELS = Object.freeze({
   forget: 'snacks:forget',
   signInHint: 'snacks:sign-in-hint',
   readProfile: 'snacks:read-profile',
+  refreshProfiles: 'snacks:refresh-profiles',
   prefsGet: 'snacks:prefs-get',
   prefsSet: 'snacks:prefs-set',
   setFullscreen: 'snacks:set-fullscreen',
@@ -153,6 +154,12 @@ function registerIpc({ ipcMain, getWindow, accounts, prefs, flush, setFullscreen
   // One profile's facts as the server lists them now (GET /profiles: nothing minted, no access ended) — Manage profiles →
   // Remove decides on them whether to ask a PIN. null: the server could not say.
   handle(CHANNELS.readProfile, profileKey => accounts.readProfile(requireProfileKey(profileKey)));
+  // The picker's fresh read of the household profiles the server lists now (a profile created or made household since the sign-in
+  // shows at once). No arguments; answers the state after it.
+  handle(CHANNELS.refreshProfiles, async () => {
+    await accounts.relistHousehold?.();
+    return accounts.getState();
+  });
   handle(CHANNELS.prefsGet, () => prefs.get(activeKey()));
   handle(CHANNELS.prefsSet, async partial => {
     let size;
