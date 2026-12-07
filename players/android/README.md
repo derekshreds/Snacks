@@ -22,15 +22,17 @@ not the build: an Amazon device is a Fire TV, any other an Android TV.
 
 ## Build
 
-Use the wrapper in this folder. `assembleDebug` and `assembleRelease` build both flavors:
+Use the wrapper in this folder, one flavor per run:
 
 ```
-./gradlew assembleDebug --no-daemon             # app/build/outputs/apk/<flavor>/debug/app-<flavor>-debug.apk
-./gradlew assembleRelease --no-daemon           # app/build/outputs/apk/<flavor>/release/app-<flavor>-release(-unsigned).apk
-./gradlew testFiretvDebugUnitTest --no-daemon   # unit tests (no TV or server needed)
+./gradlew assembleFiretvRelease --no-daemon      # app/build/outputs/apk/firetv/release/app-firetv-release(-unsigned).apk
+./gradlew assembleAndroidtvRelease --no-daemon   # app/build/outputs/apk/androidtv/release/app-androidtv-release(-unsigned).apk
+./gradlew assembleFiretvDebug --no-daemon        # app/build/outputs/apk/firetv/debug/app-firetv-debug.apk
+./gradlew testFiretvDebugUnitTest --no-daemon    # unit tests (no TV or server needed)
 ```
 
-`<flavor>` is `firetv` or `androidtv`. One flavor alone: `assembleFiretvRelease`, `assembleAndroidtvRelease`.
+`gradle.properties` keeps the Gradle and Kotlin daemons small for a Mac with 8 GB of RAM: enough for one flavor's
+compile. `assembleRelease` or `assembleDebug` compile both flavors at once and can run out of memory there.
 
 The release build is shrunk with R8 and carries a baseline profile, so it starts much faster than the debug build.
 
@@ -49,7 +51,7 @@ keyAlias=snacks
 keyPassword=…
 ```
 
-Use an absolute path for `storeFile`. With the file present, `assembleRelease` writes signed
+Use an absolute path for `storeFile`. With the file present, the release builds write signed
 `app-firetv-release.apk` and `app-androidtv-release.apk`; without it, unsigned ones. Both builds use this one key. Keep
 the keystore safe: updates must be signed with the same key.
 

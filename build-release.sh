@@ -16,8 +16,8 @@
 #   linux     build-linux.sh all all (both apps, x64 + arm64: tar.gz, .deb, AppImage)
 #   docker    build-and-export.sh: the multi-arch image, cache only (with --push: published)
 #   tarballs  build-server-tarballs.sh all (the in-container updater's releases; signed when the release key is set)
-#   firetv    players/android ./gradlew assembleRelease: the firetv and androidtv flavors, headless (signed only through
-#             ~/.snacks-firetv-signing.properties)
+#   firetv    players/android ./gradlew assembleFiretvRelease, then assembleAndroidtvRelease (one flavor per run), headless
+#             (signed only through ~/.snacks-firetv-signing.properties)
 # Each step's artifacts are moved into release-out/<version>/ as soon as it finishes, and its intermediates are deleted.
 # Windows is built on Windows with build-release.bat (its own folder; the summary lists its files).
 
@@ -218,10 +218,12 @@ step_firetv() {
     # is collected: an unsigned APK cannot be installed.
     local opts="-Djava.awt.headless=true -Dapple.awt.UIElement=true"
     local version="${FIRETV_VERSION:?no versionName in players/android/app/build.gradle.kts}"
-    ( cd players/android && JAVA_HOME="$JDK17" GRADLE_OPTS="$opts" JAVA_TOOL_OPTIONS="$opts" ./gradlew --no-daemon assembleRelease )
-    local flavor name apk
-    for flavor in firetv:FireTV androidtv:AndroidTV; do
-        name="${flavor#*:}"; flavor="${flavor%%:*}"
+    local entry flavor name task apk
+    for entry in firetv:FireTV:assembleFiretvRelease androidtv:AndroidTV:assembleAndroidtvRelease; do
+        IFS=: read -r flavor name task <<< "$entry"
+        # One flavor per Gradle run: gradle.properties gives the Kotlin daemon 1 GB (this Mac has 8 GB), enough for one
+        # flavor's compile; one assembleRelease compiles both flavors at once in that daemon and runs out of memory.
+        ( cd players/android && JAVA_HOME="$JDK17" GRADLE_OPTS="$opts" JAVA_TOOL_OPTIONS="$opts" ./gradlew --no-daemon "$task" )
         apk="players/android/app/build/outputs/apk/$flavor/release/app-$flavor-release.apk"
         if [[ -f "$apk" ]]; then
             cp -f "$apk" "$OUT/Snacks-$name-$version.apk"
