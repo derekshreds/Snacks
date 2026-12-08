@@ -47,6 +47,34 @@ class AudioTrackMatchTest {
     }
 
     @Test
+    fun theViewersChoiceInDirectPlayIsTheServersTrackAtItsPlace() {
+        // AC-3 then E-AC-3, both English 5.1: picking the second in the player's menu carries the E-AC-3 track, not the first.
+        val dolby = listOf(Listed(1, "en", 6, "ac3"), Listed(2, "en", 6, "eac3"))
+        val inFile = listOf(Candidate("en", 6, "ac3"), Candidate("en", 6, "eac3"))
+        assertEquals(2, AudioTrackMatch.listedFor(dolby, inFile, 1, directPlay = true)?.index)
+        assertEquals(1, AudioTrackMatch.listedFor(dolby, inFile, 0, directPlay = true)?.index)
+        // Without places to trust (HLS renditions), the codec breaks the tie.
+        assertEquals(2, AudioTrackMatch.listedFor(dolby, listOf(Candidate("en", 6, "eac3")), 0, directPlay = false)?.index)
+        assertNull(AudioTrackMatch.listedFor(dolby, inFile, 5, directPlay = true))
+    }
+
+    @Test
+    fun theCodecBreaksATieBetweenRenditionsOfOneLanguage() {
+        val dolby = listOf(Listed(1, "en", 6, "aac"), Listed(2, "en", 6, "eac3"))
+        val renditions = listOf(Candidate("en", 6, "aac"), Candidate("en", 6, "eac3"))
+        assertEquals(1, AudioTrackMatch.pick(dolby, 2, renditions, directPlay = false))
+        assertEquals(0, AudioTrackMatch.pick(dolby, 1, renditions, directPlay = false))
+    }
+
+    @Test
+    fun playerMimeTypesNameTheServersCodecs() {
+        assertEquals("eac3", AudioTrackMatch.codecOf("audio/eac3-joc"))
+        assertEquals("ac3", AudioTrackMatch.codecOf("audio/ac3"))
+        assertEquals("aac", AudioTrackMatch.codecOf("audio/mp4a-latm"))
+        assertNull(AudioTrackMatch.codecOf(null))
+    }
+
+    @Test
     fun anUnlabelledTrackKeepsItsPlace() {
         val bare = listOf(Listed(1, null, 2), Listed(2, null, 6))
         assertEquals(1, AudioTrackMatch.pick(bare, 2, listOf(Candidate(null, 2), Candidate(null, 6)), directPlay = true))

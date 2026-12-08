@@ -239,8 +239,8 @@ class PlayerViewModel(
                 val all = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.flatMap { group -> (0 until group.length).map { group to it } }
                 if (all.isEmpty()) return@let
                 pendingAudio = null
-                val listed = session?.audioTracks.orEmpty().map { com.snacks.player.tv.playback.AudioTrackMatch.Listed(it.index, languageOf(it.language), it.channels) }
-                val candidates = all.map { (group, index) -> group.getTrackFormat(index).let { com.snacks.player.tv.playback.AudioTrackMatch.Candidate(it.language, it.channelCount) } }
+                val listed = listedAudio()
+                val candidates = all.map { (group, index) -> candidateOf(group.getTrackFormat(index)) }
                 val at = com.snacks.player.tv.playback.AudioTrackMatch.pick(listed, wanted.index, candidates, directPlay = session?.method == "directPlay") ?: return@let
                 val (group, index) = all[at]
                 if (group.isTrackSelected(index)) return@let
@@ -374,10 +374,10 @@ class PlayerViewModel(
             } else {
                 null
             }
-            // In Direct Play the player reads the file's own tracks: it plays the session's chosen track (a carried or preferred
-            // language, maybe not the file's default) only once told which, by its place in the file (AudioTrackMatch).
+            // A track the create named (a carried choice): in Direct Play the player reads the file's own tracks and plays it
+            // only once told which, by its place in the file (AudioTrackMatch). Without one, the player keeps its own choice.
             pendingAudio = switches?.audioIndex?.let { index -> created.audioTracks.firstOrNull { it.index == index } }
-                ?: created.audioTracks.firstOrNull { it.selected }?.takeIf { created.method == "directPlay" }
+                ?: body.audioIndex?.takeIf { created.method == "directPlay" }?.let { index -> created.audioTracks.firstOrNull { it.index == index } }
             if (stopped) {
                 graph.appScope.launch { runCatching { graph.media.endSession(created.sessionId, null) } }
                 return
@@ -807,6 +807,14 @@ class PlayerViewModel(
         return byPlayer ?: tracks.firstOrNull { it.selected } ?: tracks.firstOrNull()
     }
 
+    /** The session's audio tracks as AudioTrackMatch reads them (languages as the player writes them). */
+    private fun listedAudio(): List<com.snacks.player.tv.playback.AudioTrackMatch.Listed> =
+        session?.audioTracks.orEmpty().map { com.snacks.player.tv.playback.AudioTrackMatch.Listed(it.index, languageOf(it.language), it.channels, it.codec.ifBlank { null }) }
+
+    /** A player audio track as AudioTrackMatch reads it. */
+    private fun candidateOf(format: androidx.media3.common.Format): com.snacks.player.tv.playback.AudioTrackMatch.Candidate =
+        com.snacks.player.tv.playback.AudioTrackMatch.Candidate(format.language, format.channelCount, com.snacks.player.tv.playback.AudioTrackMatch.codecOf(format.sampleMimeType))
+
     /** A server language code as the player writes it ("spa" → "es"). */
     @OptIn(UnstableApi::class)
     private fun languageOf(code: String?): String? = code?.takeIf { it.isNotBlank() && it != "und" }?.let(androidx.media3.common.util.Util::normalizeLanguageCode)
@@ -825,12 +833,14 @@ class PlayerViewModel(
             .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, track))
             .build()
         // The viewer's choice, carried to the next title: described as the server lists it (its language as the server
-        // writes it, its channels and codec).
+        // writes it, its channels and codec) — the server's track at the chosen one's place in Direct Play (AudioTrackMatch).
         val chosen = group.getTrackFormat(track)
-        val listed = session?.audioTracks.orEmpty().let { tracks ->
-            tracks.firstOrNull { languageOf(it.language) == chosen.language && (chosen.channelCount <= 0 || it.channels == chosen.channelCount) }
-                ?: tracks.firstOrNull { languageOf(it.language) == chosen.language }
-        }
+        val all = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.flatMap { g -> (0 until g.length).map { g to it } }
+        val position = all.indexOfFirst { (g, i) -> g.mediaTrackGroup == group.mediaTrackGroup && i == track }
+        val match = com.snacks.player.tv.playback.AudioTrackMatch.listedFor(
+            listedAudio(), all.map { (g, i) -> candidateOf(g.getTrackFormat(i)) }, position, directPlay = session?.method == "directPlay",
+        )
+        val listed = match?.let { m -> session?.audioTracks.orEmpty().firstOrNull { it.index == m.index } }
         val audio = com.snacks.player.tv.playback.TrackCarry.describeAudio(listed?.language ?: chosen.language, listed?.channels ?: chosen.channelCount, listed?.codec ?: chosen.codecs)
         carry = (carry ?: com.snacks.player.tv.playback.TrackCarry.Choice(null, null)).copy(audio = audio)
     }

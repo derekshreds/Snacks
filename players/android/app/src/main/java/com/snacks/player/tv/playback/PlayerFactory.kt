@@ -41,11 +41,7 @@ object PlayerFactory {
             if (bearer != null && sameOrigin(spec.uri, origin)) spec.withAdditionalHeaders(mapOf("Authorization" to "Bearer $bearer")) else spec
         }
         val sources = DefaultMediaSourceFactory(authorized).setLoadErrorHandlingPolicy(SessionLoadErrorPolicy())
-        val load = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 40_000, 1_500, 3_000)
-            .setTargetBufferBytes(targetBufferBytes(Runtime.getRuntime().maxMemory()))
-            .setPrioritizeTimeOverSizeThresholds(false)
-            .build()
+        val load = SessionLoadControl(targetBufferBytes(Runtime.getRuntime().maxMemory()))
         val renderers = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
         // The server's ladder mixes codecs (HEVC at 1080, H.264 below it, the Original in its own codec): Auto may adapt
         // across them (Media3 keeps to one codec by default).
@@ -65,6 +61,17 @@ object PlayerFactory {
         if (PlaybackFlags.muted) player.volume = 0f
         return player
     }
+
+    /**
+     * Whether to load on although the buffer is at its byte target: only while less than a playback start's worth is
+     * buffered ([STARVED_US]). Media3 counts the buffer by its least-buffered track, and loads that track first, so this is
+     * the new audio rendition after an audio switch on a 4K stream, whose video segments (≈20 MB each) fill the byte
+     * target by themselves: without it the player waited forever ("Playback stuck buffering and not loading").
+     */
+    fun keepsLoading(targetSays: Boolean, bufferedDurationUs: Long): Boolean = targetSays || bufferedDurationUs < STARVED_US
+
+    /** A playback start after a rebuffer (the load control's own threshold): below it, a byte target never stops loading. */
+    const val STARVED_US = 3_000_000L
 
     /** A quarter of the heap, between 16 and 64 MB: the media buffer lives in the Java heap. */
     fun targetBufferBytes(maxHeapBytes: Long): Int {
@@ -113,4 +120,17 @@ class SessionLoadErrorPolicy : DefaultLoadErrorHandlingPolicy(MAX_RETRIES) {
     private companion object {
         const val MAX_RETRIES = 12
     }
+}
+
+/**
+ * The player's buffer: 15–40 s, playback from 1.5 s (3 s after a rebuffer), bounded in bytes (a quarter of the heap) — and
+ * never starved by that bound ([PlayerFactory.keepsLoading]).
+ */
+@OptIn(UnstableApi::class)
+class SessionLoadControl(targetBufferBytes: Int) : DefaultLoadControl(
+    androidx.media3.exoplayer.upstream.DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE),
+    15_000, 40_000, 1_500, PlayerFactory.STARVED_US.toInt() / 1000, targetBufferBytes, false, 0, false,
+) {
+    override fun shouldContinueLoading(parameters: androidx.media3.exoplayer.LoadControl.Parameters): Boolean =
+        PlayerFactory.keepsLoading(super.shouldContinueLoading(parameters), parameters.bufferedDurationUs)
 }
