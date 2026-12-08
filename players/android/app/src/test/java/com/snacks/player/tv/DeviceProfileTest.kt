@@ -25,8 +25,21 @@ class DeviceProfileTest {
     private val hevcMain10 = 0x2
     private val hevcLevel51 = 0x10000
 
-    private fun fireTv(hdrTypes: Set<Int> = setOf(1, 2, 3), hevc10: Boolean = true, channels: Int = 2, panel: Int? = 2160) = DeviceCapabilities(
-        videoDecoders = listOf(
+    // MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvheStn (5) and DvheSt (8); level DolbyVisionLevelUhd60.
+    private val dvheStn = 0x20
+    private val dvheSt = 0x100
+    private val dvLevelUhd60 = 0x200
+
+    private fun fireTv(
+        hdrTypes: Set<Int> = setOf(1, 2, 3),
+        hevc10: Boolean = true,
+        channels: Int = 2,
+        panel: Int? = 2160,
+        dolbyVision: List<Int> = emptyList(),
+    ) = DeviceCapabilities(
+        videoDecoders = (if (dolbyVision.isEmpty()) emptyList() else listOf(
+            VideoDecoder(DeviceProfileBuilder.DOLBY_VISION, dolbyVision.map { ProfileLevel(it, dvLevelUhd60) }, decodes2160p = true),
+        )) + listOf(
             VideoDecoder("h264", listOf(ProfileLevel(avcHigh, avcLevel51), ProfileLevel(avcHigh, avcLevel52)), decodes2160p = true),
             VideoDecoder(
                 "hevc",
@@ -74,6 +87,39 @@ class DeviceProfileTest {
     }
 
     @Test
+    fun dolbyVisionProfilesComeFromTheDecoderWhereTheDisplayShowsIt() {
+        assertEquals(listOf(5, 8), DeviceProfileBuilder.build(fireTv(dolbyVision = listOf(dvheSt, dvheStn, dvheSt))).dolbyVision)
+        assertTrue("no Dolby Vision display", DeviceProfileBuilder.build(fireTv(hdrTypes = setOf(2, 3), dolbyVision = listOf(dvheStn))).dolbyVision.isEmpty())
+        assertTrue("no Dolby Vision decoder", DeviceProfileBuilder.build(fireTv()).dolbyVision.isEmpty())
+        val profile = DeviceProfileBuilder.build(fireTv(dolbyVision = listOf(dvheStn)))
+        assertFalse("never a codec name", DeviceProfileBuilder.DOLBY_VISION in profile.directPlay.videoCodecs)
+        assertFalse(profile.mse.videoCodecs.any { it.codec == DeviceProfileBuilder.DOLBY_VISION })
+    }
+
+    @Test
+    fun dolbyVisionProfileConstantsMapToProfileNumbers() {
+        assertEquals(0, DeviceProfileBuilder.dolbyVisionProfile(0x1))
+        assertEquals(5, DeviceProfileBuilder.dolbyVisionProfile(0x20))
+        assertEquals(7, DeviceProfileBuilder.dolbyVisionProfile(0x80))
+        assertEquals(8, DeviceProfileBuilder.dolbyVisionProfile(0x100))
+        assertEquals(10, DeviceProfileBuilder.dolbyVisionProfile(0x400))
+        assertNull(DeviceProfileBuilder.dolbyVisionProfile(0))
+        assertNull(DeviceProfileBuilder.dolbyVisionProfile(0x3))
+        assertNull(DeviceProfileBuilder.dolbyVisionProfile(0x800))
+    }
+
+    @Test
+    fun audioTheOutputPassesThroughPlaysToo() {
+        val decoders = DeviceProfileBuilder.build(fireTv())
+        assertFalse("truehd" in decoders.directPlay.audioCodecs)
+        val receiver = DeviceProfileBuilder.build(fireTv(), passthrough = setOf("truehd", "eac3"))
+        assertTrue("truehd" in receiver.directPlay.audioCodecs)
+        assertTrue("truehd" in receiver.mse.audioCodecs)
+        assertEquals(receiver.directPlay.audioCodecs.distinct(), receiver.directPlay.audioCodecs)
+        assertTrue("the lists are the TV's own decoders and outputs", receiver.exactCodecs)
+    }
+
+    @Test
     fun noHdrWithoutATenBitHevcDecoder() {
         val profile = DeviceProfileBuilder.build(fireTv(hdrTypes = setOf(2, 3), hevc10 = false))
         assertTrue(profile.hdr.isEmpty())
@@ -111,7 +157,7 @@ class DeviceProfileTest {
         assertTrue("aac" in profile.directPlay.audioCodecs)
         assertTrue("eac3" in profile.mse.audioCodecs)
         assertFalse("mpeg2" in profile.directPlay.videoCodecs)
-        assertFalse(profile.audioTrackSwitching)
+        assertTrue("a non-default audio track Direct Plays: the player selects it in the file", profile.audioTrackSwitching)
     }
 
     @Test
@@ -138,7 +184,11 @@ class DeviceProfileTest {
     fun theWireShapeMatchesTheServersProfile() {
         val json = SnacksJson.encodeToString(DeviceProfileWire.serializer(), DeviceProfileBuilder.build(fireTv()))
         val tree = SnacksJson.parseToJsonElement(json).jsonObject
-        assertEquals(setOf("directPlay", "mse", "hdr", "maxWidth", "maxHeight", "maxAudioChannels", "audioTrackSwitching"), tree.keys)
+        assertEquals(
+            setOf("directPlay", "mse", "hdr", "maxWidth", "maxHeight", "maxAudioChannels", "audioTrackSwitching", "dolbyVision", "exactCodecs"),
+            tree.keys,
+        )
+        assertTrue(tree["exactCodecs"]!!.jsonPrimitive.content.toBoolean())
         val h264 = tree["mse"]!!.jsonObject["videoCodecs"]!!.jsonArray.first().jsonObject
         assertEquals("h264", h264["codec"]!!.jsonPrimitive.content)
         assertEquals(52, h264["maxLevel"]!!.jsonPrimitive.content.toInt())

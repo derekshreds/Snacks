@@ -26,7 +26,7 @@ public sealed record ToneMapperValidation(string Mapper, string Consumer, bool P
 
 /// <summary> What the validation found: the usable mappers (best first) and whether one handles Dolby Vision profile 5. </summary>
 /// <param name="Mappers"> Validated mappers in preference order. </param>
-/// <param name="DolbyVision"> A validated libplacebo with Dolby Vision support (<c>apply_dolbyvision</c>). </param>
+/// <param name="DolbyVision"> A validated mapper that applies Dolby Vision (<see cref="ToneMapperSupport.DolbyVision"/>): profile 5 converts. </param>
 public sealed record ToneMapperCapabilities(IReadOnlyList<ToneMapperSupport> Mappers, bool DolbyVision);
 
 /// <summary>
@@ -41,9 +41,10 @@ public sealed partial class PlaybackEncoderRegistry
 {
     /// <summary>
     ///     Version of the validation graph and pattern: results of another version are validated again. 2: every mapper is
-    ///     also validated on an HLG pattern (results of version 1 never had one, so they are run again).
+    ///     also validated on an HLG pattern (results of version 1 never had one, so they are run again). 3: libplacebo's
+    ///     reference-white patch may reach full white (<see cref="BrightBandOf"/>), so its earlier failures are run again.
     /// </summary>
-    internal const int ToneMapperGraphVersion = 2;
+    internal const int ToneMapperGraphVersion = 3;
 
     /// <summary> 10-bit limited-range PQ codes of the pattern: ≈ 10 nits (left half) and ≈ 203 nits, BT.2408 reference white (right). </summary>
     internal const int PatternDarkCode = 321, PatternBrightCode = 572;
@@ -60,6 +61,14 @@ public sealed partial class PlaybackEncoderRegistry
 
     /// <summary> Accepted mean output luma (8-bit) of the reference-white patch (untone-mapped ≈ 148 fails). </summary>
     public static (double Low, double High) BrightBand { get; } = (170, 245);
+
+    /// <summary>
+    ///     The reference-white band of <paramref name="mapper"/>: libplacebo maps BT.2408 reference white to SDR white by
+    ///     design (measured on Apple silicon through MoltenVK: luma 234 limited range, 254 on the full-range readout, the dark
+    ///     patch 61), so its ceiling is full white; the others keep the headroom they were measured with.
+    /// </summary>
+    /// <param name="mapper"> The mapper. </param>
+    public static (double Low, double High) BrightBandOf(ToneMapper mapper) => mapper == ToneMapper.Libplacebo ? (BrightBand.Low, 255) : BrightBand;
 
     private static readonly ConcurrentDictionary<string, ToneMapperValidation> ProcessWideToneMappers = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ToneMapperValidation> _toneMapperResults = new(StringComparer.Ordinal);
@@ -217,8 +226,19 @@ public sealed partial class PlaybackEncoderRegistry
             if (scratch != null) try { Directory.Delete(scratch, recursive: true); } catch { /* best effort */ }
             if (mappers.Count > 0) Save(force: true);
         }
-        var dolbyVision = mappers.Any(m => m.Mapper == ToneMapper.Libplacebo && m.SoftwareFrames)
-                          && await LibplaceboAppliesDolbyVisionAsync(lifetime).ConfigureAwait(false);
+        // The mappers that apply Dolby Vision RPUs, so profile 5 (no HDR10 base layer) converts with its real colours:
+        // libplacebo (apply_dolbyvision) and Jellyfin's tonemapx (apply_dovi; the Docker image's CPU mapper, measured on
+        // profile 5: correct colours, 4K → 1080p at 1.33× real time on 6 arm64 cores).
+        for (var i = 0; i < mappers.Count; i++)
+            if (mappers[i].SoftwareFrames && DolbyVisionOption(mappers[i].Mapper) is { } dv
+                && await FilterHasOptionAsync(dv.Filter, dv.Option, lifetime).ConfigureAwait(false))
+                mappers[i] = mappers[i] with { DolbyVision = true };
+        var dolbyVision = mappers.Any(m => m.DolbyVision);
+        // libplacebo is kept for what it alone converts on hosts without Jellyfin's tonemapx, Dolby Vision profile 5: ordinary
+        // HDR keeps the mappers it was measured with (libplacebo is slower here, 41 against zscale's 68 fps on a 4K → 1080p
+        // run on Apple silicon, and maps reference white to full white).
+        var placebo = mappers.FindIndex(m => m.Mapper == ToneMapper.Libplacebo);
+        if (placebo >= 0) mappers[placebo] = mappers[placebo] with { DolbyVisionOnly = true };
         _logger?.LogDebug("Tone mappers checked in {Elapsed} ms: {Mappers}", clock.ElapsedMilliseconds, string.Join(", ", mappers.Select(m => ToneMappers.Name(m.Mapper))));
         return new ToneMapperCapabilities(mappers, dolbyVision);
     }
@@ -326,7 +346,8 @@ public sealed partial class PlaybackEncoderRegistry
             if (code != 0 || pixels.Length < 320 * 180) return Result(false, null, null, "the output did not decode: " + error);
             var dark   = Mean(pixels, 320, 16, 144, 40, 140);
             var bright = Mean(pixels, 320, 176, 304, 40, 140);
-            var passed = dark >= DarkBand.Low && dark <= DarkBand.High && bright >= BrightBand.Low && bright <= BrightBand.High;
+            var brightBand = BrightBandOf(mapper);
+            var passed = dark >= DarkBand.Low && dark <= DarkBand.High && bright >= brightBand.Low && bright <= brightBand.High;
             return Result(passed, dark, bright, passed ? null : string.Create(CultureInfo.InvariantCulture, $"patches {dark:0} / {bright:0} outside the bands"));
         }
         catch (OperationCanceledException)
@@ -371,11 +392,23 @@ public sealed partial class PlaybackEncoderRegistry
         return null;
     }
 
-    /// <summary> Whether this build's <c>libplacebo</c> applies Dolby Vision RPUs (its <c>apply_dolbyvision</c> option). </summary>
-    private async Task<bool> LibplaceboAppliesDolbyVisionAsync(CancellationToken lifetime)
+    /// <summary>
+    ///     The option of <paramref name="mapper"/>'s filter that applies Dolby Vision RPUs, or null for a mapper without one
+    ///     we have measured: libplacebo's <c>apply_dolbyvision</c>, Jellyfin's tonemapx <c>apply_dovi</c>. (Jellyfin's
+    ///     tonemap_opencl has <c>apply_dovi</c> too; its graph here uploads the frames first and is not measured on profile 5.)
+    /// </summary>
+    internal static (string Filter, string Option)? DolbyVisionOption(ToneMapper mapper) => mapper switch
     {
-        var (code, output, _) = await RunToolAsync(new FfmpegArgumentList().Add("-hide_banner").Add("-h", "filter=libplacebo"), lifetime).ConfigureAwait(false);
-        return code == 0 && System.Text.Encoding.UTF8.GetString(output).Contains("apply_dolbyvision", StringComparison.Ordinal);
+        ToneMapper.Libplacebo => ("libplacebo", "apply_dolbyvision"),
+        ToneMapper.Tonemapx   => ("tonemapx", "apply_dovi"),
+        _                     => null,
+    };
+
+    /// <summary> Whether this build's <paramref name="filter"/> has the option <paramref name="option"/> (<c>ffmpeg -h filter=…</c>). </summary>
+    private async Task<bool> FilterHasOptionAsync(string filter, string option, CancellationToken lifetime)
+    {
+        var (code, output, _) = await RunToolAsync(new FfmpegArgumentList().Add("-hide_banner").Add("-h", "filter=" + filter), lifetime).ConfigureAwait(false);
+        return code == 0 && System.Text.Encoding.UTF8.GetString(output).Contains(option, StringComparison.Ordinal);
     }
 
     /// <summary> Runs ffmpeg (argv, tracked: module off kills it) bounded by <see cref="PlaybackEncoderOptions.RunTimeout"/>: exit code, stdout, stderr tail. </summary>

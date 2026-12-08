@@ -209,6 +209,19 @@ public sealed class BoxSplitterTests(PlaybackTestMedia media)
         DecodeErrors(idrDir, "0").Should().BeEmpty();
     }
 
+    /// <summary> ffmpeg's decoder errors for the audio of <paramref name="path"/> (empty = it decodes cleanly). </summary>
+    private static string AudioDecodeErrors(string path)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo(Ffmpeg) { RedirectStandardError = true, RedirectStandardOutput = true, UseShellExecute = false };
+        foreach (var a in new[] { "-hide_banner", "-nostdin", "-v", "error", "-i", path, "-map", "0:a:0", "-f", "null", "-" }) start.ArgumentList.Add(a);
+        using var process = System.Diagnostics.Process.Start(start)!;
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var errors = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        _ = stdout.Result;
+        return errors.Trim();
+    }
+
     /// <summary> ffmpeg's decoder errors for init + the given segments (empty = they decode cleanly). </summary>
     private static string DecodeErrors(string directory, params string[] segments)
     {
@@ -239,6 +252,108 @@ public sealed class BoxSplitterTests(PlaybackTestMedia media)
         var result = await PlaybackFfmpegRunner.RunAsync(Ffmpeg, FfmpegPlaybackArgs.AudioRun(media.Input("h264-offset.mp4"), plan, 0, spec), new DirectorySegmentSink(dir), CancellationToken.None);
         result.Primary.Issues.Should().BeEmpty();
         result.Primary.Segments[0].FirstPts.Should().BeGreaterThan(1.3);
+    }
+
+    [FfmpegTheory]
+    [InlineData(1, "ac3", "ac-3")]
+    [InlineData(2, "eac3", "ec-3")]
+    public async Task A_copied_dolby_track_is_split_on_its_1536_sample_frames_seamlessly_and_restartably(int streamIndex, string codec, string codecString)
+    {
+        // A Matroska film with AC-3 5.1 and E-AC-3 5.1 tracks, copied for a device that plays them: every frame keeps its
+        // 1536 samples (snapped to the AAC grid, 1024, it would play out of time), the segments join without a gap, the
+        // joined stream decodes cleanly to the file's length, and a run restarted at a later segment writes the same bytes.
+        var (input, plan) = DolbyFilm("dolby-src");
+        var spec = new AudioRenditionSpec { StreamIndex = streamIndex, Mode = AudioRenditionMode.Copy, Channels = 6, FrameSamples = PlaybackDecider.DolbyFrameSamples };
+
+        var whole = media.NewDirectory("dolby-" + codec);
+        var result = await RunAsync(FfmpegPlaybackArgs.AudioRun(input, plan, 0, spec), whole);
+        var track = Fmp4InitParser.Parse(File.ReadAllBytes(Path.Combine(whole, "init.mp4"))).Track;
+        track.Codec.Should().Be(codecString, "the master playlist declares the copied codec");
+        track.Channels.Should().Be(6);
+        result.Primary.Segments.Select(s => s.Index).Should().Equal(Enumerable.Range(0, plan.Count));
+        var defaults = Defaults(whole);
+        long? next = null;
+        foreach (var segment in result.Primary.Segments)
+        {
+            var samples = PlaybackTestMedia.Samples(Path.Combine(whole, segment.Index + ".m4s"), defaults);
+            samples.Should().OnlyContain(s => s.Duration == PlaybackDecider.DolbyFrameSamples, $"segment {segment.Index} keeps the frames' own length");
+            if (next is { } expected) segment.BaseMediaDecodeTime.Should().Be(expected, $"segment {segment.Index} continues the one before");
+            next = segment.BaseMediaDecodeTime + samples.Sum(s => (long)s.Duration);
+        }
+        var joined = Path.Combine(whole, "joined.mp4");
+        await using (var file = File.Create(joined))
+        {
+            await file.WriteAsync(await File.ReadAllBytesAsync(Path.Combine(whole, "init.mp4")));
+            foreach (var segment in result.Primary.Segments) await file.WriteAsync(await File.ReadAllBytesAsync(Path.Combine(whole, segment.Index + ".m4s")));
+        }
+        AudioDecodeErrors(joined).Should().BeEmpty("the copied frames decode across every segment join");
+        // The audio runs from the first segment's start to the last one's end: the file's 20 s (media time is t + 10 s).
+        var first = result.Primary.Segments[0].BaseMediaDecodeTime;
+        ((double)(next!.Value - first) / track.Timescale).Should().BeApproximately(20, 0.05);
+        ((double)first / track.Timescale).Should().BeApproximately(PlaybackTimeline.MediaTimeOffsetSeconds, 0.05, "playback time 0 is media time 10 s");
+
+        var restarted = media.NewDirectory("dolby-" + codec + "-k2");
+        await RunAsync(FfmpegPlaybackArgs.AudioRun(input, plan, 2, spec), restarted);
+        for (var n = 2; n < plan.Count; n++)
+            File.ReadAllBytes(Path.Combine(restarted, n + ".m4s")).Should().Equal(File.ReadAllBytes(Path.Combine(whole, n + ".m4s")), $"segment {n} is the same from any run");
+        spec.Canonical.Should().EndWith("|copy|f1536", "a Dolby copy is cached apart from an AAC one");
+    }
+
+    /// <summary> A 20 s Matroska film: H.264 (keyframes every 2 s), AC-3 5.1 (stream 1) and E-AC-3 5.1 (stream 2), on a copy plan. </summary>
+    private (PlaybackInput Input, SegmentPlan Plan) DolbyFilm(string label)
+    {
+        var source = Path.Combine(media.NewDirectory(label), "Dolby Audio (2021).mkv");
+        FfmpegTestSupport.Run(["-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+                               "-f", "lavfi", "-i", "testsrc2=s=320x180:r=24:d=20", "-f", "lavfi", "-i", "sine=f=440:r=48000:d=20",
+                               "-map", "0:v", "-map", "1:a", "-map", "1:a",
+                               "-c:v", "libx264", "-preset", "ultrafast", "-g", "48", "-bf", "0",
+                               "-c:a:0", "ac3", "-b:a:0", "448k", "-ac:a:0", "6", "-c:a:1", "eac3", "-b:a:1", "640k", "-ac:a:1", "6", source]);
+        var info = new FileInfo(source);
+        var index = new KeyframeIndex { FileId = 1, Size = 1, Mtime = 1, Source = KeyframeIndexSource.PacketScan, Keyframes = PlaybackTestMedia.ProbeKeyframes(source) };
+        return (new PlaybackInput(new SourceVersion(1, info.Length, info.LastWriteTimeUtc.Ticks), source),
+                SegmentPlanner.Plan(index, PlaybackTestMedia.ProbeDuration(source), SegmentPlanMode.Copy, 24));
+    }
+
+    [FfmpegTheory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task The_single_demux_run_of_a_copied_dolby_track_writes_the_separate_runs_bytes_in_step_with_the_video(int streamIndex)
+    {
+        // A Direct Stream session keeping Dolby audio is one process (video copy + the copied AC-3 / E-AC-3 track): its
+        // segments are the separate runs', byte for byte, from the start and from k, and the audio starts with the video.
+        if (OperatingSystem.IsWindows()) return;
+        var (input, plan) = DolbyFilm("dsd-src-" + streamIndex);
+        var dolby = new AudioRenditionSpec { StreamIndex = streamIndex, Mode = AudioRenditionMode.Copy, Channels = 6, FrameSamples = PlaybackDecider.DolbyFrameSamples };
+        foreach (var k in new[] { 0, plan.Count / 2 })
+        {
+            var video = media.NewDirectory($"dsd-video-{streamIndex}-{k}");
+            var audio = media.NewDirectory($"dsd-audio-{streamIndex}-{k}");
+            var fifo = Path.Combine(media.NewDirectory($"dsd-fifo-{streamIndex}-{k}"), "audio.fifo");
+            var run = FfmpegPlaybackArgs.DirectStreamRun(input, plan, k, new VideoCopySpec(), dolby, PlaybackBinaries.FileUrl(fifo));
+            var result = await PlaybackFfmpegRunner.RunAsync(Ffmpeg, run, new DirectorySegmentSink(video), CancellationToken.None, new DirectorySegmentSink(audio), fifo);
+            result.Primary.Issues.Should().BeEmpty(result.StandardError);
+            result.Secondary!.Issues.Should().BeEmpty(result.StandardError);
+
+            var copy = media.NewDirectory($"dsd-copy-{streamIndex}-{k}");
+            await RunAsync(FfmpegPlaybackArgs.VideoCopyRun(input, plan, k, new VideoCopySpec()), copy);
+            var separate = media.NewDirectory($"dsd-sep-{streamIndex}-{k}");
+            await RunAsync(FfmpegPlaybackArgs.AudioRun(input, plan, k, dolby), separate);
+            File.ReadAllBytes(Path.Combine(audio, "init.mp4")).Should().Equal(File.ReadAllBytes(Path.Combine(separate, "init.mp4")), $"audio init from {k}");
+            for (var n = k; n < plan.Count; n++)
+            {
+                File.ReadAllBytes(Path.Combine(video, $"{n}.m4s")).Should().Equal(File.ReadAllBytes(Path.Combine(copy, $"{n}.m4s")), $"video {n} from {k}");
+                File.ReadAllBytes(Path.Combine(audio, $"{n}.m4s")).Should().Equal(File.ReadAllBytes(Path.Combine(separate, $"{n}.m4s")), $"audio {n} from {k}");
+            }
+            // In step: each segment's audio begins within one Dolby frame (32 ms) of its video.
+            var videoTrack = Fmp4InitParser.Parse(File.ReadAllBytes(Path.Combine(video, "init.mp4"))).Track;
+            var audioTrack = Fmp4InitParser.Parse(File.ReadAllBytes(Path.Combine(audio, "init.mp4"))).Track;
+            for (var n = k; n < plan.Count; n++)
+            {
+                var v = PlaybackTestMedia.Samples(Path.Combine(video, $"{n}.m4s"), videoTrack.Defaults)[0];
+                var a = PlaybackTestMedia.Samples(Path.Combine(audio, $"{n}.m4s"), audioTrack.Defaults)[0];
+                ((double)a.Pts / audioTrack.Timescale).Should().BeApproximately((double)v.Pts / videoTrack.Timescale, 0.033, $"segment {n} from {k}");
+            }
+        }
     }
 
     [FfmpegFact]

@@ -171,6 +171,7 @@ class PlayerViewModel(
     private var lastSeekAt = 0L
     /** Direct Play this TV failed to decode was dropped once (the session made again without it). */
     private var directPlayDropped = false
+    private var dolbyVisionDropped = false
     /** The title's own picture height (the Original's, or the Direct Play picture's), once known. */
     private var sourceHeight: Int? = null
     private var endDismissed = false
@@ -231,20 +232,21 @@ class PlayerViewModel(
                 if (lockTo(id)) pendingLock = null
             }
             qualityMenu()
-            // The carried audio track (switched after the create): the player's track of its language, nearest in channels.
+            // The session's audio track the player must switch to (carried after the create, or chosen by the server for
+            // Direct Play): the file's track at its place in Direct Play, else the player's track of its language nearest in
+            // channels (AudioTrackMatch).
             pendingAudio?.let { wanted ->
-                val language = languageOf(wanted.language)
-                val choices = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.flatMap { group -> (0 until group.length).map { group to it } }
-                    .filter { (group, index) -> group.getTrackFormat(index).language == language }
-                val best = choices.minByOrNull { (group, index) -> kotlin.math.abs(group.getTrackFormat(index).channelCount - wanted.channels) }
-                if (best != null) {
-                    pendingAudio = null
-                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                        .setOverrideForType(TrackSelectionOverride(best.first.mediaTrackGroup, best.second))
-                        .build()
-                } else if (choices.isEmpty() && tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }) {
-                    pendingAudio = null
-                }
+                val all = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.flatMap { group -> (0 until group.length).map { group to it } }
+                if (all.isEmpty()) return@let
+                pendingAudio = null
+                val listed = listedAudio()
+                val candidates = all.map { (group, index) -> candidateOf(group.getTrackFormat(index)) }
+                val at = com.snacks.player.tv.playback.AudioTrackMatch.pick(listed, wanted.index, candidates, directPlay = session?.method == "directPlay") ?: return@let
+                val (group, index) = all[at]
+                if (group.isTrackSelected(index)) return@let
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
+                    .build()
             }
             // The file's own subtitle tracks are known now (Direct Play): the chosen one may come from the file.
             if (tracks.groups.isNotEmpty() && !tracksKnown) {
@@ -322,7 +324,9 @@ class PlayerViewModel(
 
     private suspend fun start() {
         try {
-            val profile = withContext(Dispatchers.Default) { DeviceProfileBuilder.build(CapabilityProbe.capabilities(app)) }
+            val profile = withContext(Dispatchers.Default) {
+                DeviceProfileBuilder.build(CapabilityProbe.capabilities(app), CapabilityProbe.passthroughAudio(app))
+            }
             // Debug builds log the device profile (codecs and limits only: nothing secret) to check what the TV reports.
             if (BuildConfig.DEBUG) Log.i("SnacksProfile", SnacksJson.encodeToString(DeviceProfileWire.serializer(), profile))
             val preferences = runCatching { graph.media.preferences() }.getOrNull()
@@ -370,7 +374,10 @@ class PlayerViewModel(
             } else {
                 null
             }
+            // A track the create named (a carried choice): in Direct Play the player reads the file's own tracks and plays it
+            // only once told which, by its place in the file (AudioTrackMatch). Without one, the player keeps its own choice.
             pendingAudio = switches?.audioIndex?.let { index -> created.audioTracks.firstOrNull { it.index == index } }
+                ?: body.audioIndex?.takeIf { created.method == "directPlay" }?.let { index -> created.audioTracks.firstOrNull { it.index == index } }
             if (stopped) {
                 graph.appScope.launch { runCatching { graph.media.endSession(created.sessionId, null) } }
                 return
@@ -800,6 +807,14 @@ class PlayerViewModel(
         return byPlayer ?: tracks.firstOrNull { it.selected } ?: tracks.firstOrNull()
     }
 
+    /** The session's audio tracks as AudioTrackMatch reads them (languages as the player writes them). */
+    private fun listedAudio(): List<com.snacks.player.tv.playback.AudioTrackMatch.Listed> =
+        session?.audioTracks.orEmpty().map { com.snacks.player.tv.playback.AudioTrackMatch.Listed(it.index, languageOf(it.language), it.channels, it.codec.ifBlank { null }) }
+
+    /** A player audio track as AudioTrackMatch reads it. */
+    private fun candidateOf(format: androidx.media3.common.Format): com.snacks.player.tv.playback.AudioTrackMatch.Candidate =
+        com.snacks.player.tv.playback.AudioTrackMatch.Candidate(format.language, format.channelCount, com.snacks.player.tv.playback.AudioTrackMatch.codecOf(format.sampleMimeType))
+
     /** A server language code as the player writes it ("spa" → "es"). */
     @OptIn(UnstableApi::class)
     private fun languageOf(code: String?): String? = code?.takeIf { it.isNotBlank() && it != "und" }?.let(androidx.media3.common.util.Util::normalizeLanguageCode)
@@ -818,12 +833,14 @@ class PlayerViewModel(
             .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, track))
             .build()
         // The viewer's choice, carried to the next title: described as the server lists it (its language as the server
-        // writes it, its channels and codec).
+        // writes it, its channels and codec) — the server's track at the chosen one's place in Direct Play (AudioTrackMatch).
         val chosen = group.getTrackFormat(track)
-        val listed = session?.audioTracks.orEmpty().let { tracks ->
-            tracks.firstOrNull { languageOf(it.language) == chosen.language && (chosen.channelCount <= 0 || it.channels == chosen.channelCount) }
-                ?: tracks.firstOrNull { languageOf(it.language) == chosen.language }
-        }
+        val all = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.flatMap { g -> (0 until g.length).map { g to it } }
+        val position = all.indexOfFirst { (g, i) -> g.mediaTrackGroup == group.mediaTrackGroup && i == track }
+        val match = com.snacks.player.tv.playback.AudioTrackMatch.listedFor(
+            listedAudio(), all.map { (g, i) -> candidateOf(g.getTrackFormat(i)) }, position, directPlay = session?.method == "directPlay",
+        )
+        val listed = match?.let { m -> session?.audioTracks.orEmpty().firstOrNull { it.index == m.index } }
         val audio = com.snacks.player.tv.playback.TrackCarry.describeAudio(listed?.language ?: chosen.language, listed?.channels ?: chosen.channelCount, listed?.codec ?: chosen.codecs)
         carry = (carry ?: com.snacks.player.tv.playback.TrackCarry.Choice(null, null)).copy(audio = audio)
     }
@@ -1171,11 +1188,13 @@ class PlayerViewModel(
 
     /**
      * Direct Play this TV turned out not to decode (device-profile.js): a new session of the same title at the same point
-     * with Direct Play off, so the server streams a version it can play. Once per title.
+     * with Direct Play off, so the server streams a version it can play. Once per title. [withoutDolbyVision]: the Dolby
+     * Vision decoder was what failed, so the profile names no Dolby Vision profile either (the base layer comes instead).
      */
-    private fun dropDirectPlay() {
+    private fun dropDirectPlay(withoutDolbyVision: Boolean = false) {
         val request = lastRequest ?: return
         directPlayDropped = true
+        if (withoutDolbyVision) dolbyVisionDropped = true
         recovering = true
         val position = snapshot().positionSeconds
         val resume = player.playWhenReady
@@ -1184,7 +1203,10 @@ class PlayerViewModel(
         refresh()
         val body = requestLike(
             request,
-            profile = request.profile.copy(directPlay = com.snacks.player.tv.api.DirectPlayWire(emptyList(), emptyList(), emptyList())),
+            profile = request.profile.copy(
+                directPlay = com.snacks.player.tv.api.DirectPlayWire(emptyList(), emptyList(), emptyList()),
+                dolbyVision = if (dolbyVisionDropped) emptyList() else request.profile.dolbyVision,
+            ),
             startSeconds = ProgressRules.round(position),
             // (A picture track shown from the file: burned in by the new, repackaged stream.)
             subtitleId = session?.subtitleTracks?.firstOrNull { it.id == subtitleId && it.imageBased && fromFile(session, it.id) }?.id ?: request.subtitleId,
@@ -1244,9 +1266,17 @@ class PlayerViewModel(
 
     private fun failed(error: PlaybackException) {
         if (recovering || stopped) return
-        // A file this TV can't decode after all: once, the same title again with Direct Play off.
+        // A file this TV can't decode after all: once, the same title again with Direct Play off — and without Dolby Vision
+        // when its decoder was what failed, here or on a stream that kept it.
+        val dolbyVisionFailed = !dolbyVisionDropped && DirectPlayFallback.isDolbyVisionFailure(
+            error.errorCode, (error as? androidx.media3.exoplayer.ExoPlaybackException)?.rendererFormat?.sampleMimeType,
+        )
         if (session?.method == "directPlay" && !directPlayDropped && DirectPlayFallback.isDecodeFailure(error.errorCode)) {
-            dropDirectPlay()
+            dropDirectPlay(withoutDolbyVision = dolbyVisionFailed)
+            return
+        }
+        if (dolbyVisionFailed) {
+            dropDirectPlay(withoutDolbyVision = true)
             return
         }
         val causes = generateSequence(error.cause) { it.cause }.toList()

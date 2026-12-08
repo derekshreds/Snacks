@@ -177,6 +177,14 @@ function startBackend(port) {
         // Tells the backend it runs inside the desktop app, which updates itself (Docker and Unraid installs do not).
         SNACKS_INSTALL_KIND:    "desktop",
     });
+    // The Mac FFmpeg's Vulkan driver (MoltenVK) ships beside it with its own manifest (bundle-ffmpeg-mac.sh): the Vulkan
+    // loader finds it only through VK_DRIVER_FILES (VK_ICD_FILENAMES for older loaders). libplacebo, the Dolby-Vision-aware
+    // tone mapper, runs on it. A driver list the environment already names is kept.
+    const moltenVk = path.join(path.dirname(env.FFMPEG_PATH), "vulkan", "icd.d", "MoltenVK_icd.json");
+    if (process.platform === "darwin" && !process.env.VK_DRIVER_FILES && !process.env.VK_ICD_FILENAMES && fs.existsSync(moltenVk)) {
+        env.VK_DRIVER_FILES  = moltenVk;
+        env.VK_ICD_FILENAMES = moltenVk;
+    }
 
     backendProcess = spawn(exe, ["--urls", `http://0.0.0.0:${port}`], {
         env,

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using Snacks.MediaServer.Playback.Keyframes;
 using Snacks.MediaServer.Playback.Planning;
+using Snacks.MediaServer.Playback.Timeline;
 
 namespace Snacks.MediaServer.Playback.Ffmpeg;
 
@@ -22,8 +23,14 @@ public sealed record VideoCopySpec
     /// <summary> Strip Dolby Vision RPUs (<c>-bsf:v dovi_rpu=strip=1</c>) so P7/P8 base layers play as HDR10/HLG. </summary>
     public bool StripDolbyVisionRpu { get; init; }
 
+    /// <summary>
+    ///     Keep Dolby Vision for a device that shows it: the RPUs stay in the stream and the init carries the source's
+    ///     <c>dvcC</c>/<c>dvvC</c> record, which ffmpeg's MP4 muxer writes only under <c>-strict unofficial</c>.
+    /// </summary>
+    public bool KeepDolbyVision { get; init; }
+
     /// <summary> Canonical text of everything that changes the bytes of this variant's segments. </summary>
-    public string Canonical => $"copy|hvc1={(TagHvc1 ? 1 : 0)}|dvstrip={(StripDolbyVisionRpu ? 1 : 0)}";
+    public string Canonical => $"copy|hvc1={(TagHvc1 ? 1 : 0)}|dvstrip={(StripDolbyVisionRpu ? 1 : 0)}" + (KeepDolbyVision ? "|dvkeep=1" : "");
 }
 
 /// <summary> Encoders a playback rung may use (each validated for playback; <c>hevc_videotoolbox</c> for Main SDR). </summary>
@@ -543,7 +550,7 @@ public sealed record VideoTranscodeSpec
 /// <summary> How an audio rendition is produced. </summary>
 public enum AudioRenditionMode
 {
-    /// <summary> AAC-LC source copied. </summary>
+    /// <summary> The source track copied: AAC-LC, or AC-3 / E-AC-3 for a device whose exact codec lists name them. </summary>
     Copy,
 
     /// <summary> Decoded and encoded to AAC-LC on the global 1024-sample grid. </summary>
@@ -565,9 +572,15 @@ public sealed record AudioRenditionSpec
     /// <summary> AAC bitrate in bits per second (160k stereo). </summary>
     public int Bitrate { get; init; } = 160_000;
 
+    /// <summary>
+    ///     Samples per frame of the rendition's codec, the grid the splitter snaps its frames to: 1024 for AAC, 1536 for a
+    ///     copied AC-3 or E-AC-3 track (one ISO BMFF sample of either is 6 blocks of 256).
+    /// </summary>
+    public int FrameSamples { get; init; } = PlaybackTimeline.AacFrameSamples;
+
     /// <summary> Canonical text of everything that changes the bytes of this rendition's segments. </summary>
     public string Canonical => Mode == AudioRenditionMode.Copy
-        ? string.Create(CultureInfo.InvariantCulture, $"a{StreamIndex}|copy")
+        ? string.Create(CultureInfo.InvariantCulture, $"a{StreamIndex}|copy") + (FrameSamples == PlaybackTimeline.AacFrameSamples ? "" : "|f" + FrameSamples.ToString(CultureInfo.InvariantCulture))
         : string.Create(CultureInfo.InvariantCulture, $"a{StreamIndex}|aac|{Channels}ch|{Bitrate}|48000");
 }
 

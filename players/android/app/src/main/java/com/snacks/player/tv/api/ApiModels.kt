@@ -484,6 +484,10 @@ data class DeviceProfileWire(
     val maxHeight: Int,
     val maxAudioChannels: Int,
     val audioTrackSwitching: Boolean,
+    /** Dolby Vision profiles the TV decodes and shows as Dolby Vision (the server then sends them with their Dolby Vision). */
+    val dolbyVision: List<Int> = emptyList(),
+    /** The codec lists are the TV's real decoders and passthrough outputs, so the server believes them (Dolby, DTS audio). */
+    val exactCodecs: Boolean = false,
 )
 
 @Serializable

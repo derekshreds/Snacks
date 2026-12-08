@@ -3,8 +3,11 @@
 #
 # Homebrew's ffmpeg@8 bottle is built without libzimg and libvorbis, so the Mac app could
 # not tone-map HDR to SDR (the zscale filter) or encode Ogg Vorbis music — both of which the
-# Docker (jellyfin-ffmpeg) and Windows (gyan.dev "full") builds support. This builds the same
-# FFmpeg release with Homebrew's exact ffmpeg@8 configure flags plus those two libraries,
+# Docker (jellyfin-ffmpeg) and Windows (gyan.dev "full") builds support. Nor has it libplacebo,
+# the only tone mapper that applies Dolby Vision metadata, so Dolby Vision profile 5 (no HDR10
+# base layer) could not be converted for a device without Dolby Vision; it runs on Vulkan, here
+# MoltenVK over Metal, bundled beside FFmpeg. This builds the same
+# FFmpeg release with Homebrew's exact ffmpeg@8 configure flags plus those libraries,
 # against the same Homebrew dependency libraries, then hands the result to
 # bundle-ffmpeg-mac.sh so the app stays self-contained.
 #
@@ -39,7 +42,9 @@ fi
 
 # ffmpeg@8's dependencies (minus sdl2-compat, which only ffplay needs) plus zimg and libvorbis.
 echo "[1/4] Installing build dependencies..."
-brew install pkgconf dav1d lame libvmaf libvpx openssl@4 opus svt-av1 x264 x265 zimg libvorbis
+# libplacebo (+ its Vulkan loader and shaderc) and MoltenVK: the Dolby-Vision-aware tone mapper, on Vulkan over Metal.
+brew install pkgconf dav1d lame libvmaf libvpx openssl@4 opus svt-av1 x264 x265 zimg libvorbis \
+    libplacebo vulkan-loader vulkan-headers shaderc molten-vk
 
 echo "[2/4] Fetching FFmpeg $FFMPEG_VERSION..."
 mkdir -p "$WORK"
@@ -98,7 +103,10 @@ BREW_PREFIX="$(brew --prefix)"
         --enable-audiotoolbox \
         --enable-neon \
         --enable-libzimg \
-        --enable-libvorbis
+        --enable-libvorbis \
+        --enable-vulkan \
+        --enable-libplacebo \
+        --enable-libshaderc
     make -j"$(sysctl -n hw.ncpu)"
     make install
 )
@@ -118,4 +126,8 @@ FILTERS="$("$STAGE/ffmpeg" -hide_banner -filters 2>/dev/null || true)"
 ENCODERS="$("$STAGE/ffmpeg" -hide_banner -encoders 2>/dev/null || true)"
 grep -q ' zscale ' <<<"$FILTERS" || { echo "zscale missing from the build" >&2; exit 1; }
 grep -q ' libvorbis ' <<<"$ENCODERS" || { echo "libvorbis missing from the build" >&2; exit 1; }
-echo "Staged FFmpeg $FFMPEG_VERSION with zscale and libvorbis in electron-app/ffmpeg."
+grep -q ' libplacebo ' <<<"$FILTERS" || { echo "libplacebo missing from the build" >&2; exit 1; }
+PLACEBO="$("$STAGE/ffmpeg" -hide_banner -h filter=libplacebo 2>/dev/null || true)"
+grep -q 'apply_dolbyvision' <<<"$PLACEBO" || { echo "libplacebo cannot apply Dolby Vision in this build" >&2; exit 1; }
+[[ -f "$STAGE/vulkan/icd.d/MoltenVK_icd.json" ]] || { echo "MoltenVK was not bundled" >&2; exit 1; }
+echo "Staged FFmpeg $FFMPEG_VERSION with zscale, libvorbis and libplacebo (Vulkan on MoltenVK) in electron-app/ffmpeg."

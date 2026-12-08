@@ -64,8 +64,13 @@ public sealed record PlannedAudio(AudioRenditionSpec Spec, string SourceCodec, i
     /// <summary> ffprobe stream index (the contract's <c>audioTracks[].index</c>). </summary>
     public int StreamIndex => Spec.StreamIndex;
 
-    /// <summary> Codec string of the rendition (<c>mp4a.40.2</c> for AAC-LC copy and encode). </summary>
-    public string Codec => "mp4a.40.2";
+    /// <summary> Codec string of the rendition: <c>mp4a.40.2</c> for AAC-LC copy and encode, <c>ac-3</c> / <c>ec-3</c> for a copied Dolby track. </summary>
+    public string Codec => Spec.Mode == AudioRenditionMode.Copy ? PlaybackDecider.Normalize(SourceCodec) switch
+    {
+        "ac3"  => "ac-3",
+        "eac3" => "ec-3",
+        _      => "mp4a.40.2",
+    } : "mp4a.40.2";
 
     /// <summary> Channels as served. </summary>
     public int Channels => Spec.Mode == AudioRenditionMode.Copy ? SourceChannels : Spec.Channels;
@@ -141,8 +146,10 @@ public sealed record PlaybackDecision
 ///               <c>directPlay.containers</c>; HLS always remuxes into fMP4.</item>
 ///         <item>AC-3, E-AC-3, DTS and TrueHD "direct play" silently (no sound) and ALAC fails: they are never
 ///               direct-played whatever the client claims; HLS sessions get AAC renditions.</item>
-///         <item>Dolby Vision codec strings are unsupported: DV is never direct-played; profiles 8.1/7 stream as HEVC
-///               HDR10 (<c>hvc1</c>, RPU stripped), 8.4 as HLG, 5 is unplayable without a DV-aware tone mapper.</item>
+///         <item>Dolby Vision codec strings are unsupported: DV is direct-played only to a device that lists the file's
+///               profile in <c>profile.dolbyVision</c> (its own DV decoder and display), and copied with DV kept to it
+///               (<c>dvh1</c> CODECS, the Original alone); elsewhere profiles 8.1/7 stream as HEVC HDR10 (<c>hvc1</c>, RPU
+///               stripped), 8.4 as HLG, and 5 is unplayable without a DV-aware tone mapper.</item>
 ///         <item><c>audioTracks</c> needs the AudioVideoTracks feature: a non-default audio track Direct Plays only with
 ///               <c>audioTrackSwitching</c>.</item>
 ///     </list>
@@ -160,7 +167,10 @@ public static class PlaybackDecider
     /// <summary> Variant id of the copied original. </summary>
     public const string OriginalVariantId = "orig";
 
-    /// <summary> Audio codecs never direct-played (silent or failing on Electron 43.8.3). </summary>
+    /// <summary>
+    ///     Audio codecs never direct-played on a browser-shaped profile (silent or failing on Electron 43.8.3, whatever its
+    ///     <c>canPlayType</c> says). A profile with <see cref="DeviceProfile.ExactCodecs"/> lists its real decoders and is believed.
+    /// </summary>
     public static IReadOnlySet<string> NeverDirectPlayAudio { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
         "ac3", "eac3", "dts", "truehd", "mlp", "alac",
@@ -177,24 +187,102 @@ public static class PlaybackDecider
         ArgumentNullException.ThrowIfNull(profile);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(capabilities);
+        var decision = DecideOnce(source, profile, options, capabilities);
+        return decision.Playable ? decision : Fallback(decision, source, profile, options, capabilities);
+    }
+
+    /// <summary>
+    ///     <c>transcode.reason</c> prefix of a session the server sends with a tool missing rather than refuse: the picture
+    ///     may not be what the device expects (HDR on an SDR display looks flat), but it plays.
+    /// </summary>
+    public const string FallbackReason = "sent as it is: ";
+
+    /// <summary> Whether <paramref name="decision"/> is a last resort (<see cref="Fallback"/>), not something the rules found playable. </summary>
+    /// <param name="decision"> A decision. </param>
+    public static bool IsFallback(PlaybackDecision decision)
+        => decision?.Reason?.StartsWith(FallbackReason, StringComparison.Ordinal) == true;
+
+    /// <summary>
+    ///     What is sent when the rules found nothing that converts the file for the device: something the device may still
+    ///     play, never a refusal while one is left.
+    ///     <list type="bullet">
+    ///         <item>HDR that needed a tone mapper or an encoder this server lacks: the HDR picture itself (copied or
+    ///               direct-played, the audio converted as usual), decided as if the display took HDR — it looks flat on an
+    ///               SDR display, but it plays;</item>
+    ///         <item>else the file itself (Direct Play), to a device that direct-plays at all (a profile listing containers),
+    ///               unless Direct Play already failed on it or an image subtitle must be burned in.</item>
+    ///     </list>
+    ///     Dolby Vision profile 5 to a device without Dolby Vision has none: its base layer is IPT, whose colours only a
+    ///     Dolby-Vision-aware mapper gets right.
+    /// </summary>
+    private static PlaybackDecision Fallback(PlaybackDecision refused, PlaybackSource source, DeviceProfile profile, PlaybackOptions options, PlaybackCapabilities capabilities)
+    {
+        var reason = refused.UnplayableReason;
+        // Profile 5 to a device that shows it as Dolby Vision, which only a transcode refused (a lower quality, a bitrate cap, a
+        // burned-in subtitle: its frames need the Dolby-Vision-aware mapper): the Original with its Dolby Vision, over the
+        // quality or cap; without the subtitle, which the players turn off on subtitle_burnin_unavailable and play on.
+        if (reason == UnplayableReasons.DolbyVisionProfile5 && source.DolbyVisionProfile is { } dvProfile && profile.DolbyVisionProfiles.Contains(dvProfile))
+        {
+            if (options.BurnIn != null) return PlaybackDecision.Unplayable(UnplayableReasons.SubtitleBurnInUnavailable);
+            var original = DecideOnce(source, profile, options with { Quality = "auto", MaxBitrate = null }, capabilities);
+            if (original.Playable)
+                return original with { Reason = FallbackReason + "this server can't make Dolby Vision profile 5 smaller, so the Original is sent" };
+        }
+        if (reason is UnplayableReasons.DolbyVisionProfile5 or UnplayableReasons.SubtitleBurnInUnavailable) return refused;
+        if (reason is UnplayableReasons.HdrToneMapUnavailable or UnplayableReasons.TranscodeUnavailable && RangeOf(source) is var range && range != VideoRange.Sdr)
+        {
+            var name = range == VideoRange.Hlg ? "hlg" : "hdr10";
+            var hdrDisplay = profile with { Hdr = new HashSet<string>(profile.Hdr.Append(name), StringComparer.Ordinal) };
+            var asHdr = DecideOnce(source, hdrDisplay, options, capabilities);
+            if (asHdr.Playable)
+                return asHdr with
+                {
+                    Reason = FallbackReason + (reason == UnplayableReasons.TranscodeUnavailable ? "this server has no H.264 encoder" : "no tone mapper on this server")
+                             + (profile.Hdr.Contains(name) ? "" : ", so HDR is sent to an SDR display"),
+                };
+        }
+        if (options.AllowDirectPlay && options.BurnIn == null && profile.DirectPlayContainers.Count > 0)
+            return new PlaybackDecision
+            {
+                Method             = PlaybackMethod.DirectPlay,
+                Reason             = FallbackReason + reason switch
+                {
+                    UnplayableReasons.TranscodeUnavailable  => "this server has no H.264 encoder",
+                    UnplayableReasons.NoVideo               => "the file's video could not be read",
+                    UnplayableReasons.HdrToneMapUnavailable => "no tone mapper on this server",
+                    _                                       => reason,
+                },
+                SelectedAudioIndex = SelectAudio(source, options.AudioStreamIndex)?.Index,
+            };
+        return refused;
+    }
+
+    private static PlaybackDecision DecideOnce(PlaybackSource source, DeviceProfile profile, PlaybackOptions options, PlaybackCapabilities capabilities)
+    {
         if (string.IsNullOrEmpty(source.VideoCodec) || source.Width is not > 0 || source.Height is not > 0)
             return PlaybackDecision.Unplayable(UnplayableReasons.NoVideo);
 
-        // Dolby Vision: what the base layer presents as, or unplayable. "Profile 5" stands for every Dolby Vision stream without
-        // a backward-compatible base layer (profile 10.0, the AV1 analogue, would otherwise play as SDR IPT): it needs the
-        // Dolby-Vision-aware mapper.
+        // Dolby Vision: kept for a device that decodes and shows the file's profile (profile.dolbyVision), else what the base
+        // layer presents as, or unplayable. "Profile 5" stands for every Dolby Vision stream without a backward-compatible
+        // base layer (profile 10.0, the AV1 analogue, would otherwise play as SDR IPT): any decoded frame of it needs the
+        // Dolby-Vision-aware mapper, so only a device that shows it as Dolby Vision gets it without one.
         var dv = source.Hdr == HdrFormat.DolbyVision;
-        var dvProfile5 = dv && HasNoCompatibleBaseLayer(source);
+        var dvNative = dv && source.DolbyVisionProfile is { } dvProfile && profile.DolbyVisionProfiles.Contains(dvProfile);
+        var noCompatibleBase = dv && HasNoCompatibleBaseLayer(source);
+        var dvProfile5 = noCompatibleBase && !dvNative;
         if (dvProfile5 && !capabilities.DolbyVisionToneMapper)
             return PlaybackDecision.Unplayable(UnplayableReasons.DolbyVisionProfile5);
         var range = RangeOf(source);
-        var hdrName = range switch
+        // What the base layer presents as (a transcode encodes that, never Dolby Vision), and what the Original is shown as.
+        var baseHdrName = range switch
         {
             VideoRange.Pq  => source.Hdr == HdrFormat.Hdr10Plus ? "hdr10plus" : "hdr10",
             VideoRange.Hlg => "hlg",
             _              => null,
         };
-        var displaysHdr = hdrName == null || profile.Hdr.Contains(hdrName) || (hdrName == "hdr10plus" && profile.Hdr.Contains("hdr10"));
+        var hdrName = dvNative ? "dolbyvision" : baseHdrName;
+        var displaysBaseHdr = baseHdrName == null || profile.Hdr.Contains(baseHdrName) || (baseHdrName == "hdr10plus" && profile.Hdr.Contains("hdr10"));
+        var displaysHdr = dvNative || displaysBaseHdr;
 
         var audio    = SelectAudio(source, options.AudioStreamIndex);
         var codec    = Normalize(source.VideoCodec);
@@ -212,7 +300,7 @@ public static class PlaybackDecider
         var tooLarge = source.DisplayWidth > profile.MaxWidth || source.DisplayHeight > profile.MaxHeight;
 
         // 1. Direct Play.
-        var directBlock = DirectPlayBlocker(source, profile, options, audio, codec, dv, displaysHdr, wantsLower, capped, tooLarge);
+        var directBlock = DirectPlayBlocker(source, profile, options, audio, codec, dv && !dvNative, displaysHdr, wantsLower, capped, tooLarge);
         if (directBlock == null)
             return new PlaybackDecision { Method = PlaybackMethod.DirectPlay, SelectedAudioIndex = audio?.Index };
 
@@ -225,7 +313,7 @@ public static class PlaybackDecider
         {
             // The dovi_rpu bitstream filter takes HEVC and AV1 only (ffmpeg refuses it on a profile 9 H.264 base layer, whose
             // copy would never be produced); an H.264 base layer is copied as is (its RPU NAL units are ignored).
-            var copy = new VideoCopySpec { TagHvc1 = codec == "hevc", StripDolbyVisionRpu = dv && codec is "hevc" or "av1" };
+            var copy = new VideoCopySpec { TagHvc1 = codec == "hevc", StripDolbyVisionRpu = dv && !dvNative && codec is "hevc" or "av1", KeepDolbyVision = dvNative };
             // The Original's bitrate is the copied video's measured average when the plan is known (not the file's, which counts
             // every audio track — session variants[].bitrate and admission's upload reservation read it).
             var original = new PlannedVariant(OriginalVariantId, "Original · " + ResolutionLabel(source.DisplayWidth!.Value, source.DisplayHeight!.Value) + HdrLabel(hdrName),
@@ -236,7 +324,10 @@ public static class PlaybackDecider
             // an SDR Original, and HDR rungs (HEVC Main10, the source's PQ or HLG kept) join an HDR Original, when this host's
             // HEVC encoder passed the HDR self-test and the client's MSE plays HEVC — the session can then step down on a slow
             // link without leaving HDR.
-            var ladderRange = range == VideoRange.Sdr ? VideoRange.Sdr
+            // A kept Dolby Vision Original stands alone: a rung would be the base layer only (HDR10, or for profile 5 colours
+            // that only a Dolby-Vision-aware mapper gets right), and a player stepping to it would leave Dolby Vision.
+            var ladderRange = dvNative ? (VideoRange?)null
+                            : range == VideoRange.Sdr ? VideoRange.Sdr
                             : TranscodeRungPlanner.MakesHdrRungs(capabilities, profile) ? range
                             : (VideoRange?)null;
             if (ladderRange is { } rungRange)
@@ -297,7 +388,7 @@ public static class PlaybackDecider
         // base), or an image subtitle is burned in (the overlay is composed on the tone-mapped SDR frames, the path validated for
         // burn-in), so a cap that refuses the copy does not turn an HDR session into a tone-mapped ladder. A picked quality below
         // the source keeps the SDR ladder (a numeric quality is a client-side level lock on an HLS session).
-        if (options.MaxBitrate != null && !wantsLower && range != VideoRange.Sdr && displaysHdr && !dvProfile5 && !burnIn
+        if (options.MaxBitrate != null && !wantsLower && range != VideoRange.Sdr && displaysBaseHdr && !noCompatibleBase && !burnIn
             && TranscodeRungPlanner.MakesHdrRungs(capabilities, profile))
         {
             var hdrLadder = TranscodeRungPlanner.Boxed(source, profile, options, capabilities, ToneMapper.None, AudioBits(renditions), hdr: range)
@@ -315,10 +406,10 @@ public static class PlaybackDecider
         }
         var mapper = ToneMapper.None;
         var ladderCapabilities = capabilities;
-        if (range != VideoRange.Sdr || dvProfile5)
+        if (range != VideoRange.Sdr || noCompatibleBase)
         {
-            if (ChooseToneMapper(source, capabilities, burnIn, dvProfile5) is not { } chosen)
-                return PlaybackDecision.Unplayable(dvProfile5 ? UnplayableReasons.DolbyVisionProfile5 : UnplayableReasons.HdrToneMapUnavailable);
+            if (ChooseToneMapper(source, capabilities, burnIn, noCompatibleBase) is not { } chosen)
+                return PlaybackDecision.Unplayable(noCompatibleBase ? UnplayableReasons.DolbyVisionProfile5 : UnplayableReasons.HdrToneMapUnavailable);
             mapper = chosen.Mapper;
             // A hardware HEVC encoder takes the 1080 class only when the mapper's frames reach it in a validated way.
             if (!chosen.HevcServed) ladderCapabilities = capabilities with { HevcEncoder = null };
@@ -386,22 +477,35 @@ public static class PlaybackDecider
         ArgumentNullException.ThrowIfNull(capabilities);
         if (capabilities.H264Encoder is not { } h264) return null;
         var usable = capabilities.UsableToneMappers;
-        var codec = Normalize(source.VideoCodec);
-        foreach (var mapper in ToneMappers.Preference)
+        // Profile 5 takes a mapper that applies Dolby Vision (a libplacebo flagged by the capabilities, or one whose filter
+        // has the option), one kept for profile 5 only (libplacebo) last; ordinary HDR never takes one kept for profile 5.
+        bool AppliesDolbyVision(ToneMapperSupport s) => s.DolbyVision || (s.Mapper == ToneMapper.Libplacebo && capabilities.DolbyVisionToneMapper);
+        if (dolbyVisionProfile5)
+            return Choose(s => AppliesDolbyVision(s) && !s.DolbyVisionOnly) ?? Choose(s => AppliesDolbyVision(s));
+        return Choose(s => !s.DolbyVisionOnly);
+
+        (ToneMapper Mapper, bool HevcServed)? Choose(Func<ToneMapperSupport, bool> allowed)
         {
-            var support = usable.FirstOrDefault(m => m.Mapper == mapper);
-            if (support == null) continue;
-            if (dolbyVisionProfile5 && !(mapper == ToneMapper.Libplacebo && capabilities.DolbyVisionToneMapper)) continue;
-            if (mapper == ToneMapper.VideoToolbox && !(codec == "hevc" && IsChroma420(source.PixelFormat))) continue;
+            foreach (var mapper in ToneMappers.Preference)
+            {
+                if (usable.FirstOrDefault(m => m.Mapper == mapper) is not { } support || !allowed(support)) continue;
+                if (Serving(mapper, support) is { } chosen) return chosen;
+            }
+            return null;
+        }
+
+        (ToneMapper Mapper, bool HevcServed)? Serving(ToneMapper mapper, ToneMapperSupport support)
+        {
+            var codec = Normalize(source.VideoCodec);
+            if (mapper == ToneMapper.VideoToolbox && !(codec == "hevc" && IsChroma420(source.PixelFormat))) return null;
             // VideoToolbox frames are never autorotated (a rotated source comes out squashed) nor deinterlaced (bwdif takes
             // software frames), so such sources take the next mapper; an HLG source takes only a mapper the HLG pattern
             // validated (scale_vt maps 75 % HLG to luma ≈ 150: dark and desaturated).
-            if (mapper == ToneMapper.VideoToolbox && (source.Rotation != 0 || source.Interlaced)) continue;
-            if (RangeOf(source) == VideoRange.Hlg && !support.Hlg) continue;
-            if (!support.Serves(h264, burnIn)) continue;
+            if (mapper == ToneMapper.VideoToolbox && (source.Rotation != 0 || source.Interlaced)) return null;
+            if (RangeOf(source) == VideoRange.Hlg && !support.Hlg) return null;
+            if (!support.Serves(h264, burnIn)) return null;
             return (mapper, capabilities.HevcEncoder is { } hevc && support.Serves(hevc, burnIn));
         }
-        return null;
     }
 
     /// <summary>
@@ -461,7 +565,8 @@ public static class PlaybackDecider
         if (audio != null)
         {
             var audioCodec = Normalize(audio.Codec);
-            if (NeverDirectPlayAudio.Contains(audioCodec) || !profile.DirectPlayAudioCodecs.Contains(audioCodec)) return $"audio codec {audioCodec} not supported";
+            if ((!profile.ExactCodecs && NeverDirectPlayAudio.Contains(audioCodec)) || !profile.DirectPlayAudioCodecs.Contains(audioCodec))
+                return $"audio codec {audioCodec} not supported";
             if (!IsDefaultTrack(source, audio) && !profile.AudioTrackSwitching) return "audio track switching not supported";
         }
         return null;
@@ -533,7 +638,8 @@ public static class PlaybackDecider
     }
 
     /// <summary>
-    ///     Every audio stream as an AAC rendition: AAC-LC copied (MSE takes it), anything else encoded. AAC is encoded too
+    ///     Every audio stream as a rendition: AAC-LC copied (MSE takes it), AC-3 / E-AC-3 copied for a device that plays them
+    ///     (<see cref="DeviceProfile.ExactCodecs"/> and its MSE list), anything else encoded to AAC. AAC is encoded too
     ///     <list type="bullet">
     ///         <item>from MPEG-TS, AVI and the other containers Chromium never plays directly: their audio often has gaps
     ///               (DVR signal loss) that a copy cannot fill, while <c>aresample=async=1</c> pads them;</item>
@@ -552,14 +658,26 @@ public static class PlaybackDecider
         {
             var codec = Normalize(stream.Codec);
             var copy = copyable && codec == "aac" && profile.MseAudioCodecs.Contains("aac") && IsAacLc(stream.Profile) && stream.Channels is > 0 and <= 8;
+            // AC-3 and E-AC-3 (Atmos too: its JOC rides in the E-AC-3 frames) copied for a device whose exact codec lists
+            // name them (its own decoder or passthrough), on their 1536-sample frame grid; a browser's MSE gets AAC.
+            var dolby = copyable && codec is "ac3" or "eac3" && profile.ExactCodecs && profile.MseAudioCodecs.Contains(codec) && stream.Channels is > 0 and <= 8;
             var surround = stream.Channels >= 6 && profile.MaxAudioChannels >= 6;
             var spec = copy
                 ? new AudioRenditionSpec { StreamIndex = stream.Index, Mode = AudioRenditionMode.Copy, Channels = stream.Channels, Bitrate = (int)Math.Min(int.MaxValue, stream.Bitrate ?? 160_000) }
+                : dolby
+                ? new AudioRenditionSpec
+                  {
+                      StreamIndex = stream.Index, Mode = AudioRenditionMode.Copy, Channels = stream.Channels, FrameSamples = DolbyFrameSamples,
+                      Bitrate = (int)Math.Min(int.MaxValue, stream.Bitrate ?? (codec == "eac3" ? 768_000 : 640_000)),
+                  }
                 : new AudioRenditionSpec { StreamIndex = stream.Index, Mode = AudioRenditionMode.Aac, Channels = surround ? 6 : 2, Bitrate = surround ? 384_000 : 160_000 };
             list.Add(new PlannedAudio(spec, codec, stream.Channels, stream.Language, stream.Title, selected != null && stream.Index == selected.Index));
         }
         return list;
     }
+
+    /// <summary> Samples per AC-3 / E-AC-3 frame as ISO BMFF stores them (6 blocks of 256). </summary>
+    public const int DolbyFrameSamples = 1536;
 
     private static long AudioBits(IReadOnlyList<PlannedAudio> audio)
         => audio.Where(a => a.Selected).Select(a => (long)a.Spec.Bitrate).DefaultIfEmpty(audio.Count == 0 ? 0 : 160_000).Max();
@@ -643,9 +761,10 @@ public static class PlaybackDecider
     private static string HdrLabel(string? hdr) => hdr switch
     {
         "hdr10"     => " HDR10",
-        "hdr10plus" => " HDR10+",
-        "hlg"       => " HLG",
-        _           => "",
+        "hdr10plus"   => " HDR10+",
+        "hlg"         => " HLG",
+        "dolbyvision" => " Dolby Vision",
+        _             => "",
     };
 
     /// <summary> Lower-case codec name with common aliases folded (<c>h265</c> → <c>hevc</c>, <c>avc</c> → <c>h264</c>). </summary>

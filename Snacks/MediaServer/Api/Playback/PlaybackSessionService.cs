@@ -381,12 +381,24 @@ public sealed partial class PlaybackSessionService
             source   = shorter;
             decision = PlaybackDecider.Decide(source, profile, options, env.Capabilities);
             if (!decision.Playable) return new Prepared(Unplayable(decision.UnplayableReason!));
+            if (decision.Method == PlaybackMethod.DirectPlay) return await AdmitAsync(new Prepared(decision, options, null, null));   // a fallback (PlaybackDecider.Fallback)
             cappedCopy = cappedCopy && decision.Method == PlaybackMethod.Transcode && decision.Reason == PlaybackDecider.CappedReason;
         }
         // A timeline longer than any plan — a duration neither the probe nor the index could check — is refused, never
         // planned (a million segments, 31 MB playlists).
         if (SegmentPlanner.TooLong(source.TimelineEnd, source.TimelineOrigin))
         {
+            // Never refused while the file itself is left to try: Direct Play has no plan to outgrow.
+            if (options.AllowDirectPlay && options.BurnIn == null && profile.DirectPlayContainers.Count > 0)
+            {
+                _logger.LogInformation("File {FileId}: its {Duration:0} s timeline is longer than any playback plan; sent as it is", file.Id, source.TimelineEnd);
+                var asItIs = new PlaybackDecision
+                {
+                    Method = PlaybackMethod.DirectPlay, Reason = PlaybackDecider.FallbackReason + "its duration is longer than any stream plan",
+                    SelectedAudioIndex = decision.SelectedAudioIndex,
+                };
+                return await AdmitAsync(new Prepared(asItIs, options, null, null));
+            }
             _logger.LogInformation("File {FileId}: its {Duration:0} s timeline is longer than any playback plan; refused", file.Id, source.TimelineEnd);
             return new Prepared(Unplayable(UnplayableReasons.DurationUnsupported));
         }
@@ -396,6 +408,7 @@ public sealed partial class PlaybackSessionService
             source   = measuredAudio;
             decision = PlaybackDecider.Decide(source, profile, options, env.Capabilities);
             if (!decision.Playable) return new Prepared(Unplayable(decision.UnplayableReason!));
+            if (decision.Method == PlaybackMethod.DirectPlay) return await AdmitAsync(new Prepared(decision, options, null, null));   // a fallback (PlaybackDecider.Fallback)
             cappedCopy = cappedCopy && decision.Method == PlaybackMethod.Transcode && decision.Reason == PlaybackDecider.CappedReason;
         }
         if (index != null && cappedCopy)
@@ -417,6 +430,7 @@ public sealed partial class PlaybackSessionService
             options  = options with { CopyRefusal = _keyframes.ScanFailedLately(keyframeSource.Version) ? CopyRefusal.IndexUnreadable : CopyRefusal.IndexPending };
             decision = PlaybackDecider.Decide(source, profile, options, env.Capabilities);
             if (!decision.Playable) return new Prepared(Unplayable(decision.UnplayableReason!));
+            if (decision.Method == PlaybackMethod.DirectPlay) return await AdmitAsync(new Prepared(decision, options, null, null));   // a fallback (PlaybackDecider.Fallback)
         }
         var origin = source.TimelineOrigin;
         // MPEG-TS and other containers ffmpeg seeks by timestamp search: every later transcode chunk seeks early and trims
@@ -434,6 +448,7 @@ public sealed partial class PlaybackSessionService
                 options  = options with { CopyRefusal = limit.Refusal, CopyRefusalAmount = limit.Amount };
                 decision = PlaybackDecider.Decide(source, profile, options, env.Capabilities);
                 if (!decision.Playable) return new Prepared(Unplayable(decision.UnplayableReason!));
+                if (decision.Method == PlaybackMethod.DirectPlay) return await AdmitAsync(new Prepared(decision, options, null, null));   // a fallback (PlaybackDecider.Fallback)
             }
             plan = SegmentPlanner.Plan(index, source.TimelineEnd, SegmentPlanMode.Fixed, source.FrameRate, source.StartTimeSeconds, origin: origin, seekBySearch: search);
         }
@@ -445,6 +460,7 @@ public sealed partial class PlaybackSessionService
             options  = options with { CopyPeak = new CopyPeakBound(copy.Peak, PeakWindow(plan), copy.Average) };
             decision = PlaybackDecider.Decide(source, profile, options, env.Capabilities);
             if (!decision.Playable) return new Prepared(Unplayable(decision.UnplayableReason!));
+            if (decision.Method == PlaybackMethod.DirectPlay) return await AdmitAsync(new Prepared(decision, options, null, null));   // a fallback (PlaybackDecider.Fallback)
         }
         var engineAdmission = Engine.GetAdmission();
         // The session's copy and audio runs (never on a node) must fit beside the open sessions' — else it would be admitted
@@ -826,7 +842,9 @@ public sealed partial class PlaybackSessionService
                              .ToList();
         var options = new PlaybackOptions { Quality = quality, MaxBitrate = maxBitrate };
         foreach (var file in ordered)
-            if (PlaybackDecider.Decide(PlaybackSource.From(file), profile, options, capabilities).Method == PlaybackMethod.DirectPlay) return file;
+            if (PlaybackDecider.Decide(PlaybackSource.From(file), profile, options, capabilities) is { Method: PlaybackMethod.DirectPlay } plays
+                && !PlaybackDecider.IsFallback(plays))
+                return file;
         return ordered.Where(f => (f.Width ?? 0) <= profile.MaxWidth && (f.Height ?? 0) <= profile.MaxHeight)
                       .OrderBy(f => new VersionFacts(f.Id, f.Width, f.Height, f.HdrFormat, f.Bitrate, f.IsStackedPart, true), VersionPreference.BestFirst)
                       .FirstOrDefault() ?? ordered[0];
@@ -1440,7 +1458,7 @@ public sealed partial class PlaybackSessionService
 
         IReadOnlyList<VariantView> variants = hls
             ? decision.Variants.Select(v => new VariantView(v.Id, v.Label, v.Height, v.Bitrate, v.Codec, v.Hdr, QualityOf(v))).ToList()
-            : [OriginalVariant(source)];
+            : [OriginalVariant(source, playback.Profile)];
         var audio = source.Audio.Select(a => new AudioTrackView(
             a.Index, AudioLabel(a.Language, a.Title, a.Channels, a.Index), a.Language, PlaybackDecider.Normalize(a.Codec), a.Channels,
             a.Index == decision.SelectedAudioIndex,
@@ -1495,22 +1513,25 @@ public sealed partial class PlaybackSessionService
             ? "original"
             : QualityClass.Of(rung.Width, rung.Height).ToString(CultureInfo.InvariantCulture);
 
-    private static VariantView OriginalVariant(PlaybackSource source)
+    private static VariantView OriginalVariant(PlaybackSource source, DeviceProfile profile)
     {
-        var hdr = PlaybackDecider.RangeOf(source) switch
+        // A direct-played Dolby Vision file reaches only a device that shows its profile as Dolby Vision (PlaybackDecider).
+        var dolbyVision = source.Hdr == HdrFormat.DolbyVision && source.DolbyVisionProfile is { } dvProfile && profile.DolbyVisionProfiles.Contains(dvProfile);
+        var hdr = dolbyVision ? "dolbyvision" : PlaybackDecider.RangeOf(source) switch
         {
             VideoRange.Pq  => source.Hdr == HdrFormat.Hdr10Plus ? "hdr10plus" : "hdr10",
             VideoRange.Hlg => "hlg",
             _              => null,
         };
-        var label = "Original · " + PlaybackDecider.ResolutionLabel(source.DisplayWidth ?? 0, source.DisplayHeight ?? 0) + (hdr == null ? "" : " " + hdr.ToUpperInvariant());
+        var label = "Original · " + PlaybackDecider.ResolutionLabel(source.DisplayWidth ?? 0, source.DisplayHeight ?? 0)
+                    + (dolbyVision ? " Dolby Vision" : hdr == null ? "" : " " + hdr.ToUpperInvariant());
         return new VariantView(PlaybackDecider.OriginalVariantId, label, source.DisplayHeight ?? 0, source.Bitrate ?? 0, PlaybackDecider.Normalize(source.VideoCodec), hdr);
     }
 
     private static bool DirectPlaysAudio(DeviceProfile profile, string codec)
     {
         var name = PlaybackDecider.Normalize(codec);
-        return !PlaybackDecider.NeverDirectPlayAudio.Contains(name) && profile.DirectPlayAudioCodecs.Contains(name);
+        return (profile.ExactCodecs || !PlaybackDecider.NeverDirectPlayAudio.Contains(name)) && profile.DirectPlayAudioCodecs.Contains(name);
     }
 
     /// <summary> <c>English · 5.1</c> (the stream title when its language is unknown). </summary>

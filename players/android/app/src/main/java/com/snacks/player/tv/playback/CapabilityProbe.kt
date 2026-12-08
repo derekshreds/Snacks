@@ -5,10 +5,16 @@ import android.hardware.display.DisplayManager
 import android.media.AudioManager
 import android.media.MediaCodecList
 import android.view.Display
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.audio.AudioCapabilities
 
 /**
- * Reads the TV's real capabilities: video decoders and their profile/levels (MediaCodecList), the display's HDR types and
- * physical modes, and the most channels an audio output reports. Nothing is hard-coded per device.
+ * Reads the TV's real capabilities: video decoders and their profile/levels (MediaCodecList, the Dolby Vision decoder
+ * included), the display's HDR types and physical modes, and the most channels an audio output reports. Nothing is
+ * hard-coded per device.
  */
 object CapabilityProbe {
 
@@ -17,6 +23,7 @@ object CapabilityProbe {
         "video/hevc" to "hevc",
         "video/av01" to "av1",
         "video/x-vnd.on2.vp9" to "vp9",
+        "video/dolby-vision" to DeviceProfileBuilder.DOLBY_VISION,
     )
 
     private val AUDIO_MIMES = mapOf(
@@ -28,7 +35,31 @@ object CapabilityProbe {
         "audio/ac3" to "ac3",
         "audio/eac3" to "eac3",
         "audio/ac4" to "ac4",
+        "audio/vnd.dts" to "dts",
+        "audio/true-hd" to "truehd",
     )
+
+    /** ExoPlayer passthrough encodings (to a receiver or soundbar that decodes them) → server audio codec names. */
+    @OptIn(UnstableApi::class)
+    private val PASSTHROUGH = mapOf(
+        C.ENCODING_AC3 to "ac3",
+        C.ENCODING_E_AC3 to "eac3",
+        C.ENCODING_E_AC3_JOC to "eac3",
+        C.ENCODING_AC4 to "ac4",
+        C.ENCODING_DTS to "dts",
+        C.ENCODING_DTS_HD to "dts",
+        C.ENCODING_DOLBY_TRUEHD to "truehd",
+    )
+
+    /**
+     * Audio the current output takes as a bitstream, for ExoPlayer to pass through undecoded. Read for every session (not
+     * cached): a receiver can be switched off or another output chosen between two films.
+     */
+    @OptIn(UnstableApi::class)
+    fun passthroughAudio(context: Context): Set<String> = runCatching {
+        val caps = AudioCapabilities.getCapabilities(context.applicationContext, AudioAttributes.DEFAULT, null)
+        PASSTHROUGH.filterKeys { caps.supportsEncoding(it) }.values.toSet()
+    }.getOrDefault(emptySet())
 
     @Volatile private var cached: DeviceCapabilities? = null
 

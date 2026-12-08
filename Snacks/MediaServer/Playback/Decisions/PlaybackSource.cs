@@ -266,7 +266,16 @@ public sealed record PlaybackCapabilities
 ///     It also mapped the HLG pattern into the bands (VideoToolbox's <c>scale_vt</c> does not: 75 % HLG lands at
 ///     luma ≈ 150, darker than HLG shown unmapped). An HLG source takes only a mapper validated for HLG; false when unknown.
 /// </param>
-public sealed record ToneMapperSupport(ToneMapper Mapper, bool SoftwareFrames, IReadOnlyList<string> HardwareEncoders, bool Hlg = false)
+/// <param name="DolbyVisionOnly">
+///     Used only for Dolby Vision profile 5, and only when no other mapper that applies Dolby Vision serves it: libplacebo,
+///     which ordinary HDR does not take (it keeps the mappers it was measured with).
+/// </param>
+/// <param name="DolbyVision">
+///     Its filter applies Dolby Vision RPUs (libplacebo's <c>apply_dolbyvision</c>, Jellyfin's tonemapx <c>apply_dovi</c>),
+///     so profile 5, whose base layer is IPT, comes out in its real colours.
+/// </param>
+public sealed record ToneMapperSupport(ToneMapper Mapper, bool SoftwareFrames, IReadOnlyList<string> HardwareEncoders, bool Hlg = false, bool DolbyVisionOnly = false,
+                                       bool DolbyVision = false)
 {
     /// <summary>
     ///     Whether a rung of <paramref name="encoder"/> (with an overlay when <paramref name="burnIn"/>) can use this mapper —

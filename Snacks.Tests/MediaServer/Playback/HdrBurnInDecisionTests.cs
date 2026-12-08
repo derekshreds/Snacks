@@ -143,6 +143,50 @@ public sealed class HdrBurnInDecisionTests
         Decide(p5, HdrBoth, placebo with { DolbyVisionToneMapper = false }).UnplayableReason.Should().Be(UnplayableReasons.DolbyVisionProfile5);
     }
 
+    [Fact]
+    public void Libplacebo_converts_dolby_vision_profile_five_only()
+    {
+        // The Mac app's build: VideoToolbox, libplacebo (on MoltenVK, kept for profile 5) and zscale all validated. Ordinary HDR
+        // keeps the mappers it had before libplacebo validated — VideoToolbox, else zscale — and profile 5 takes libplacebo.
+        var mac = Mac with
+        {
+            DolbyVisionToneMapper = true,
+            ToneMappers = [VtFull, new ToneMapperSupport(ToneMapper.Libplacebo, true, [], Hlg: true, DolbyVisionOnly: true, DolbyVision: true), ZscaleOk],
+        };
+        PlaybackDecider.ChooseToneMapper(Source(), mac, burnIn: false, dolbyVisionProfile5: false)!.Value.Mapper.Should().Be(ToneMapper.VideoToolbox);
+        PlaybackDecider.ChooseToneMapper(Source(transfer: "arib-std-b67", hdr: HdrFormat.Hlg), mac, burnIn: false, dolbyVisionProfile5: false)!.Value.Mapper
+            .Should().Be(ToneMapper.Zscale, "scale_vt is not validated for HLG, and libplacebo is kept for profile 5");
+        PlaybackDecider.ChooseToneMapper(Source(codec: "av1"), mac, burnIn: false, dolbyVisionProfile5: false)!.Value.Mapper
+            .Should().Be(ToneMapper.Zscale, "VideoToolbox decodes HEVC only");
+        var p5 = Source(hdr: HdrFormat.DolbyVision, transfer: null, dvProfile: 5);
+        PlaybackDecider.ChooseToneMapper(p5, mac, burnIn: false, dolbyVisionProfile5: true)!.Value.Mapper.Should().Be(ToneMapper.Libplacebo);
+        Decide(p5, Sdr, mac).Variants.Should().OnlyContain(v => v.Transcode!.ToneMapper == ToneMapper.Libplacebo);
+
+        // With Jellyfin's tonemapx applying Dolby Vision too, profile 5 takes it: libplacebo is the last resort.
+        var withTonemapx = mac with { ToneMappers = [.. mac.ToneMappers!, new ToneMapperSupport(ToneMapper.Tonemapx, true, [], Hlg: true, DolbyVision: true)] };
+        PlaybackDecider.ChooseToneMapper(p5, withTonemapx, burnIn: false, dolbyVisionProfile5: true)!.Value.Mapper.Should().Be(ToneMapper.Tonemapx);
+    }
+
+    [Fact]
+    public void Jellyfins_tonemapx_converts_dolby_vision_profile_five_on_the_cpu()
+    {
+        // The Docker image: no GPU, no libplacebo (Jellyfin's arm64 build has none); tonemapx's apply_dovi applies the RPUs.
+        var docker = new PlaybackCapabilities
+        {
+            H264Encoder = PlaybackEncoders.Libx264, ZscaleToneMap = true, Overlay = true, DolbyVisionToneMapper = true,
+            ToneMappers = [new ToneMapperSupport(ToneMapper.Tonemapx, true, [], Hlg: true, DolbyVision: true), ZscaleOk],
+        };
+        var p5 = Source(hdr: HdrFormat.DolbyVision, transfer: null, dvProfile: 5);
+        var decision = Decide(p5, Sdr, docker);
+        decision.Method.Should().Be(PlaybackMethod.Transcode);
+        decision.Variants.Should().OnlyContain(v => v.Transcode!.ToneMapper == ToneMapper.Tonemapx);
+        // A tonemapx without the option (a build that cannot apply Dolby Vision) is not a profile-5 mapper.
+        var older = docker with { DolbyVisionToneMapper = false, ToneMappers = [new ToneMapperSupport(ToneMapper.Tonemapx, true, [], Hlg: true), ZscaleOk] };
+        Decide(p5, Sdr, older).UnplayableReason.Should().Be(UnplayableReasons.DolbyVisionProfile5);
+        // Ordinary HDR10 keeps the first mapper in preference order, as before.
+        Decide(Source(), Sdr, docker).Variants[0].Transcode!.ToneMapper.Should().Be(ToneMapper.Tonemapx);
+    }
+
     /******************************************************************
      *  Tone-mapper choice
      ******************************************************************/
@@ -178,11 +222,15 @@ public sealed class HdrBurnInDecisionTests
         Decide(hdr, Sdr).Variants[0].Codec.Should().Be("hevc", "both VideoToolbox encoders took scale_vt's frames in validation");
         Decide(hdr, Device([], hevc: false)).Variants.Should().OnlyContain(v => v.Codec == "h264", "the device does not play HEVC");
 
-        // Validation says none works here → unplayable, even though zscale is in the filter list (the validated list wins).
-        Decide(hdr, Sdr, Mac with { ToneMappers = [] }).UnplayableReason.Should().Be(UnplayableReasons.HdrToneMapUnavailable);
+        // Validation says none works here → no tone mapping, even though zscale is in the filter list (the validated list wins):
+        // the HDR picture is sent as it is (flat on an SDR display) rather than refused.
+        var flat = Decide(hdr, Sdr, Mac with { ToneMappers = [] });
+        flat.Method.Should().Be(PlaybackMethod.DirectPlay);
+        PlaybackDecider.IsFallback(flat).Should().BeTrue();
+        flat.Reason.Should().Be("sent as it is: no tone mapper on this server, so HDR is sent to an SDR display");
         // Not validated (no registry): the fallback rule — zscale from the filter list.
         Decide(hdr, Sdr, Mac with { ToneMappers = null }).Variants[0].Transcode!.ToneMapper.Should().Be(ToneMapper.Zscale);
-        Decide(hdr, Sdr, Mac with { ToneMappers = null, ZscaleToneMap = false }).UnplayableReason.Should().Be(UnplayableReasons.HdrToneMapUnavailable);
+        PlaybackDecider.IsFallback(Decide(hdr, Sdr, Mac with { ToneMappers = null, ZscaleToneMap = false })).Should().BeTrue();
     }
 
     [Fact]

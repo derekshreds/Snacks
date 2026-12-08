@@ -244,6 +244,16 @@ class PlayerRulesTest {
     }
 
     @Test
+    fun aDolbyVisionDecoderFailureComesAgainWithoutDolbyVision() {
+        val fallback = com.snacks.player.tv.playback.DirectPlayFallback
+        val initFailed = androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+        assertTrue(fallback.isDolbyVisionFailure(initFailed, androidx.media3.common.MimeTypes.VIDEO_DOLBY_VISION))
+        assertFalse("another decoder keeps Dolby Vision", fallback.isDolbyVisionFailure(initFailed, androidx.media3.common.MimeTypes.AUDIO_E_AC3))
+        assertFalse(fallback.isDolbyVisionFailure(initFailed, null))
+        assertFalse("not a decode failure", fallback.isDolbyVisionFailure(androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, androidx.media3.common.MimeTypes.VIDEO_DOLBY_VISION))
+    }
+
+    @Test
     fun aRungMapsToThePlayersTrackOfTheSameHeight() {
         val formats = listOf(2160 to 25_400_000, 1080 to 8_200_000, 1080 to 5_000_000, 720 to 4_100_000)
         assertEquals(1, TrackMenus.matchVariant(ladder[1], formats))

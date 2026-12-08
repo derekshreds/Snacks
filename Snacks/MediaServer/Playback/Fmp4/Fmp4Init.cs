@@ -54,6 +54,9 @@ public sealed record Fmp4Track
     /// <summary> Child box types of the sample entry, in order (diagnostics: <c>colr</c>, <c>mdcv</c>, <c>clli</c> …). </summary>
     public IReadOnlyList<string> SampleEntryChildren { get; init; } = [];
 
+    /// <summary> Dolby Vision profile and level from a <c>dvcC</c>/<c>dvvC</c>/<c>dvwC</c> record, when the sample entry has one. </summary>
+    public (int Profile, int Level)? DolbyVision { get; init; }
+
     /// <summary> <c>trex</c> defaults for fragments. </summary>
     public Fmp4TrackDefaults Defaults { get; init; }
 }
@@ -132,6 +135,7 @@ public static class Fmp4InitParser
             string? configType = null;
             byte[] config = [];
             (int, int, int)? color = null;
+            (int, int)? dolbyVision = null;
             var children = new List<string>();
             if (childStart <= entry.End)
             {
@@ -143,6 +147,9 @@ public static class Fmp4InitParser
                         configType = child.Type;
                         config     = init[child.Body..child.End];
                     }
+                    // DOVIDecoderConfigurationRecord: version major, minor, then dv_profile (7 bits) and dv_level (6 bits).
+                    if (child.Type is "dvcC" or "dvvC" or "dvwC" && child.End - child.Body >= 4)
+                        dolbyVision = (init[child.Body + 2] >> 1, ((init[child.Body + 2] & 1) << 5) | (init[child.Body + 3] >> 3));
                     if (child.Type == "colr" && child.End - child.Body >= 10 && Encoding.Latin1.GetString(init, child.Body, 4) == "nclx")
                         color = (Fmp4Boxes.U16(init, child.Body + 4), Fmp4Boxes.U16(init, child.Body + 6), Fmp4Boxes.U16(init, child.Body + 8));
                 }
@@ -173,6 +180,7 @@ public static class Fmp4InitParser
                 HasEditList         = Fmp4Boxes.Child(init, trak, "edts") != null,
                 Color               = color,
                 SampleEntryChildren = children,
+                DolbyVision         = dolbyVision,
                 Defaults            = defaults,
             };
             tracks.Add(track with { Codec = CodecString(track) });
@@ -183,12 +191,16 @@ public static class Fmp4InitParser
     /// <summary>
     ///     RFC 6381 codec string of a track: <c>avc1.PPCCLL</c> from <c>avcC</c> bytes 1–3; <c>hvc1.[space]profile.compat
     ///     (bit-reversed).tierlevel.constraints</c> from <c>hvcC</c> (ISO/IEC 14496-15 Annex E, trailing zero constraint
-    ///     bytes stripped); <c>mp4a.OTI.AOT</c> from <c>esds</c>; else the fourcc.
+    ///     bytes stripped); <c>mp4a.OTI.AOT</c> from <c>esds</c>; else the fourcc. A track with a Dolby Vision record is
+    ///     declared as Dolby Vision (<c>dvh1.05.06</c>; <c>dvhe</c> under <c>hev1</c>, <c>dva1</c>/<c>dvav</c> over H.264), so a
+    ///     player picks its Dolby Vision decoder rather than the base layer's.
     /// </summary>
     /// <param name="track"> The track. </param>
     public static string CodecString(Fmp4Track track)
     {
         ArgumentNullException.ThrowIfNull(track);
+        if (track.DolbyVision is { } dv && DolbyVisionFourCc(track) is { } dvFourCc)
+            return string.Create(CultureInfo.InvariantCulture, $"{dvFourCc}.{dv.Profile:D2}.{dv.Level:D2}");
         var b = track.Config;
         switch (track.ConfigType)
         {
@@ -217,6 +229,16 @@ public static class Fmp4InitParser
                 return track.FourCc;
         }
     }
+
+    /// <summary> The Dolby Vision codec name of a track's base layer sample entry, or null for one Dolby Vision has none for. </summary>
+    private static string? DolbyVisionFourCc(Fmp4Track track) => (track.ConfigType, track.FourCc) switch
+    {
+        ("hvcC", "hev1") => "dvhe",
+        ("hvcC", _)      => "dvh1",
+        ("avcC", "avc3") => "dvav",
+        ("avcC", _)      => "dva1",
+        _                => null,
+    };
 
     /// <summary> <c>mp4a.&lt;objectTypeIndication&gt;.&lt;audioObjectType&gt;</c> from an <c>esds</c> body. </summary>
     private static string? EsdsCodec(byte[] b)

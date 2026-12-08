@@ -108,4 +108,13 @@ class ProgressRulesTest {
         assertEquals(48 * 1024 * 1024, PlayerFactory.targetBufferBytes(192L * 1024 * 1024))
         assertEquals(64 * 1024 * 1024, PlayerFactory.targetBufferBytes(512L * 1024 * 1024))
     }
+
+    @Test
+    fun aFullByteTargetNeverStarvesTheLeastBufferedTrack() {
+        // An audio switch on a 4K stream: the video fills the byte target, the new audio track has nothing yet.
+        assertTrue(PlayerFactory.keepsLoading(targetSays = false, bufferedDurationUs = 0))
+        assertTrue(PlayerFactory.keepsLoading(targetSays = false, bufferedDurationUs = 2_999_999))
+        assertFalse("past a playback start, the byte target holds", PlayerFactory.keepsLoading(targetSays = false, bufferedDurationUs = 3_000_000))
+        assertTrue(PlayerFactory.keepsLoading(targetSays = true, bufferedDurationUs = 30_000_000))
+    }
 }

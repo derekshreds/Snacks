@@ -397,7 +397,7 @@ public sealed partial class PlaybackSessionApiTests(PlaybackTestMedia media, Xun
         var forKid = await h.SendAsync(h.Browse.Kid, HttpMethod.Post, "playback/sessions", new { itemId = kidsOnly, profile = Profiles.Electron });
         forKid.StatusCode.Should().Be(HttpStatusCode.NotFound, "restricted titles are reported as missing");
 
-        // HDR10 on an SDR display: tone-mapped when this ffmpeg has zscale, else unplayable with its reason.
+        // HDR10 on an SDR display: tone-mapped when this ffmpeg has zscale, else its HDR picture is copied as it is.
         var hdr = h.Movie(1);
         await h.UseMediaAsync(hdr, media.Get("hevc-hdr.mkv"));
         var answer = await h.SendAsync(h.Browse.Adult, HttpMethod.Post, "playback/sessions", new { itemId = hdr, profile = Profiles.MseOnly });
@@ -411,8 +411,9 @@ public sealed partial class PlaybackSessionApiTests(PlaybackTestMedia media, Xun
         }
         else
         {
-            answer.StatusCode.Should().Be((HttpStatusCode)422);
-            body["error"]!.GetValue<string>().Should().Be("hdr_tonemap_unavailable");
+            answer.StatusCode.Should().Be(HttpStatusCode.OK, "never refused while the picture itself can be sent");
+            body["transcode"]!["reason"]!.GetValue<string>().Should().StartWith(PlaybackDecider.FallbackReason);
+            await h.SendAsync(h.Browse.Adult, HttpMethod.Delete, Base(body.AsObject()).TrimEnd('/'));
         }
 
         // An episode's next is the following episode of its show.

@@ -29,6 +29,18 @@ public sealed record DeviceProfileRequest
 
     /// <summary> Whether <c>HTMLMediaElement.audioTracks</c> exists (Direct Play of a non-default audio track). </summary>
     public bool? AudioTrackSwitching { get; init; }
+
+    /// <summary>
+    ///     Dolby Vision profiles (<c>5</c>, <c>7</c>, <c>8</c> …) the device decodes and its display shows as Dolby Vision. Such
+    ///     a stream is sent as it is, with its Dolby Vision kept. Absent or empty: Dolby Vision is played from its base layer.
+    /// </summary>
+    public List<int>? DolbyVision { get; init; }
+
+    /// <summary>
+    ///     The codec lists name exactly what the device decodes or passes through (its own decoders, not a browser's
+    ///     <c>canPlayType</c> answers), so no browser rule overrides them: AC-3, E-AC-3, DTS and TrueHD play directly where listed.
+    /// </summary>
+    public bool? ExactCodecs { get; init; }
 }
 
 /// <summary> <c>profile.directPlay</c>. </summary>
@@ -116,6 +128,15 @@ public sealed partial record DeviceProfile
     /// <summary> Whether a non-default audio track can be selected during Direct Play. </summary>
     public bool AudioTrackSwitching { get; init; }
 
+    /// <summary> Dolby Vision profiles the device decodes and shows as Dolby Vision (empty: none). </summary>
+    public IReadOnlySet<int> DolbyVisionProfiles { get; init; } = new HashSet<int>();
+
+    /// <summary> Whether the codec lists are exactly what the device plays (see <see cref="DeviceProfileRequest.ExactCodecs"/>). </summary>
+    public bool ExactCodecs { get; init; }
+
+    /// <summary> Highest Dolby Vision profile number a request may name. </summary>
+    public const int MaxDolbyVisionProfile = 20;
+
     /// <summary>
     ///     Validates and normalizes <paramref name="request"/>. Returns the profile, or <see langword="null"/> with one
     ///     human-readable error per offending member (the caller answers <c>400 bad_request</c>).
@@ -153,6 +174,13 @@ public sealed partial record DeviceProfile
         var maxWidth  = Range(request.MaxWidth, 1920, 16, 16_384, "profile.maxWidth", problems);
         var maxHeight = Range(request.MaxHeight, 1080, 16, 16_384, "profile.maxHeight", problems);
         var channels  = Range(request.MaxAudioChannels, 2, 1, 32, "profile.maxAudioChannels", problems);
+        var dolbyVision = new HashSet<int>();
+        if (request.DolbyVision is { } dvProfiles)
+        {
+            if (dvProfiles.Count > MaxListLength) problems.Add($"profile.dolbyVision may hold at most {MaxListLength} entries.");
+            else if (dvProfiles.Any(p => p < 0 || p > MaxDolbyVisionProfile)) problems.Add($"profile.dolbyVision entries must be between 0 and {MaxDolbyVisionProfile}.");
+            else dolbyVision.UnionWith(dvProfiles);
+        }
         if (problems.Count > 0) return null;
 
         return new DeviceProfile
@@ -167,6 +195,8 @@ public sealed partial record DeviceProfile
             MaxHeight             = maxHeight,
             MaxAudioChannels      = channels,
             AudioTrackSwitching   = request.AudioTrackSwitching == true,
+            DolbyVisionProfiles   = dolbyVision,
+            ExactCodecs           = request.ExactCodecs == true,
         };
     }
 

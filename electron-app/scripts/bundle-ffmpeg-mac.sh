@@ -125,7 +125,26 @@ process_exe() {
 
 for e in "${EXES[@]}"; do
     process_exe "$e"
+    # FFmpeg dlopens the Vulkan loader by leaf name (libvulkan.1.dylib, hwcontext_vulkan.c); dyld searches the main
+    # executable's LC_RPATH for that, so the copy beside it is the one found.
+    if ! otool -l "$TARGET/$e" | grep -A2 LC_RPATH | grep -q '@executable_path$\|@executable_path '; then
+        install_name_tool -add_rpath "@executable_path" "$TARGET/$e"
+    fi
 done
+
+# Vulkan for libplacebo (the Dolby-Vision-aware tone mapper): the Vulkan loader links into the build above, but the
+# driver it loads is found at run time through an ICD manifest. Ship Homebrew's MoltenVK (Vulkan on Metal) beside
+# FFmpeg with its own manifest; the app points VK_DRIVER_FILES at it (electron-app/main.js), so no system Vulkan is needed.
+if [[ -e "$TARGET/libvulkan.1.dylib" ]]; then
+    MVK_KEG="/opt/homebrew/opt/molten-vk"
+    [[ -e "$MVK_KEG/lib/libMoltenVK.dylib" ]] || { echo "libplacebo needs MoltenVK: brew install molten-vk" >&2; exit 1; }
+    bundle_lib "$MVK_KEG/lib/libMoltenVK.dylib"
+    mkdir -p "$TARGET/vulkan/icd.d"
+    API_VERSION=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['ICD']['api_version'])" "$MVK_KEG/etc/vulkan/icd.d/MoltenVK_icd.json")
+    # A relative library_path is read relative to the manifest itself.
+    printf '{\n    "file_format_version": "1.0.0",\n    "ICD": {\n        "library_path": "../../libMoltenVK.dylib",\n        "api_version": "%s",\n        "is_portability_driver": true\n    }\n}\n' \
+        "$API_VERSION" > "$TARGET/vulkan/icd.d/MoltenVK_icd.json"
+fi
 
 # Re-sign every modified dylib + executable (install_name_tool invalidated sigs).
 codesign --force -s - "$TARGET"/*.dylib 2>/dev/null || true

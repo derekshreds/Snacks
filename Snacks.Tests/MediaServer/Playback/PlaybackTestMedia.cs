@@ -502,6 +502,30 @@ public sealed class PlaybackTestMedia : IDisposable
     public static bool HasFilter(string name)
         => Capture(PlaybackBinaries.FfmpegPath, "-hide_banner", "-filters").Split('\n').Any(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries) is [_, var n, ..] && n == name);
 
+    /// <summary> Whether the resolved ffmpeg's <paramref name="filter"/> has the option <paramref name="option"/>. </summary>
+    public static bool FilterHasOption(string filter, string option)
+        => Capture(PlaybackBinaries.FfmpegPath, "-hide_banner", "-h", "filter=" + filter).Contains(option, StringComparison.Ordinal);
+
+    /// <summary> Whether the resolved ffmpeg opens a Vulkan device (libplacebo runs only on one; MoltenVK on a Mac). </summary>
+    public static bool OpensVulkan() => VulkanOpens.Value;
+
+    private static readonly Lazy<bool> VulkanOpens = new(() =>
+    {
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(PlaybackBinaries.FfmpegPath, ["-hide_banner", "-loglevel", "error", "-init_hw_device", "vulkan=vk",
+                                                                                                  "-f", "lavfi", "-i", "nullsrc", "-frames:v", "1", "-f", "null", "-"])
+                                              { RedirectStandardError = true, RedirectStandardOutput = true });
+            if (process == null) return false;
+            process.StandardError.ReadToEnd();
+            return process.WaitForExit(30_000) && process.ExitCode == 0;
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+    });
+
     /// <summary> Whether the resolved ffmpeg offers an encoder. </summary>
     public static bool HasEncoder(string name)
         => Capture(PlaybackBinaries.FfmpegPath, "-hide_banner", "-encoders").Split('\n').Any(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries) is [_, var n, ..] && n == name);
