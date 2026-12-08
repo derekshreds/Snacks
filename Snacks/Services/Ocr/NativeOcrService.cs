@@ -39,6 +39,10 @@ public sealed class NativeOcrService
     private readonly SemaphoreSlim _ocrSlot = new(1, 1);
     private string?                _ocrSlotHolder;
 
+    // How often a long OCR step logs that it is still making progress: well inside the
+    // per-job watchdog's 15 minutes, without flooding the job log.
+    private static readonly TimeSpan ProgressLogInterval = TimeSpan.FromMinutes(1);
+
     public NativeOcrService(TessdataResolver tessdataResolver)
     {
         ArgumentNullException.ThrowIfNull(tessdataResolver);
@@ -172,6 +176,7 @@ public sealed class NativeOcrService
             int cueCount  = 0;
             int emptyRuns = 0;
             int deshearedCount = 0;
+            var cueLogClock = Stopwatch.StartNew();
 
             for (int idx = 0; idx < buffered.Count; idx++)
             {
@@ -224,7 +229,13 @@ public sealed class NativeOcrService
                 cueCount++;
                 if (string.IsNullOrWhiteSpace(text)) emptyRuns++;
 
-                if (cueCount % 50 == 0) await log($"OCR: {cueCount} cues processed...");
+                // Also once a minute, so large cues on a slow CPU can't go 15 minutes without a
+                // log line and trip the per-job watchdog while OCR is still making progress.
+                if (cueCount % 50 == 0 || cueLogClock.Elapsed >= ProgressLogInterval)
+                {
+                    await log($"OCR: {cueCount} cues processed...");
+                    cueLogClock.Restart();
+                }
             }
 
             if (srt.CueCount == 0)
@@ -328,16 +339,32 @@ public sealed class NativeOcrService
             psi.ArgumentList.Add(flag);
         using var proc = new Process { StartInfo = psi };
         proc.Start();
-        var stdErrTask = proc.StandardError.ReadToEndAsync(ct);
         _ = proc.StandardOutput.ReadToEndAsync(ct);
 
+        // ffmpeg reads the whole container to copy one subtitle stream out, so on network
+        // storage a large file can take longer than the per-job watchdog's 15 minutes with
+        // nothing logged. Its stats line says how far it has got: a position that has moved
+        // is logged (at most once a minute) to keep the job alive, and one that has stopped
+        // moving logs nothing, so a stuck read still trips the watchdog.
+        var progress   = new FfmpegReadProgress(ProgressLogInterval, DateTime.UtcNow);
+        var stdErrTail = new Queue<string>();
         try
         {
+            string? line;
+            while ((line = await proc.StandardError.ReadLineAsync(ct)) != null)
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                stdErrTail.Enqueue(line);
+                if (stdErrTail.Count > 5) stdErrTail.Dequeue();
+
+                if (progress.Observe(line, DateTime.UtcNow) is TimeSpan position)
+                    await log($"OCR: still extracting stream {streamIndex} (read to {position:h\\:mm\\:ss})");
+            }
             await proc.WaitForExitAsync(ct);
         }
-        catch (OperationCanceledException)
+        catch
         {
-            // WaitForExitAsync(ct) only cancels the wait — the child process keeps running
+            // Cancelling (or a failed log write) only stops our side — the child keeps running
             // and holds file handles on the tmp output, which breaks our tmpDir cleanup. Kill it.
             try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
             throw;
@@ -345,8 +372,7 @@ public sealed class NativeOcrService
 
         if (proc.ExitCode != 0)
         {
-            var err = await stdErrTask;
-            var tail = string.Join(" ", err.Split('\n').TakeLast(5));
+            var tail = string.Join(" ", stdErrTail);
             await log($"ffmpeg stream copy exit {proc.ExitCode}: {tail}");
             return (null, null);
         }
