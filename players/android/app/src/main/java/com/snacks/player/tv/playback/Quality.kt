@@ -252,4 +252,11 @@ class StallModel(private val windowMs: Long = WINDOW_MS, private val waits: Int 
 object DirectPlayFallback {
     /** Media3 error codes of a picture or sound this TV can't decode or a container it can't read. */
     fun isDecodeFailure(errorCode: Int): Boolean = errorCode in 4001..4005 || errorCode == 3003 || errorCode == 3004 || errorCode == 5001
+
+    /**
+     * A decode failure of the Dolby Vision decoder itself ([failedSampleMime]: the renderer's format): the title comes again
+     * without Dolby Vision in the profile, so the server sends its base layer (HDR10/HLG) instead.
+     */
+    fun isDolbyVisionFailure(errorCode: Int, failedSampleMime: String?): Boolean =
+        isDecodeFailure(errorCode) && failedSampleMime == "video/dolby-vision"
 }

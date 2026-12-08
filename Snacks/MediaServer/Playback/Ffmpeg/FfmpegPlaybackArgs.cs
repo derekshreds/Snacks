@@ -52,6 +52,13 @@ public static class FfmpegPlaybackArgs
     /// <summary> Audio has no keyframe-driven fragmentation, so it fragments by duration. </summary>
     private const string AudioMovFlags = "empty_moov+default_base_moof+frag_discont+negative_cts_offsets";
 
+    /// <summary>
+    ///     A copied AC-3 / E-AC-3 track: its <c>dac3</c>/<c>dec3</c> box is read from the first frame, so the init waits for it
+    ///     (<c>delay_moov</c>; without it the muxer refuses: "Cannot write moov atom before AC3 packets"). Measured: the init is
+    ///     the same from any start, and its edit list is the identity (media time 0, no duration).
+    /// </summary>
+    private const string DolbyAudioMovFlags = AudioMovFlags + "+delay_moov";
+
     /******************************************************************
      *  COPY variant
      ******************************************************************/
@@ -107,7 +114,7 @@ public static class FfmpegPlaybackArgs
             AddInput(args, input);
             args.Add("-map", "0:" + spec.StreamIndex.ToString(CultureInfo.InvariantCulture))
                 .Add("-vn").Add("-sn").Add("-dn")
-                .Add("-c:a", "copy");                                  // AAC source copied
+                .Add("-c:a", "copy");                                  // AAC (or a Dolby track to a device that plays it) copied
         }
         else
         {
@@ -129,9 +136,9 @@ public static class FfmpegPlaybackArgs
                 .Add("-vn").Add("-sn").Add("-dn");
             AddAacEncode(args, spec, g0);
         }
-        AddAudioMux(args, plan);
+        AddAudioMux(args, plan, spec);
         args.Add("pipe:1");
-        return new PlaybackRun(args, AudioSplitter(plan, k, end ?? plan.Count));
+        return new PlaybackRun(args, AudioSplitter(plan, k, end ?? plan.Count, spec.FrameSamples));
     }
 
     /// <summary>
@@ -205,10 +212,10 @@ public static class FfmpegPlaybackArgs
                     + PlaybackTimeline.ToAudioSamples(plan.Origin);
             AddAacEncode(args, audio, g);
         }
-        AddAudioMux(args, plan);
+        AddAudioMux(args, plan, audio);
         args.Add(audioOutput);
         var end = plan.Count;
-        return new PlaybackRun(args, VideoSplitter(plan, k, end, plan.KeyframeAt.Select(x => (double?)x).ToArray()), AudioSplitter(plan, k, end));
+        return new PlaybackRun(args, VideoSplitter(plan, k, end, plan.KeyframeAt.Select(x => (double?)x).ToArray()), AudioSplitter(plan, k, end, audio.FrameSamples));
     }
 
     /******************************************************************
@@ -877,11 +884,12 @@ public static class FfmpegPlaybackArgs
         };
     }
 
-    /// <summary> Splitter options for an audio run over <c>[k, end)</c> (frames snapped to the AAC grid). </summary>
+    /// <summary> Splitter options for an audio run over <c>[k, end)</c> (frames snapped to the codec's grid). </summary>
     /// <param name="plan"> The plan. </param>
     /// <param name="k"> First segment. </param>
     /// <param name="end"> Exclusive end. </param>
-    public static BoxSplitterOptions AudioSplitter(SegmentPlan plan, int k, int end)
+    /// <param name="frameSamples"> Samples per frame: 1024 for AAC, 1536 for a copied AC-3 / E-AC-3 track. </param>
+    public static BoxSplitterOptions AudioSplitter(SegmentPlan plan, int k, int end, int frameSamples = PlaybackTimeline.AacFrameSamples)
     {
         ArgumentNullException.ThrowIfNull(plan);
         return new BoxSplitterOptions
@@ -891,7 +899,7 @@ public static class FfmpegPlaybackArgs
             Duration          = plan.Duration,
             First             = k,
             End               = end,
-            AudioFrameSamples = PlaybackTimeline.AacFrameSamples,
+            AudioFrameSamples = frameSamples,
         };
     }
 
@@ -925,6 +933,7 @@ public static class FfmpegPlaybackArgs
     {
         if (spec.StripDolbyVisionRpu) args.Add("-bsf:v", "dovi_rpu=strip=1");   // DV base layer as plain HDR10/HLG
         if (spec.TagHvc1) args.Add("-tag:v", "hvc1");                            // hvc1 sample entry (hvcC + colr/mdcv/clli)
+        if (spec.KeepDolbyVision) args.Add("-strict", "unofficial");             // the muxer writes dvcC/dvvC only under this
     }
 
     /// <summary> Media time = t + 10 s = source PTS − origin + 10 s. </summary>
@@ -941,13 +950,13 @@ public static class FfmpegPlaybackArgs
                .Add("-movflags", VideoMovFlags)                            // empty_moov, frag_discont, negative_cts_offsets …
                .Add("-f", "mp4");
 
-    /// <summary> The output side of every audio run. </summary>
-    private static void AddAudioMux(FfmpegArgumentList args, SegmentPlan plan)
+    /// <summary> The output side of every audio run (<paramref name="audio"/>: a copied Dolby track waits for its first frame). </summary>
+    private static void AddAudioMux(FfmpegArgumentList args, SegmentPlan plan, AudioRenditionSpec audio)
         => args.Add("-map_metadata", "-1").Add("-map_chapters", "-1")
                .Add("-fflags", "+bitexact").Add("-flags:a", "+bitexact")
                .Add("-avoid_negative_ts", "disabled")
                .Add("-output_ts_offset", OutputOffset(plan))
-               .Add("-movflags", AudioMovFlags)
+               .Add("-movflags", audio.Mode == AudioRenditionMode.Copy && audio.FrameSamples != PlaybackTimeline.AacFrameSamples ? DolbyAudioMovFlags : AudioMovFlags)
                .Add("-frag_duration", "500000")                            // audio fragments by duration
                .Add("-f", "mp4");
 

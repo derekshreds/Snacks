@@ -25,13 +25,15 @@ public sealed class ToneMapExecutionTests(PlaybackTestMedia media)
 
     /// <summary> The mappers this host's ffmpeg runs (what the validation is expected to find). </summary>
     /// <summary>
-    ///     The mappers this host's build validates, in preference order: VideoToolbox (macOS), tonemapx (Jellyfin's builds — the
-    ///     Docker image's, for Linux CI parity: it is the image's preferred CPU mapper) and zscale. The GPU mappers need a device
-    ///     this test host does not have.
+    ///     The mappers this host's build validates, in preference order: VideoToolbox (macOS), libplacebo (where the build has
+    ///     it and a Vulkan device opens: the Mac app's build on MoltenVK), tonemapx (Jellyfin's builds — the Docker image's, for
+    ///     Linux CI parity: it is the image's preferred CPU mapper) and zscale. OpenCL and QSV need a device this test host does
+    ///     not have.
     /// </summary>
     private static IEnumerable<ToneMapper> HostMappers()
     {
         if (OperatingSystem.IsMacOS() && PlaybackTestMedia.HasFilter("scale_vt") && PlaybackTestMedia.HasEncoder("h264_videotoolbox")) yield return ToneMapper.VideoToolbox;
+        if (PlaybackTestMedia.HasFilter("libplacebo") && PlaybackTestMedia.OpensVulkan()) yield return ToneMapper.Libplacebo;
         if (PlaybackTestMedia.HasFilter("tonemapx")) yield return ToneMapper.Tonemapx;
         if (PlaybackTestMedia.HasFilter("zscale") && PlaybackTestMedia.HasFilter("tonemap")) yield return ToneMapper.Zscale;
     }
@@ -118,7 +120,9 @@ public sealed class ToneMapExecutionTests(PlaybackTestMedia media)
             var dark = Mean(frame, 640, 20, 300, 60, 300);
             var bright = Mean(frame, 640, 360, 620, 60, 300);
             dark.Should().BeInRange(PlaybackEncoderRegistry.DarkBand.Low, PlaybackEncoderRegistry.DarkBand.High, $"{mapper}: the 10-nit patch");
-            bright.Should().BeInRange(PlaybackEncoderRegistry.BrightBand.Low, PlaybackEncoderRegistry.BrightBand.High, $"{mapper}: reference white");
+            // libplacebo maps BT.2408 reference white to SDR white itself (its band reaches full white).
+            var band = PlaybackEncoderRegistry.BrightBandOf(mapper);
+            bright.Should().BeInRange(band.Low, band.High, $"{mapper}: reference white");
         }
     }
 
@@ -126,7 +130,8 @@ public sealed class ToneMapExecutionTests(PlaybackTestMedia media)
     public async Task Hlg_tone_maps_to_bt709_with_reference_white_in_a_sane_band()
     {
         // HLG is close to an SDR gamma, so no band separates mapped from unmapped (zscale ≈ unmapped, scale_vt darker): this
-        // checks the tags and that reference white (75 %) stays a bright, unclipped grey.
+        // checks the tags and that reference white (75 %) stays a bright, unclipped grey — SDR white itself for libplacebo,
+        // which maps BT.2408 reference white there (measured 255 on the full-range readout, as on the PQ pattern).
         var plan = FixedPlan(4, 0, 2);
         foreach (var mapper in HostMappers())
         {
@@ -134,7 +139,7 @@ public sealed class ToneMapExecutionTests(PlaybackTestMedia media)
             result.Primary.Track!.Color.Should().Be((1, 1, 1));
             var frame = FirstFrame(dir, 0, 640, 360);
             Mean(frame, 640, 20, 300, 60, 300).Should().BeInRange(30, 110, $"{mapper}: the dark patch");
-            Mean(frame, 640, 360, 620, 60, 300).Should().BeInRange(130, 235, $"{mapper}: HLG reference white");
+            Mean(frame, 640, 360, 620, 60, 300).Should().BeInRange(130, mapper == ToneMapper.Libplacebo ? 255 : 235, $"{mapper}: HLG reference white");
         }
     }
 
@@ -218,11 +223,15 @@ public sealed class ToneMapExecutionTests(PlaybackTestMedia media)
         await using var registry = new PlaybackEncoderRegistry(options, () => metadata, ct => Task.FromResult(env), binaries: binaries);
         var found = await registry.ToneMappersAsync(CancellationToken.None);
         found.Mappers.Select(m => m.Mapper).Should().Equal(HostMappers(), "the validated list is in preference order");
-        found.DolbyVision.Should().BeFalse("no libplacebo here");
+        // libplacebo (apply_dolbyvision) and Jellyfin's tonemapx (apply_dovi) apply Dolby Vision: profile 5 converts.
+        var dvMappers = HostMappers().Where(m => PlaybackEncoderRegistry.DolbyVisionOption(m) is { } dv && PlaybackTestMedia.FilterHasOption(dv.Filter, dv.Option)).ToList();
+        found.Mappers.Where(m => m.DolbyVision).Select(m => m.Mapper).Should().Equal(dvMappers);
+        found.DolbyVision.Should().Be(dvMappers.Count > 0);
         foreach (var result in registry.ToneMapperResults.Where(r => r.Passed))
         {
+            var bright = PlaybackEncoderRegistry.BrightBandOf(result.Mapper == ToneMappers.Name(ToneMapper.Libplacebo) ? ToneMapper.Libplacebo : ToneMapper.Zscale);
             result.DarkLuma!.Value.Should().BeInRange(PlaybackEncoderRegistry.DarkBand.Low, PlaybackEncoderRegistry.DarkBand.High);
-            result.BrightLuma!.Value.Should().BeInRange(PlaybackEncoderRegistry.BrightBand.Low, PlaybackEncoderRegistry.BrightBand.High);
+            result.BrightLuma!.Value.Should().BeInRange(bright.Low, bright.High);
         }
         if (found.Mappers.FirstOrDefault(m => m.Mapper == ToneMapper.VideoToolbox) is { } vt)
         {

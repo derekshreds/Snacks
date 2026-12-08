@@ -8,7 +8,10 @@ import com.snacks.player.tv.api.MseWire
 /** One profile/level pair a decoder reports (MediaCodecInfo.CodecProfileLevel values). */
 data class ProfileLevel(val profile: Int, val level: Int)
 
-/** A video decoder as probed: the server's codec name, its profile/levels and whether it decodes 3840×2160. */
+/**
+ * A video decoder as probed: the server's codec name ([DeviceProfileBuilder.DOLBY_VISION] for a `video/dolby-vision`
+ * decoder), its profile/levels and whether it decodes 3840×2160.
+ */
 data class VideoDecoder(val codec: String, val profileLevels: List<ProfileLevel>, val decodes2160p: Boolean)
 
 /** What the TV really has, read once from MediaCodecList, the display and the audio outputs (see [CapabilityProbe]). */
@@ -46,6 +49,12 @@ object DeviceProfileBuilder {
     private const val AV1_MAIN10_HDR10 = 0x1000
     private const val AV1_MAIN10_HDR10_PLUS = 0x2000
     private val VP9_TEN_BIT = setOf(0x4, 0x8, 0x1000, 0x2000, 0x4000, 0x8000)
+
+    /** The codec name [CapabilityProbe] gives a `video/dolby-vision` decoder (never sent as a codec, only its profiles). */
+    const val DOLBY_VISION = "dolbyvision"
+
+    /** MediaCodecInfo.CodecProfileLevel.DolbyVisionProfile* is one bit per profile: DvavPer (0x1) = 0 … Dvav110 (0x400) = 10. */
+    private const val DOLBY_VISION_HIGHEST_BIT = 0x400
 
     /** ExoPlayer's own extractors read these containers whatever the platform. */
     val CONTAINERS = listOf("mp4", "mov", "matroska", "webm")
@@ -88,6 +97,10 @@ object DeviceProfileBuilder {
         else -> 8
     }
 
+    /** The Dolby Vision profile number of a MediaCodecInfo.CodecProfileLevel.DolbyVisionProfile* constant, or null. */
+    fun dolbyVisionProfile(constant: Int): Int? =
+        if (constant > 0 && constant <= DOLBY_VISION_HIGHEST_BIT && constant and (constant - 1) == 0) Integer.numberOfTrailingZeros(constant) else null
+
     /** Output channels as the server counts them: 8, 6 or 2 (unknown → stereo). */
     fun channelClass(channels: Int): Int = when {
         channels >= 8 -> 8
@@ -95,7 +108,11 @@ object DeviceProfileBuilder {
         else -> 2
     }
 
-    fun build(caps: DeviceCapabilities): DeviceProfileWire {
+    /**
+     * The session profile. [passthrough] is the audio the current output takes undecoded (to a receiver or soundbar,
+     * [CapabilityProbe.passthroughAudio]); ExoPlayer plays those as well as what a decoder handles.
+     */
+    fun build(caps: DeviceCapabilities, passthrough: Set<String> = emptySet()): DeviceProfileWire {
         val byCodec = caps.videoDecoders.filter { it.codec in VIDEO_ORDER }.groupBy { it.codec }
         val videoCodecs = VIDEO_ORDER.filter { byCodec.containsKey(it) }
 
@@ -110,7 +127,14 @@ object DeviceProfileBuilder {
             }
         }
 
-        val audio = clean(AUDIO_ORDER.filter { it in caps.audioCodecs })
+        val audio = clean(AUDIO_ORDER.filter { it in caps.audioCodecs || it in passthrough })
+
+        // Dolby Vision where the display shows it and a Dolby Vision decoder names the profile: the server keeps those
+        // profiles' Dolby Vision (Direct Play, or a copy with its record) instead of sending the base layer.
+        val dolbyVision = if (HDR_TYPE_DOLBY_VISION !in caps.hdrTypes) emptyList() else
+            caps.videoDecoders.filter { it.codec == DOLBY_VISION }
+                .flatMap { d -> d.profileLevels.mapNotNull { dolbyVisionProfile(it.profile) } }
+                .distinct().sorted().take(MAX_LIST)
 
         // HDR only where it can be shown: an HDR display and a 10-bit HEVC decoder (the server's HDR ladders are HEVC Main10).
         val hevc10 = mseVideo.any { it.codec == "hevc" && (it.maxBitDepth ?: 8) >= 10 }
@@ -136,9 +160,13 @@ object DeviceProfileBuilder {
             maxWidth = maxWidth,
             maxHeight = maxHeight,
             maxAudioChannels = channelClass(caps.maxOutputChannels),
-            // ExoPlayer can switch any track of a file, but the server would then expect its ffprobe index to map onto
-            // the file's track; a non-default audio track goes through HLS instead, where every track is a rendition.
-            audioTrackSwitching = false,
+            // ExoPlayer plays any audio track of a file: a non-default one Direct Plays (no HLS, no conversion), and the
+            // player selects the session's track by its place in the file (AudioTrackMatch; the server lists them in file
+            // order, as ExoPlayer reads them).
+            audioTrackSwitching = true,
+            dolbyVision = dolbyVision,
+            // Every list above comes from MediaCodecList and the audio output, not from a browser's guesses.
+            exactCodecs = true,
         )
     }
 

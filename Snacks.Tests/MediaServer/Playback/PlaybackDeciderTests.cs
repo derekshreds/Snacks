@@ -140,7 +140,7 @@ public sealed class PlaybackDeciderTests
     }
 
     [Fact]
-    public void Hdr_on_an_sdr_display_is_tone_mapped_or_unplayable_without_zscale()
+    public void Hdr_on_an_sdr_display_is_tone_mapped_or_sent_as_hdr_without_a_mapper()
     {
         var decision = Decide(HevcHdr10(), Electron(hdrDisplay: false));
         decision.Method.Should().Be(PlaybackMethod.Transcode);
@@ -151,9 +151,13 @@ public sealed class PlaybackDeciderTests
         decision.Variants.Select(v => v.Id).Should().Equal("1080", "720", "480");
         decision.Variants.Should().OnlyContain(v => v.Range == VideoRange.Sdr && v.Transcode!.ToneMap);
 
-        var unplayable = Decide(HevcHdr10(), Electron(hdrDisplay: false), caps: Mac with { ZscaleToneMap = false });
-        unplayable.Playable.Should().BeFalse();
-        unplayable.UnplayableReason.Should().Be(UnplayableReasons.HdrToneMapUnavailable);
+        // No tone mapper: the HDR picture is copied (flat on an SDR display) rather than refused; E-AC-3 still becomes AAC.
+        var flat = Decide(HevcHdr10(), Electron(hdrDisplay: false), caps: Mac with { ZscaleToneMap = false });
+        flat.Method.Should().Be(PlaybackMethod.DirectStream);
+        flat.VideoCopy.Should().Be(new VideoCopySpec { TagHvc1 = true });
+        PlaybackDecider.IsFallback(flat).Should().BeTrue();
+        flat.Reason.Should().Be("sent as it is: no tone mapper on this server, so HDR is sent to an SDR display");
+        flat.Audio.Should().ContainSingle().Which.Spec.Mode.Should().Be(AudioRenditionMode.Aac);
     }
 
     [Fact]
@@ -211,6 +215,162 @@ public sealed class PlaybackDeciderTests
         var decision = Decide(p81, Electron(hdrDisplay: false));
         decision.Method.Should().Be(PlaybackMethod.Transcode);
         decision.Rung!.ToneMap.Should().BeTrue();
+    }
+
+    /// <summary>
+    ///     What the TV app reports on a Fire TV Edition TV with a Dolby Vision panel: its own decoders (MediaCodecList), so
+    ///     exact codec lists, and the Dolby Vision profiles its <c>video/dolby-vision</c> decoder names.
+    /// </summary>
+    private static DeviceProfileRequest TvRequest(params int[] dolbyVision) => new()
+    {
+        DirectPlay = new DirectPlayProfileRequest
+        {
+            Containers = ["mp4", "mov", "matroska", "webm"], VideoCodecs = ["h264", "hevc", "av1", "vp9"],
+            AudioCodecs = ["aac", "mp3", "opus", "flac", "vorbis", "ac3", "eac3", "ac4", "dts"],
+        },
+        Mse = new MseProfileRequest
+        {
+            VideoCodecs = [new() { Codec = "h264", MaxLevel = 51 }, new() { Codec = "hevc", MaxBitDepth = 10 }, new() { Codec = "av1", MaxBitDepth = 10 }, new() { Codec = "vp9", MaxBitDepth = 10 }],
+            AudioCodecs = ["aac", "mp3", "opus", "flac", "vorbis", "ac3", "eac3", "ac4", "dts"],
+        },
+        Hdr = ["hdr10", "hlg", "dolbyvision"],
+        MaxWidth = 3840, MaxHeight = 2160, MaxAudioChannels = 2, AudioTrackSwitching = true,
+        DolbyVision = [.. dolbyVision], ExactCodecs = true,
+    };
+
+    private static DeviceProfile Tv(params int[] dolbyVision) => DeviceProfile.Normalize(TvRequest(dolbyVision), out _)!;
+
+    /// <summary> A Mac whose VideoToolbox HEVC passed the HDR self-test: HDR rungs join an HDR Original. </summary>
+    private static readonly PlaybackCapabilities MacHevcHdr = new()
+    {
+        H264Encoder = PlaybackEncoders.VideoToolboxH264, HevcEncoder = PlaybackEncoders.VideoToolboxHevc, HdrEncoder = PlaybackEncoders.VideoToolboxHevc, ZscaleToneMap = true,
+    };
+
+    [Theory]
+    [InlineData(5, null, "mp4")]           // profile 5: no compatible base layer
+    [InlineData(8, "smpte2084", "matroska")] // profile 8.1
+    public void Dolby_vision_direct_plays_with_its_dolby_audio_on_a_device_that_shows_its_profile(int dvProfile, string? transfer, string container)
+    {
+        var source = HevcHdr10() with { Hdr = HdrFormat.DolbyVision, DolbyVisionProfile = dvProfile, DolbyVisionCompatibility = dvProfile == 5 ? 0 : 1, ColorTransfer = transfer, Container = container };
+        var decision = Decide(source, Tv(5, 8));
+        decision.Method.Should().Be(PlaybackMethod.DirectPlay, "the TV decodes Dolby Vision and E-AC-3 itself: nothing is converted");
+        decision.SelectedAudioIndex.Should().Be(1);
+    }
+
+    [Fact]
+    public void Dolby_vision_is_copied_with_its_rpus_and_record_when_only_something_else_refuses_direct_play()
+    {
+        var p5 = HevcHdr10() with { Hdr = HdrFormat.DolbyVision, DolbyVisionProfile = 5, DolbyVisionCompatibility = 0, ColorTransfer = null };
+        var decision = Decide(p5, Tv(5, 8), new PlaybackOptions { AllowDirectPlay = false }, MacHevcHdr);
+        decision.Method.Should().Be(PlaybackMethod.DirectStream, "profile 5 is copied to a device that shows it as Dolby Vision");
+        decision.VideoCopy.Should().Be(new VideoCopySpec { TagHvc1 = true, KeepDolbyVision = true });
+        decision.VideoCopy!.Canonical.Should().EndWith("|dvkeep=1");
+        decision.Variants.Should().ContainSingle("a rung would leave Dolby Vision (and decode IPT without the Dolby-Vision-aware mapper)")
+                .Which.Should().Match<PlannedVariant>(v => v.Id == "orig" && v.Hdr == "dolbyvision" && v.Range == VideoRange.Pq && v.Label == "Original · 4K Dolby Vision");
+
+        var p81 = p5 with { DolbyVisionProfile = 8, DolbyVisionCompatibility = 1, ColorTransfer = "smpte2084" };
+        var p81Decision = Decide(p81, Tv(5, 8), new PlaybackOptions { AllowDirectPlay = false }, MacHevcHdr);
+        p81Decision.VideoCopy.Should().Be(new VideoCopySpec { TagHvc1 = true, KeepDolbyVision = true });
+        p81Decision.Variants.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void A_dolby_vision_profile_the_device_does_not_name_plays_from_its_base_layer()
+    {
+        var p7 = HevcHdr10() with { Hdr = HdrFormat.DolbyVision, DolbyVisionProfile = 7, DolbyVisionCompatibility = 6 };
+        var decision = Decide(p7, Tv(5, 8));
+        decision.Method.Should().Be(PlaybackMethod.DirectStream);
+        decision.Reason.Should().Be("Dolby Vision is not supported for direct play");
+        decision.VideoCopy.Should().Be(new VideoCopySpec { TagHvc1 = true, StripDolbyVisionRpu = true }, "HDR10 from the base layer, as before");
+        decision.Variants.Single().Hdr.Should().Be("hdr10");
+
+        // Profile 5 to a device that names only 8: still the Dolby-Vision-aware mapper or nothing.
+        var p5 = p7 with { DolbyVisionProfile = 5, DolbyVisionCompatibility = 0, ColorTransfer = null };
+        Decide(p5, Tv(8)).UnplayableReason.Should().Be(UnplayableReasons.DolbyVisionProfile5);
+    }
+
+    [Fact]
+    public void Profile_five_transcoded_for_a_dolby_vision_device_still_takes_only_the_dolby_vision_aware_mapper()
+    {
+        var p5 = HevcHdr10() with { Hdr = HdrFormat.DolbyVision, DolbyVisionProfile = 5, DolbyVisionCompatibility = 0, ColorTransfer = null };
+        var placebo = MacHevcHdr with { DolbyVisionToneMapper = true, ToneMappers = [new ToneMapperSupport(ToneMapper.Libplacebo, true, [])] };
+        var decision = Decide(p5, Tv(5, 8), new PlaybackOptions { Quality = "720" }, placebo);
+        decision.Method.Should().Be(PlaybackMethod.Transcode);
+        decision.Rung!.ToneMapper.Should().Be(ToneMapper.Libplacebo, "its frames are IPT: no HDR10 rung is encoded from them");
+        decision.Variants.Should().OnlyContain(v => v.Range == VideoRange.Sdr);
+
+        // Without that mapper the Original goes out with its Dolby Vision, over the quality or cap — never a refusal.
+        foreach (var smaller in new[] { new PlaybackOptions { Quality = "720" }, new PlaybackOptions { MaxBitrate = 8_000_000 } })
+        {
+            var original = Decide(p5, Tv(5, 8), smaller, MacHevcHdr);
+            original.Method.Should().Be(PlaybackMethod.DirectPlay);
+            original.Reason.Should().Be("sent as it is: this server can't make Dolby Vision profile 5 smaller, so the Original is sent");
+            var copied = Decide(p5, Tv(5, 8), smaller with { AllowDirectPlay = false }, MacHevcHdr);
+            copied.VideoCopy.Should().Be(new VideoCopySpec { TagHvc1 = true, KeepDolbyVision = true });
+        }
+        // A burned-in subtitle: the players turn the subtitle off on this answer and play the Dolby Vision picture.
+        Decide(p5, Tv(5, 8), new PlaybackOptions { AllowDirectPlay = false, BurnIn = new BurnInSubtitle { Id = "s1", StreamIndex = 3, Format = BurnInFormat.Pgs } }, MacHevcHdr)
+            .UnplayableReason.Should().Be(UnplayableReasons.SubtitleBurnInUnavailable);
+    }
+
+    [Theory]
+    [InlineData("ac3")]
+    [InlineData("eac3")]
+    [InlineData("dts")]
+    public void Dolby_and_dts_audio_direct_play_on_a_device_whose_decoders_list_them(string codec)
+    {
+        var source = H264Mkv() with { Audio = [Audio(1, codec, 6, true)] };
+        Decide(source, Tv()).Method.Should().Be(PlaybackMethod.DirectPlay, "an exact profile lists real decoders, not canPlayType answers");
+        var truehd = Decide(source with { Audio = [Audio(1, "truehd", 8, true)] }, Tv());
+        truehd.Method.Should().Be(PlaybackMethod.DirectStream, "this TV has no TrueHD decoder");
+        truehd.Reason.Should().Be("audio codec truehd not supported");
+    }
+
+    [Fact]
+    public void A_non_default_dolby_track_direct_plays_on_a_device_that_switches_tracks_itself()
+    {
+        var film = HevcHdr10() with { Audio = [Audio(1, "eac3", 6, true), Audio(2, "eac3", 6, false, null, "spa"), Audio(3, "truehd", 8, false)] };
+        var spanish = Decide(film, Tv(), new PlaybackOptions { AudioStreamIndex = 2 });
+        spanish.Method.Should().Be(PlaybackMethod.DirectPlay, "the TV selects the Spanish E-AC-3 track in the file: nothing is converted");
+        spanish.SelectedAudioIndex.Should().Be(2);
+        Decide(film, Tv(), new PlaybackOptions { AudioStreamIndex = 3 }).Method.Should().Be(PlaybackMethod.DirectStream, "no TrueHD decoder on this TV");
+    }
+
+    [Fact]
+    public void Over_hls_dolby_tracks_are_copied_for_a_device_that_plays_them_and_encoded_for_a_browser()
+    {
+        var film = HevcHdr10() with
+        {
+            Audio = [Audio(1, "truehd", 8, true), Audio(2, "eac3", 6, false) with { Bitrate = 768_000 }, Audio(3, "ac3", 6, false), Audio(4, "aac", 2, false, "LC")],
+        };
+        var tv = Decide(film, Tv(), new PlaybackOptions { AllowDirectPlay = false });
+        tv.Audio.Select(a => (a.StreamIndex, a.Spec.Mode, a.Spec.FrameSamples, a.Codec, a.Channels)).Should().Equal(
+            (1, AudioRenditionMode.Aac, 1024, "mp4a.40.2", 2),
+            (2, AudioRenditionMode.Copy, 1536, "ec-3", 6),
+            (3, AudioRenditionMode.Copy, 1536, "ac-3", 6),
+            (4, AudioRenditionMode.Copy, 1024, "mp4a.40.2", 2));
+        tv.Audio[1].Spec.Bitrate.Should().Be(768_000, "the stream's own rate");
+        tv.Audio[2].Spec.Bitrate.Should().Be(640_000, "an unrated AC-3 track declares a 5.1 rate");
+        tv.Audio[1].Spec.Canonical.Should().Be("a2|copy|f1536");
+
+        // A browser's MSE (no exact codecs, even listing them) and a TV whose decoders lack them: AAC, as before.
+        var browser = DeviceProfile.Normalize(ElectronRequest() with { Mse = ElectronRequest().Mse! with { AudioCodecs = ["aac", "ac3", "eac3"] } }, out _)!;
+        Decide(film, browser, new PlaybackOptions { AllowDirectPlay = false }).Audio.Where(a => a.StreamIndex is 2 or 3).Should().OnlyContain(a => a.Spec.Mode == AudioRenditionMode.Aac);
+        var noDolby = DeviceProfile.Normalize(TvRequest() with { Mse = TvRequest().Mse! with { AudioCodecs = ["aac"] } }, out _)!;
+        Decide(film, noDolby, new PlaybackOptions { AllowDirectPlay = false }).Audio.Where(a => a.StreamIndex is 2 or 3).Should().OnlyContain(a => a.Spec.Mode == AudioRenditionMode.Aac);
+    }
+
+    [Fact]
+    public void The_dolby_vision_profile_list_is_validated()
+    {
+        DeviceProfile.Normalize(TvRequest(5, 8), out _)!.DolbyVisionProfiles.Should().BeEquivalentTo([5, 8]);
+        DeviceProfile.Normalize(TvRequest(-1), out var negative).Should().BeNull();
+        negative.Should().ContainSingle().Which.Should().Contain("profile.dolbyVision");
+        DeviceProfile.Normalize(TvRequest(21), out _).Should().BeNull();
+        DeviceProfile.Normalize(TvRequest([.. Enumerable.Range(0, 17)]), out _).Should().BeNull();
+        var old = DeviceProfile.Normalize(ElectronRequest(), out _)!;
+        old.DolbyVisionProfiles.Should().BeEmpty("a profile without the member keeps the base-layer rules");
+        old.ExactCodecs.Should().BeFalse();
     }
 
     /******************************************************************
@@ -309,11 +469,27 @@ public sealed class PlaybackDeciderTests
     }
 
     [Fact]
-    public void Without_an_encoder_or_video_facts_the_version_is_unplayable()
+    public void Without_an_encoder_or_video_facts_the_file_is_still_sent()
     {
-        Decide(HevcHdr10(), Electron(hdrDisplay: false), caps: new PlaybackCapabilities { ZscaleToneMap = true }).UnplayableReason.Should().Be(UnplayableReasons.TranscodeUnavailable);
-        Decide(H264Mkv() with { VideoCodec = null }).UnplayableReason.Should().Be(UnplayableReasons.NoVideo);
-        Decide(H264Mkv() with { Height = null }).UnplayableReason.Should().Be(UnplayableReasons.NoVideo);
+        var noEncoder = new PlaybackCapabilities { ZscaleToneMap = true };
+        // HDR the server cannot convert: its picture is copied as it is (the audio needs no video encoder).
+        var hdr = Decide(HevcHdr10(), Electron(hdrDisplay: false), caps: noEncoder);
+        hdr.Method.Should().Be(PlaybackMethod.DirectStream);
+        hdr.Reason.Should().Be("sent as it is: this server has no H.264 encoder, so HDR is sent to an SDR display");
+
+        // Anything else: the file itself, for the device to try — unless Direct Play already failed on it, or it direct-plays nothing.
+        var mpeg2 = H264Mkv() with { VideoCodec = "mpeg2video", Container = "mpegts", Width = 720, Height = 576 };
+        var tried = Decide(mpeg2, caps: noEncoder);
+        tried.Method.Should().Be(PlaybackMethod.DirectPlay);
+        tried.Reason.Should().Be("sent as it is: this server has no H.264 encoder");
+        tried.SelectedAudioIndex.Should().Be(1);
+        Decide(mpeg2, options: new PlaybackOptions { AllowDirectPlay = false }, caps: noEncoder).UnplayableReason.Should().Be(UnplayableReasons.TranscodeUnavailable);
+
+        Decide(H264Mkv() with { VideoCodec = null }).Should().Match<PlaybackDecision>(d => d.Method == PlaybackMethod.DirectPlay && d.Reason == "sent as it is: the file's video could not be read");
+        Decide(H264Mkv() with { Height = null }, options: new PlaybackOptions { AllowDirectPlay = false }).UnplayableReason.Should().Be(UnplayableReasons.NoVideo);
+        var mseOnly = DeviceProfile.Normalize(ElectronRequest() with { DirectPlay = new DirectPlayProfileRequest() }, out _)!;
+        Decide(H264Mkv() with { VideoCodec = null }, mseOnly).UnplayableReason.Should().Be(UnplayableReasons.NoVideo, "a device that direct-plays nothing gets nothing from it");
+        Decide(H264Mkv(), mseOnly, caps: noEncoder with { H264Encoder = null }).Method.Should().Be(PlaybackMethod.DirectStream, "a copy needs no encoder");
     }
 
     [Fact]
