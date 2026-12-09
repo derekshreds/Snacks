@@ -1,7 +1,7 @@
 # Snacks for Fire TV and Android TV
 
 The Snacks player for Amazon Fire TV and for Android TV and Google TV devices, written in Kotlin with Compose for TV and
-Media3. Package `com.snacks.player.tv`, version 1.3.0.
+Media3. Package `com.snacks.player.tv`, version 1.4.0.
 
 One app, two builds (product flavors) with the same code, package, version and signing key, so either installs over the
 other and keeps its sign-in:

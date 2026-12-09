@@ -598,6 +598,7 @@ public class TranscodingService : IDisposable
         _mediaFileRepo             = mediaFileRepo;
         _notificationService       = notificationService;
         _integrationService        = integrationService;
+        if (integrationService != null) integrationService.FileRenamed = MoveRenamedFileRecordAsync;
         _subtitleExtractionService = subtitleExtractionService;
         _encodeHistoryRepo         = encodeHistoryRepo;
         _log                       = logger;
@@ -8846,6 +8847,34 @@ public class TranscodingService : IDisposable
     /// </summary>
     private static bool ReplacesOriginal(WorkItem workItem, EncoderOptions options) =>
         workItem.Kind == MediaKind.Music ? options.Music.DeleteOriginalFile : options.DeleteOriginalFile;
+
+    /// <summary>
+    ///     Sonarr or Radarr renamed a file this server replaced (<see cref="IntegrationService.FileRenamed"/>): its record
+    ///     moves to the new path with the renamed file's size and modification time, so a scan finds it completed and
+    ///     unchanged and skips it without probing. Without that, the checks that go by path would take it for a new file,
+    ///     and an output above the skip threshold would be encoded again.
+    /// </summary>
+    /// <param name="originalPath"> The replaced original's path, as the encode knew it. </param>
+    /// <param name="renamedPath">  Where the Arr renamed the replacement to, as this server sees it. </param>
+    private async Task MoveRenamedFileRecordAsync(string originalPath, string renamedPath)
+    {
+        try
+        {
+            var renamed = Path.GetFullPath(renamedPath);
+            var file    = new FileInfo(renamed);
+            if (!file.Exists)
+            {
+                Log.Warning($"Renamed file not found at '{renamed}'; its record stays at '{originalPath}'");
+                return;
+            }
+            if (!await _mediaFileRepo.MovePathAsync(Path.GetFullPath(originalPath), renamed, file.Length, file.LastWriteTimeUtc.Ticks))
+                Log.Information($"No record of '{originalPath}' was moved to the renamed '{renamed}'");
+        }
+        catch (Exception ex)
+        {
+            Log.Warning($"Could not move the record of '{originalPath}' to its renamed file: {ex.Message}");
+        }
+    }
 
     /// <summary>
     ///     Marks a work item as failed and records the error in the database.

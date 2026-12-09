@@ -161,7 +161,7 @@ code-signing certificate.
 brew install tesseract leptonica
 ```
 
-Build FFmpeg and stage it in `electron-app/ffmpeg` (rerun only when FFmpeg is updated):
+Build FFmpeg and stage it in `electron-app/ffmpeg` (rerun when FFmpeg is updated or this script changes):
 
 ```bash
 electron-app/scripts/build-ffmpeg-mac.sh
@@ -169,13 +169,22 @@ electron-app/scripts/build-ffmpeg-mac.sh
 
 The script builds the FFmpeg release Homebrew's `ffmpeg@8` formula ships, with the same
 configure options and Homebrew dependency libraries, plus `libzimg` (the `zscale` filter used
-for HDR→SDR tonemapping) and `libvorbis` (Ogg Vorbis music). Stock Homebrew FFmpeg has neither,
-and plain `ffmpeg` is now FFmpeg 9, which the desktop build has not been validated against. It
-installs the Homebrew build dependencies, verifies the source tarball's SHA-256, builds in
-`~/Library/Caches/snacks-ffmpeg-build` (override with `SNACKS_FFMPEG_BUILD_DIR`; the path must
-not contain spaces), and bundles the result with `bundle-ffmpeg-mac.sh`. `build-mac.sh` refuses
-an FFmpeg older than 8.1.2 — the release that fixes the MagicYUV decoder overflow (PixelSmash,
-CVE-2026-8461) — or one without `zscale` and `libvorbis`.
+for HDR→SDR tonemapping), `libvorbis` (Ogg Vorbis music) and `libplacebo` (`--enable-vulkan`,
+`--enable-libplacebo`, `--enable-libshaderc`: the only tone mapper in this build that applies
+Dolby Vision metadata, which Dolby Vision profile 5 needs to convert). Stock Homebrew FFmpeg has
+none of them, and plain `ffmpeg` is now FFmpeg 9, which the desktop build has not been validated
+against. It installs the Homebrew build dependencies (`libplacebo`, `vulkan-loader`,
+`vulkan-headers`, `shaderc` and `molten-vk` among them), verifies the source tarball's SHA-256,
+builds in `~/Library/Caches/snacks-ffmpeg-build` (override with `SNACKS_FFMPEG_BUILD_DIR`; the
+path must not contain spaces), and bundles the result with `bundle-ffmpeg-mac.sh`. The bundle
+adds an `@executable_path` rpath, so FFmpeg finds the bundled Vulkan loader, and ships MoltenVK
+(Vulkan on Metal) with its own manifest in `electron-app/ffmpeg/vulkan/icd.d/`. The app points
+`VK_DRIVER_FILES` at that manifest (`electron-app/main.js`), so no system Vulkan is needed. The
+script stops if `libplacebo` is missing, cannot apply Dolby Vision (`apply_dolbyvision`), or
+MoltenVK was not bundled. `build-mac.sh` refuses an FFmpeg older than 8.1.2 (the release that
+fixes the MagicYUV decoder overflow, PixelSmash, CVE-2026-8461) or one without `zscale` and
+`libvorbis`. It does not check for `libplacebo`, so run this script again before a release
+build.
 
 ### DMG build
 
@@ -437,8 +446,11 @@ Snacks/
 
 ## Releasing
 
-1. **On the Mac:** bump the version (`node scripts/sync-version.mjs`, and the Player's `version` in
-   `players/desktop/package.json` when it changed), write `release-notes/vX.Y.Z.md`, commit and push.
+1. **On the Mac:** bump the version (`<Version>` in `Snacks/Snacks.csproj`, then `node scripts/sync-version.mjs`),
+   and move both players to the same new version together, even when one has no changes: the Player's `version` in
+   `players/desktop/package.json` (and the two matching entries at the top of its `package-lock.json`), and the TV app's
+   `versionName` in `players/android/app/build.gradle.kts`, with its `versionCode` raised by one. Write
+   `release-notes/vX.Y.Z.md`, commit and push.
 2. **`./build-release.sh`** builds everything a Mac can into `release-out/<version>/`: the Mac apps (arm64), both apps'
    Linux packages (x64 and arm64), the server tarballs for the in-container updater, the TV APKs
    (`Snacks-FireTV-<versionName>.apk` and `Snacks-AndroidTV-<versionName>.apk` from `players/android`, signed builds

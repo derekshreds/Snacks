@@ -63,11 +63,13 @@ function buildConfig() {
             enabled: chk('sonarrEnabled'),
             baseUrl: val('sonarrBaseUrl'),
             apiKey:  val('sonarrApiKey'),
+            renameAfterRescan: chk('sonarrRenameAfterRescan'),
         },
         radarr: {
             enabled: chk('radarrEnabled'),
             baseUrl: val('radarrBaseUrl'),
             apiKey:  val('radarrApiKey'),
+            renameAfterRescan: chk('radarrRenameAfterRescan'),
         },
         lidarr: {
             enabled: chk('lidarrEnabled'),
@@ -117,10 +119,12 @@ async function load() {
         setVal('sonarrEnabled',   cfg.sonarr?.enabled);
         setVal('sonarrBaseUrl',   cfg.sonarr?.baseUrl);
         setVal('sonarrApiKey',    cfg.sonarr?.apiKey);
+        setVal('sonarrRenameAfterRescan', cfg.sonarr?.renameAfterRescan);
 
         setVal('radarrEnabled',   cfg.radarr?.enabled);
         setVal('radarrBaseUrl',   cfg.radarr?.baseUrl);
         setVal('radarrApiKey',    cfg.radarr?.apiKey);
+        setVal('radarrRenameAfterRescan', cfg.radarr?.renameAfterRescan);
 
         setVal('lidarrEnabled',   cfg.lidarr?.enabled);
         setVal('lidarrBaseUrl',   cfg.lidarr?.baseUrl);

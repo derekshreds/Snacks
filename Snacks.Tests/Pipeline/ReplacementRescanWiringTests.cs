@@ -12,7 +12,8 @@ namespace Snacks.Tests.Pipeline;
 /// <summary>
 ///     Pins the hand-off from placement to the Arr rescans: a kept output that replaced its
 ///     original asks the owning Arr (Lidarr for music, Sonarr/Radarr for video) to rescan,
-///     and a keep-both output asks nothing. Driven through
+///     and a keep-both output asks nothing; a file Sonarr then renames keeps its record under
+///     the new name. Driven through
 ///     <see cref="TranscodingService.HandleRemoteCompletion"/>, the master's post-download step.
 ///     In the EnvConfigOverrides collection because it mutates SNACKS_WORK_DIR.
 /// </summary>
@@ -39,16 +40,17 @@ public sealed class ReplacementRescanWiringTests : IDisposable
         try { Directory.Delete(_root, recursive: true); } catch { }
     }
 
-    private (TranscodingService svc, RecordingArrs arrs) NewService()
+    private (TranscodingService svc, RecordingArrs arrs) NewService(bool rename = false)
     {
-        var arrs        = new RecordingArrs();
+        var arrs        = new RecordingArrs(Path.Combine(_root, "library", "TV", "Some Show (2020)"));
         var integration = new IntegrationService(new ConfigFileService(new FileService()), new StubFactory(arrs));
         integration.SaveConfig(new IntegrationConfig
         {
             Lidarr = new ArrIntegration { Enabled = true, BaseUrl = "http://lidarr.test:8686", ApiKey = "k" },
-            Sonarr = new ArrIntegration { Enabled = true, BaseUrl = "http://sonarr.test:8989", ApiKey = "k" },
+            Sonarr = new ArrIntegration { Enabled = true, BaseUrl = "http://sonarr.test:8989", ApiKey = "k", RenameAfterRescan = rename },
         });
-        integration.RescanQuietPeriod = TimeSpan.FromMilliseconds(50);
+        integration.RescanQuietPeriod      = TimeSpan.FromMilliseconds(50);
+        integration.ArrCommandPollInterval = TimeSpan.FromMilliseconds(20);
 
         using var svc = new TranscodingService(new FileService(), new FfprobeService(), new NullHubContext(),
                                          _db.CreateRepository(), integrationService: integration);
@@ -130,12 +132,51 @@ public sealed class ReplacementRescanWiringTests : IDisposable
     }
 
 
+    [Fact]
+    public async Task An_episode_sonarr_renames_after_its_rescan_keeps_its_completed_record_under_the_new_name()
+    {
+        // Without the move, the renamed file is a path Snacks never saw, and "already completed" (by path) misses it.
+        var (svc, arrs)    = NewService(rename: true);
+        var (item, output) = Stage("TV/Some Show (2020)/Season 01/Some Show - S01E01.mp4", ".mkv", MediaKind.Video);
+        var repo           = _db.CreateRepository();
+        var original       = Path.GetFullPath(item.Path);
+        await repo.UpsertAsync(new MediaFile
+        {
+            FilePath = original, Directory = Path.GetDirectoryName(original)!, FileName = Path.GetFileName(original),
+            BaseName = Path.GetFileNameWithoutExtension(original), FileSize = 4096, Status = MediaFileStatus.Processing,
+        });
+        var options = new EncoderOptions { DeleteOriginalFile = true };
+
+        await svc.HandleRemoteCompletion(item, output, options.WithStandInOutput());
+        var renamed = Path.Combine(Path.GetDirectoryName(original)!, "Some Show - S01E01 - Pilot [AV1].mkv");
+        await WaitForAsync(() => repo.GetByPathAsync(renamed).GetAwaiter().GetResult() != null);
+
+        arrs.Commands.Should().Equal(
+            "sonarr.test {\"name\":\"RescanSeries\",\"seriesId\":7}",
+            "sonarr.test {\"name\":\"RenameFiles\",\"seriesId\":7,\"files\":[101]}");
+        File.Exists(renamed).Should().BeTrue();
+        (await repo.GetByPathAsync(original)).Should().BeNull();
+        var moved = (await repo.GetByPathAsync(renamed))!;
+        moved.Status.Should().Be(MediaFileStatus.Completed);
+        moved.BaseName.Should().Be("Some Show - S01E01 - Pilot [AV1]");
+        moved.FileSize.Should().Be(new FileInfo(renamed).Length, "the record now describes the renamed file on disk");
+        moved.FileMtime.Should().Be(new FileInfo(renamed).LastWriteTimeUtc.Ticks);
+
+        // Through the real add path: completed and unchanged, so it is skipped before any probe, never queued.
+        (await svc.AddFileAsync(renamed, new EncoderOptions())).Should().BeEmpty();
+        (await repo.GetByPathAsync(renamed))!.Status.Should().Be(MediaFileStatus.Completed);
+    }
+
+
     /******************************************************************
      *  HTTP stubs
      ******************************************************************/
 
-    /// <summary> Serves Lidarr root folders and the Sonarr series list; records commands as "host body". </summary>
-    private sealed class RecordingArrs : HttpMessageHandler
+    /// <summary>
+    ///     Serves Lidarr root folders, the Sonarr series list, its naming settings and rename preview; records commands as
+    ///     "host body", reports every command completed, and carries out a rename on disk under <c>showDir</c>, as Sonarr would.
+    /// </summary>
+    private sealed class RecordingArrs(string showDir) : HttpMessageHandler
     {
         public readonly ConcurrentQueue<string> Commands = new();
 
@@ -147,11 +188,21 @@ public sealed class ReplacementRescanWiringTests : IDisposable
                 "/api/v1/rootfolder"                          => """[{"id":1,"path":"/music"}]""",
                 "/api/v3/series"                              => """[{"id":7,"path":"/tv/Some Show (2020)"}]""",
                 "/api/v1/command" or "/api/v3/command"        => """{"id":1,"status":"queued"}""",
+                "/api/v3/command/1"                           => """{"id":1,"status":"completed"}""",
+                "/api/v3/config/naming"                       => """{"renameEpisodes":true}""",
+                "/api/v3/config/mediamanagement"              => """{"enableMediaInfo":true}""",
+                "/api/v3/rename"                              => """[{"seriesId":7,"episodeFileId":101,"existingPath":"Season 01/Some Show - S01E01.mkv","newPath":"Season 01/Some Show - S01E01 - Pilot [AV1].mkv"}]""",
                 _                                             => null,
             };
             if (json == null) return new HttpResponseMessage(HttpStatusCode.NotFound);
             if (request.Method == HttpMethod.Post)
-                Commands.Enqueue($"{uri.Host} {await request.Content!.ReadAsStringAsync(ct)}");
+            {
+                var body = await request.Content!.ReadAsStringAsync(ct);
+                Commands.Enqueue($"{uri.Host} {body}");
+                if (body.Contains("\"RenameFiles\"", StringComparison.Ordinal))
+                    File.Move(Path.Combine(showDir, "Season 01", "Some Show - S01E01.mkv"),
+                              Path.Combine(showDir, "Season 01", "Some Show - S01E01 - Pilot [AV1].mkv"));
+            }
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(json, Encoding.UTF8, "application/json"),

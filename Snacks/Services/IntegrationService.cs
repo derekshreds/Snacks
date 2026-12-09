@@ -9,7 +9,8 @@ namespace Snacks.Services;
 /// <summary>
 ///     Handles third-party integration persistence plus live test-connection calls,
 ///     library-rescan triggers for Plex / Jellyfin, and per-item rescans in Sonarr / Radarr /
-///     Lidarr after an encode replaces its original. Sonarr / Radarr catalogues also feed the
+///     Lidarr after an encode replaces its original, optionally followed by a Sonarr / Radarr
+///     rename of the replaced files. Sonarr / Radarr catalogues also feed the
 ///     original-language lookup.
 /// </summary>
 public sealed class IntegrationService
@@ -673,18 +674,29 @@ public sealed class IntegrationService
     /// <param name="Scope">         What gets rescanned, as the Arr names it (series/movie/album folder). </param>
     /// <param name="Command">       Body for <c>POST /api/{ApiVersion}/command</c>.                </param>
     /// <param name="RadarrMovieId"> The Radarr movie being rescanned, so its monitored flag can be guarded. </param>
+    /// <param name="ItemId">        The Sonarr series or Radarr movie being rescanned (its rename names it). </param>
     private sealed record ArrRescanTarget(string Flavor, ArrIntegration Arr, string ApiVersion, string Scope, object Command,
-                                          int? RadarrMovieId = null);
+                                          int? RadarrMovieId = null, int? ItemId = null);
 
     // Debounce state per scope key ("{flavor}|{baseUrl}|{scope}"). Ticket identifies the newest
     // pending request (only it fires); LastCommandId is the command an Arr last returned for
-    // the scope, which tells a merged response apart from a freshly queued scan.
+    // the scope, which tells a merged response apart from a freshly queued scan. Replaced holds
+    // the originals (Snacks paths) replaced since the scope's last scan, so the request that fires
+    // can rename every one of them, those of the requests it superseded included.
     private sealed class RescanState
     {
         public long     Ticket;
         public int?     LastCommandId;
         public DateTime Touched;
+        public readonly HashSet<string> Replaced = new(StringComparer.Ordinal);
     }
+
+    /// <summary>
+    ///     Called after Sonarr or Radarr renamed a file Snacks replaced: the original's path as Snacks knew it, then the
+    ///     renamed file's path as Snacks sees it. Snacks moves its record of the encode there, so the renamed file is
+    ///     not taken for a new one. Set once by the transcoder.
+    /// </summary>
+    public Func<string, string, Task>? FileRenamed { get; set; }
     private readonly Dictionary<string, RescanState> _rescanStates = new();
     private readonly object _rescanLock = new();
     private long _rescanTicketSeq;
@@ -747,7 +759,7 @@ public sealed class IntegrationService
                 return;
             }
 
-            await DebouncedRescanAsync(target, rearms: 0);
+            await DebouncedRescanAsync(target, rearms: 0, [path]);
         }
         catch (Exception ex)
         {
@@ -791,16 +803,20 @@ public sealed class IntegrationService
 
         var id = int.Parse(match.Root.Id);
         return isSeries
-            ? new ArrRescanTarget(flavor, arr, "v3", match.Root.Path, new { name = "RescanSeries", seriesId = id })
+            ? new ArrRescanTarget(flavor, arr, "v3", match.Root.Path, new { name = "RescanSeries", seriesId = id }, ItemId: id)
             : new ArrRescanTarget(flavor, arr, "v3", match.Root.Path, new { name = "RescanMovie",  movieId  = id },
-                                  RadarrMovieId: id);
+                                  RadarrMovieId: id, ItemId: id);
     }
 
     /// <summary>
-    ///     Waits out <see cref="RescanQuietPeriod"/> for <paramref name="key"/>.
+    ///     Waits out <see cref="RescanQuietPeriod"/> for <paramref name="key"/>, recording <paramref name="replaced"/> as
+    ///     waiting for the scope's next scan.
     /// </summary>
-    /// <returns> <see langword="false"/> when a later request for the same key re-armed the timer — that one fires instead. </returns>
-    private async Task<bool> WaitForQuietAsync(string key)
+    /// <returns>
+    ///     The originals replaced since the scope's last scan (this request's and those of the requests it superseded),
+    ///     or <see langword="null"/> when a later request for the same key re-armed the timer — that one fires instead.
+    /// </returns>
+    private async Task<IReadOnlyList<string>?> WaitForQuietAsync(string key, IReadOnlyList<string> replaced)
     {
         long ticket;
         lock (_rescanLock)
@@ -811,18 +827,24 @@ public sealed class IntegrationService
             if (!_rescanStates.TryGetValue(key, out var state)) _rescanStates[key] = state = new RescanState();
             state.Ticket  = ticket = ++_rescanTicketSeq;
             state.Touched = DateTime.UtcNow;
+            state.Replaced.UnionWith(replaced);
         }
 
         await Task.Delay(RescanQuietPeriod);
 
         lock (_rescanLock)
-            return _rescanStates.TryGetValue(key, out var state) && state.Ticket == ticket;
+        {
+            if (!_rescanStates.TryGetValue(key, out var state) || state.Ticket != ticket) return null;
+            var taken = state.Replaced.ToList();
+            state.Replaced.Clear();
+            return taken;
+        }
     }
 
-    private async Task DebouncedRescanAsync(ArrRescanTarget target, int rearms)
+    private async Task DebouncedRescanAsync(ArrRescanTarget target, int rearms, IReadOnlyList<string> replaced)
     {
         var key = $"{target.Flavor}|{target.Arr.BaseUrl.TrimEnd('/')}|{target.Scope}";
-        if (!await WaitForQuietAsync(key)) return;
+        if (await WaitForQuietAsync(key, replaced) is not { } scanned) return;
 
         int? lastCommandId;
         lock (_rescanLock)
@@ -847,58 +869,82 @@ public sealed class IntegrationService
             }
         }
 
-        // Without a command id the scan can't be followed, so there's nothing to wait on.
-        if (restoreMonitoring && command.Value.id is int commandId)
-            await RestoreRadarrMonitoringAsync(target, commandId);
-
         // The Arrs fold a new command into an identical one that is queued *or already
         // running* and answer with that command. Getting our previous id back as "started"
         // means the scan may have listed the folder before this file landed, so re-arm for
         // a fresh scan once it's done.
-        if (command.Value.id is int id && id == lastCommandId
-            && string.Equals(command.Value.status, "started", StringComparison.OrdinalIgnoreCase)
-            && rearms < ArrRescanMaxRearms)
+        var rearm = command.Value.id is int mergedId && mergedId == lastCommandId
+                    && string.Equals(command.Value.status, "started", StringComparison.OrdinalIgnoreCase)
+                    && rearms < ArrRescanMaxRearms;
+
+        // A rename waits for the scan that reads the new file's media details, so it follows the last scan, never a
+        // merged one; a scan Snacks can't follow (no command id) gets none.
+        var renames = target.Arr.RenameAfterRescan && target.Flavor is "Sonarr" or "Radarr" && target.ItemId != null
+            ? scanned
+            : [];
+
+        // Without a command id the scan can't be followed, so there's nothing to wait on.
+        string? scanStatus = null;
+        if (command.Value.id is int commandId && (restoreMonitoring || (renames.Count > 0 && !rearm)))
+            scanStatus = await WaitForArrCommandAsync(target, commandId);
+
+        if (restoreMonitoring && command.Value.id != null)
+            await RestoreRadarrMonitoringAsync(target, scanStatus);
+
+        if (rearm)
         {
-            await DebouncedRescanAsync(target, rearms + 1);
+            await DebouncedRescanAsync(target, rearms + 1, scanned);
+            return;
         }
+
+        if (renames.Count == 0) return;
+        if (command.Value.id == null)
+            Log.Information($"{target.Flavor}: rescan of '{target.Scope}' has no command id to follow; not renaming its files");
+        else if (scanStatus == "completed")
+            await RenameReplacedAsync(target, renames);
+        else
+            Log.Warning($"{target.Flavor}: rescan of '{target.Scope}' ended {scanStatus ?? "unread"}; not renaming its files");
     }
 
-    /// <summary> Posts <paramref name="target"/>'s command. </summary>
+    /// <summary> Posts <paramref name="command"/> (default: <paramref name="target"/>'s rescan) to <paramref name="target"/>'s Arr. </summary>
+    /// <param name="target">  The Arr and scope. </param>
+    /// <param name="command"> Body for <c>POST /api/{ApiVersion}/command</c>; null for the rescan. </param>
+    /// <param name="what">    What the command does, for the log ("rescan", "rename"). </param>
     /// <returns>
     ///     The command id (<see langword="null"/> if the response had none) and status the Arr
     ///     answered with, or <see langword="null"/> when the post failed.
     /// </returns>
-    private async Task<(int? id, string status)?> PostArrCommandAsync(ArrRescanTarget target)
+    private async Task<(int? id, string status)?> PostArrCommandAsync(ArrRescanTarget target, object? command = null, string what = "rescan")
     {
         var http     = _httpClientFactory.CreateClient();
         http.Timeout = TimeSpan.FromSeconds(10);
 
         var req = new HttpRequestMessage(HttpMethod.Post, $"{target.Arr.BaseUrl.TrimEnd('/')}/api/{target.ApiVersion}/command")
         {
-            Content = new StringContent(JsonSerializer.Serialize(target.Command), Encoding.UTF8, "application/json"),
+            Content = new StringContent(JsonSerializer.Serialize(command ?? target.Command), Encoding.UTF8, "application/json"),
         };
         req.Headers.TryAddWithoutValidation("X-Api-Key", target.Arr.ApiKey);
         using var resp = await http.SendAsync(req);
         if (!resp.IsSuccessStatusCode)
         {
-            Log.Warning($"{target.Flavor} rescan of '{target.Scope}' failed: HTTP {(int)resp.StatusCode}");
+            Log.Warning($"{target.Flavor} {what} of '{target.Scope}' failed: HTTP {(int)resp.StatusCode}");
             return null;
         }
 
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
         int? id    = doc.RootElement.TryGetProperty("id", out var idEl) && idEl.TryGetInt32(out var i) ? i : null;
         var status = doc.RootElement.TryGetProperty("status", out var stEl) ? stEl.GetString() ?? "" : "";
-        Log.Information($"{target.Flavor}: rescan of '{target.Scope}' requested (command {id?.ToString() ?? "without id"}, {status})");
+        Log.Information($"{target.Flavor}: {what} of '{target.Scope}' requested (command {id?.ToString() ?? "without id"}, {status})");
         return (id, status);
     }
 
     /// <summary>
-    ///     Waits for Radarr's rescan to finish, then re-monitors the movie if the scan
-    ///     unmonitored it. Only called when the movie was monitored before the rescan.
+    ///     Polls an Arr command until it leaves <c>queued</c>/<c>started</c> or <see cref="_arrCommandWaitLimit"/> passes.
+    ///     Three failed reads in a row end the wait.
     /// </summary>
-    private async Task RestoreRadarrMonitoringAsync(ArrRescanTarget target, int commandId)
+    /// <returns> The last status read, lower-cased (<c>queued</c>/<c>started</c> on a timeout), or <see langword="null"/> when unreadable. </returns>
+    private async Task<string?> WaitForArrCommandAsync(ArrRescanTarget target, int commandId)
     {
-        var movieId  = target.RadarrMovieId!.Value;
         var baseUrl  = target.Arr.BaseUrl.TrimEnd('/');
         var deadline = DateTime.UtcNow + _arrCommandWaitLimit;
 
@@ -907,7 +953,7 @@ public sealed class IntegrationService
         while (DateTime.UtcNow < deadline)
         {
             await Task.Delay(ArrCommandPollInterval);
-            status = await GetArrJsonStringAsync(target.Arr, $"{baseUrl}/api/v3/command/{commandId}", "status");
+            status = await GetArrJsonStringAsync(target.Arr, $"{baseUrl}/api/{target.ApiVersion}/command/{commandId}", "status");
             if (status == null)
             {
                 if (++misses < 3) continue; // transient read failure — ask again
@@ -918,10 +964,21 @@ public sealed class IntegrationService
             }
             if (status is not ("queued" or "started")) break;
         }
+        return status;
+    }
 
-        if (status is "queued" or "started")
+    /// <summary>
+    ///     Re-monitors the movie if Radarr's rescan, which ended with <paramref name="scanStatus"/>, unmonitored it. Only
+    ///     called when the movie was monitored before the rescan.
+    /// </summary>
+    private async Task RestoreRadarrMonitoringAsync(ArrRescanTarget target, string? scanStatus)
+    {
+        var movieId  = target.RadarrMovieId!.Value;
+        var baseUrl  = target.Arr.BaseUrl.TrimEnd('/');
+
+        if (scanStatus is "queued" or "started")
         {
-            Log.Warning($"Radarr: rescan of '{target.Scope}' still {status} after {_arrCommandWaitLimit.TotalMinutes:F0} min; " +
+            Log.Warning($"Radarr: rescan of '{target.Scope}' still {scanStatus} after {_arrCommandWaitLimit.TotalMinutes:F0} min; " +
                         "not checking whether it unmonitored the movie");
             return;
         }
@@ -942,6 +999,159 @@ public sealed class IntegrationService
             Log.Information($"Radarr: re-monitored '{target.Scope}' after the rescan unmonitored it for the replaced file");
         else
             Log.Warning($"Radarr: could not re-monitor '{target.Scope}': HTTP {(int)resp.StatusCode}");
+    }
+
+    /// <summary>
+    ///     Asks Sonarr or Radarr to rename the files Snacks replaced in <paramref name="target"/>'s series or movie with
+    ///     its own naming format, after the rescan that read their new media details (a codec in the name then matches
+    ///     the new file). Only the replaced files are renamed, never the rest of the series, and nothing is renamed while
+    ///     the app's own renaming is off: its preview would then propose the original release names. Once the rename
+    ///     has finished, <see cref="FileRenamed"/> is told where each file went.
+    /// </summary>
+    /// <param name="target">    The Sonarr series or Radarr movie that was rescanned. </param>
+    /// <param name="originals"> The replaced originals, as Snacks knew them. </param>
+    private async Task RenameReplacedAsync(ArrRescanTarget target, IReadOnlyList<string> originals)
+    {
+        try
+        {
+            var isSeries = target.Flavor == "Sonarr";
+            var itemId   = target.ItemId!.Value;
+            var baseUrl  = target.Arr.BaseUrl.TrimEnd('/');
+
+            // The rescan re-reads a replaced file's codec and quality only with "Analyse video files" on (its default):
+            // without that, a rename would name the new file after the old one's details.
+            var media = await GetArrJsonAsync(target.Arr, $"{baseUrl}/api/v3/config/mediamanagement");
+            if (media is not { } mediaConfig || !mediaConfig.TryGetProperty("enableMediaInfo", out var analyses)
+                || analyses.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                Log.Warning($"{target.Flavor}: could not read its media management settings; not renaming the files replaced in '{target.Scope}'");
+                return;
+            }
+            if (!analyses.GetBoolean())
+            {
+                Log.Information($"{target.Flavor}: Analyse video files is off in its Media Management settings, so its names can't follow " +
+                                $"the new files; the files replaced in '{target.Scope}' keep their names");
+                return;
+            }
+
+            var naming = await GetArrJsonAsync(target.Arr, $"{baseUrl}/api/v3/config/naming");
+            var renameSetting = isSeries ? "renameEpisodes" : "renameMovies";
+            if (naming is not { } config || !config.TryGetProperty(renameSetting, out var on) || on.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                Log.Warning($"{target.Flavor}: could not read its naming settings; not renaming the files replaced in '{target.Scope}'");
+                return;
+            }
+            if (!on.GetBoolean())
+            {
+                Log.Information($"{target.Flavor}: {(isSeries ? "Rename Episodes" : "Rename Movies")} is off in its Media Management settings; " +
+                                $"the files replaced in '{target.Scope}' keep their names");
+                return;
+            }
+
+            var preview = await GetArrJsonAsync(target.Arr, $"{baseUrl}/api/v3/rename?{(isSeries ? "seriesId" : "movieId")}={itemId}");
+            if (preview is not { ValueKind: JsonValueKind.Array } entries)
+            {
+                Log.Warning($"{target.Flavor}: could not read its rename preview for '{target.Scope}'; not renaming");
+                return;
+            }
+
+            var fileIdName = isSeries ? "episodeFileId" : "movieFileId";
+            var renames    = new List<(int FileId, string Original, string Renamed, string From, string To)>();
+            foreach (var entry in entries.EnumerateArray())
+            {
+                if (!entry.TryGetProperty(fileIdName, out var idEl) || !idEl.TryGetInt32(out var fileId)) continue;
+                var from = entry.TryGetProperty("existingPath", out var e) ? e.GetString() : null;
+                var to   = entry.TryGetProperty("newPath", out var n) ? n.GetString() : null;
+                if (string.IsNullOrWhiteSpace(from) || string.IsNullOrWhiteSpace(to)) continue;
+                foreach (var original in originals)
+                {
+                    if (RenamedSnacksPath(original, from, to) is not { } renamed) continue;
+                    renames.Add((fileId, original, renamed, from, to));
+                    break;
+                }
+            }
+
+            if (renames.Count == 0)
+            {
+                Log.Information($"{target.Flavor}: the files replaced in '{target.Scope}' already have the names it gives them");
+                return;
+            }
+
+            var fileIds = renames.Select(r => r.FileId).Distinct().ToArray();
+            object command = isSeries
+                ? new { name = "RenameFiles", seriesId = itemId, files = fileIds }
+                : new { name = "RenameFiles", movieId  = itemId, files = fileIds };
+            var posted = await PostArrCommandAsync(target, command, "rename");
+            if (posted?.id is not int commandId) return;
+
+            var status = await WaitForArrCommandAsync(target, commandId);
+            if (status != "completed")
+            {
+                Log.Warning($"{target.Flavor}: rename in '{target.Scope}' ended {status ?? "unread"}; Snacks keeps its records of those files as they were");
+                return;
+            }
+
+            foreach (var r in renames)
+            {
+                Log.Information($"{target.Flavor}: renamed '{r.From}' to '{r.To}' in '{target.Scope}'");
+                if (FileRenamed is { } renamed) await renamed(r.Original, r.Renamed);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning($"{target.Flavor} rename error for '{target.Scope}': {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    ///     Where a file Snacks replaced lands after an Arr rename, as Snacks sees it; <see langword="null"/> when the
+    ///     rename preview entry is not that file. The entry's paths are relative to the series or movie folder:
+    ///     <paramref name="existingRelative"/> must name the original's file stem (the replacement keeps it, whatever its
+    ///     extension) and the folders above it within that folder (<c>Season 01</c>), and <paramref name="newRelative"/>
+    ///     is then laid onto the series or movie folder as Snacks sees it.
+    /// </summary>
+    /// <param name="snacksOriginal">   The replaced original's path, as Snacks knew it. </param>
+    /// <param name="existingRelative"> The preview's <c>existingPath</c>, either separator. </param>
+    /// <param name="newRelative">      The preview's <c>newPath</c>, either separator. </param>
+    internal static string? RenamedSnacksPath(string snacksOriginal, string existingRelative, string newRelative)
+    {
+        static string[] Segments(string relative) => relative.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
+
+        var existing = Segments(existingRelative);
+        var renamed  = Segments(newRelative);
+        if (existing.Length == 0 || renamed.Length == 0 || renamed.Any(s => s is "." or "..")) return null;
+        if (!string.Equals(Path.GetFileNameWithoutExtension(existing[^1]), Path.GetFileNameWithoutExtension(snacksOriginal),
+                           StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var folder = Path.GetDirectoryName(snacksOriginal);
+        for (var i = existing.Length - 2; i >= 0; i--)
+        {
+            if (folder == null || !string.Equals(Path.GetFileName(folder), existing[i], StringComparison.OrdinalIgnoreCase)) return null;
+            folder = Path.GetDirectoryName(folder);
+        }
+        return folder == null ? null : Path.Combine([folder, .. renamed]);
+    }
+
+    /// <summary> GETs <paramref name="url"/> as JSON; <see langword="null"/> on failure. </summary>
+    private async Task<JsonElement?> GetArrJsonAsync(ArrIntegration arr, string url)
+    {
+        try
+        {
+            var http     = _httpClientFactory.CreateClient();
+            http.Timeout = TimeSpan.FromSeconds(10);
+            var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.TryAddWithoutValidation("X-Api-Key", arr.ApiKey);
+            using var resp = await http.SendAsync(req);
+            if (!resp.IsSuccessStatusCode) return null;
+
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            return doc.RootElement.Clone();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
