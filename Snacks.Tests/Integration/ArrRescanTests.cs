@@ -14,7 +14,9 @@ namespace Snacks.Tests.Integration;
 ///     a Lidarr album folder, a Sonarr series, or a Radarr movie, never a library-wide scan —
 ///     and replacements within the same item coalesce into one command. A request the Arr
 ///     merged into a scan that was already running is re-armed so the replacement isn't
-///     missed, and a movie Radarr unmonitored during the rescan is monitored again. Mutates
+///     missed, and a movie Radarr unmonitored during the rescan is monitored again. With
+///     renaming switched on, the replaced Sonarr / Radarr files alone are renamed once their
+///     scan has finished, and Snacks is told where each went. Mutates
 ///     the process-wide SNACKS_WORK_DIR, so it shares the EnvConfigOverrides collection.
 /// </summary>
 [Collection("EnvConfigOverrides")]
@@ -26,6 +28,18 @@ public sealed class ArrRescanTests : IDisposable
 
     private const string SeriesJson = """[{"id":5,"path":"/tv/Other Show (2019)"},{"id":7,"path":"/tv/Some Show (2020)"}]""";
     private const string MoviesJson = """[{"id":3,"path":"/movies/Other Movie (2001)"},{"id":9,"path":"/movies/Some Movie (2010)"}]""";
+
+    // Sonarr's and Radarr's rename previews: paths relative to the series or movie folder.
+    private const string SeriesRenameJson = """
+        [{"seriesId":7,"seasonNumber":1,"episodeNumbers":[1],"episodeFileId":101,"existingPath":"Season 01/Some Show - S01E01.mkv","newPath":"Season 01/Some Show - S01E01 - Pilot [AV1].mkv"},
+         {"seriesId":7,"seasonNumber":1,"episodeNumbers":[2],"episodeFileId":102,"existingPath":"Season 01/Some Show - S01E02.mkv","newPath":"Season 01/Some Show - S01E02 - Second [AV1].mkv"},
+         {"seriesId":7,"seasonNumber":1,"episodeNumbers":[3],"episodeFileId":103,"existingPath":"Season 01/Some Show - S01E03.mkv","newPath":"Season 01/Some Show - S01E03 - Third [HEVC].mkv"}]
+        """;
+    private const string MovieRenameJson = """[{"movieId":9,"movieFileId":55,"existingPath":"Some Movie (2010).mkv","newPath":"Some Movie (2010) [AV1].mkv"}]""";
+    private const string NamingOn  = """{"renameEpisodes":true,"renameMovies":true}""";
+    private const string NamingOff = """{"renameEpisodes":false,"renameMovies":false}""";
+    private const string MediaInfoOn  = """{"enableMediaInfo":true}""";
+    private const string MediaInfoOff = """{"enableMediaInfo":false}""";
 
     private readonly string  _workDir;
     private readonly string? _priorWorkDir;
@@ -44,14 +58,15 @@ public sealed class ArrRescanTests : IDisposable
         try { Directory.Delete(_workDir, recursive: true); } catch { }
     }
 
-    private static IntegrationService NewService(FakeServers servers, bool lidarr = true, bool sonarr = true, bool radarr = true)
+    private static IntegrationService NewService(FakeServers servers, bool lidarr = true, bool sonarr = true, bool radarr = true,
+                                                 bool rename = false)
     {
         var svc = new IntegrationService(new ConfigFileService(new FileService()), new StubFactory(servers));
         svc.SaveConfig(new IntegrationConfig
         {
-            Lidarr = new ArrIntegration { Enabled = lidarr, BaseUrl = "http://lidarr.test:8686/", ApiKey = "lidarr-key" },
-            Sonarr = new ArrIntegration { Enabled = sonarr, BaseUrl = "http://sonarr.test:8989",  ApiKey = "sonarr-key" },
-            Radarr = new ArrIntegration { Enabled = radarr, BaseUrl = "http://radarr.test:7878",  ApiKey = "radarr-key" },
+            Lidarr = new ArrIntegration { Enabled = lidarr, BaseUrl = "http://lidarr.test:8686/", ApiKey = "lidarr-key", RenameAfterRescan = rename },
+            Sonarr = new ArrIntegration { Enabled = sonarr, BaseUrl = "http://sonarr.test:8989",  ApiKey = "sonarr-key", RenameAfterRescan = rename },
+            Radarr = new ArrIntegration { Enabled = radarr, BaseUrl = "http://radarr.test:7878",  ApiKey = "radarr-key", RenameAfterRescan = rename },
         });
         svc.RescanQuietPeriod      = TimeSpan.FromMilliseconds(150);
         svc.ArrCommandPollInterval = TimeSpan.FromMilliseconds(20);
@@ -386,6 +401,190 @@ public sealed class ArrRescanTests : IDisposable
 
 
     /******************************************************************
+     *  Rename after the rescan
+     ******************************************************************/
+
+    private static IReadOnlyList<PostedCommand> Renames(FakeServers servers)
+        => servers.Commands.Where(c => c.Body.GetProperty("name").GetString() == "RenameFiles").ToList();
+
+    private static int[] FilesOf(PostedCommand command)
+        => command.Body.GetProperty("files").EnumerateArray().Select(e => e.GetInt32()).ToArray();
+
+    [Fact]
+    public async Task Renaming_is_off_unless_switched_on()
+    {
+        var servers = new FakeServers(series: SeriesJson, movies: MoviesJson, naming: NamingOn, rename: SeriesRenameJson);
+        var svc     = NewService(servers);
+
+        svc.QueueArrRescan(ShowDir + "/Season 01/Some Show - S01E01.mkv", MediaKind.Video);
+        await SettleAsync(() => servers.Commands.Count >= 1);
+
+        servers.Commands.Should().ContainSingle().Which.Body.GetProperty("name").GetString().Should().Be("RescanSeries");
+        servers.RequestPaths.Should().NotContain(p => p.StartsWith("/api/v3/command/") || p == "/api/v3/rename" || p.StartsWith("/api/v3/config/"),
+            "with renaming off, the rescan sends exactly what it sent before");
+    }
+
+
+    [Fact]
+    public async Task A_replaced_episode_alone_is_renamed_once_its_rescan_has_finished()
+    {
+        var servers = new FakeServers(series: SeriesJson, movies: MoviesJson, naming: NamingOn, rename: SeriesRenameJson,
+            commandStatuses: ["queued", "started", "completed"]);
+        var svc     = NewService(servers, rename: true);
+        var moved   = new ConcurrentQueue<(string, string)>();
+        svc.FileRenamed = (from, to) => { moved.Enqueue((from, to)); return Task.CompletedTask; };
+
+        var original = ShowDir + "/Season 01/Some Show - S01E01.mkv";
+        svc.QueueArrRescan(original, MediaKind.Video);
+        await SettleAsync(() => !moved.IsEmpty);
+
+        servers.Commands.Select(c => c.Body.GetProperty("name").GetString()).Should().Equal("RescanSeries", "RenameFiles");
+        var rename = Renames(servers).Single();
+        rename.Host.Should().Be("sonarr.test");
+        rename.Body.GetProperty("seriesId").GetInt32().Should().Be(7);
+        FilesOf(rename).Should().Equal([101], "only the file Snacks replaced, never the series' other files the preview lists");
+        servers.Urls.Should().Contain("/api/v3/rename?seriesId=7");
+
+        // The preview is read only after the scan reported "completed" (two polls said it was still going).
+        var paths = servers.RequestPaths.ToList();
+        paths.FindLastIndex(p => p.StartsWith("/api/v3/command/")).Should().BeGreaterThan(paths.IndexOf("/api/v3/config/naming"),
+            "the rename command is followed too");
+        paths.IndexOf("/api/v3/config/mediamanagement").Should().BeLessThan(paths.IndexOf("/api/v3/config/naming"));
+        var polls = paths.Select((p, i) => (p, i)).Where(x => x.p.StartsWith("/api/v3/command/")).Select(x => x.i).ToList();
+        polls.Should().HaveCountGreaterThanOrEqualTo(4, "three scan polls, then the rename's");
+        polls[2].Should().BeLessThan(paths.IndexOf("/api/v3/config/mediamanagement"), "nothing is read for the rename until the scan completed");
+
+        moved.Should().Equal((original, Path.Combine(ShowDir, "Season 01", "Some Show - S01E01 - Pilot [AV1].mkv")));
+    }
+
+
+    [Fact]
+    public async Task A_replaced_movie_is_renamed_whatever_its_old_extension()
+    {
+        var servers = new FakeServers(series: SeriesJson, movies: MoviesJson, naming: NamingOn, rename: MovieRenameJson);
+        var svc     = NewService(servers, rename: true);
+        var moved   = new ConcurrentQueue<(string, string)>();
+        svc.FileRenamed = (from, to) => { moved.Enqueue((from, to)); return Task.CompletedTask; };
+
+        // The original was an MP4; the replacement Radarr found is an MKV of the same name.
+        var original = MovieDir + "/Some Movie (2010).mp4";
+        svc.QueueArrRescan(original, MediaKind.Video);
+        await SettleAsync(() => !moved.IsEmpty);
+
+        var rename = Renames(servers).Should().ContainSingle().Subject;
+        rename.Host.Should().Be("radarr.test");
+        rename.Body.GetProperty("movieId").GetInt32().Should().Be(9);
+        FilesOf(rename).Should().Equal(55);
+        servers.Urls.Should().Contain("/api/v3/rename?movieId=9");
+        moved.Should().Equal((original, Path.Combine(MovieDir, "Some Movie (2010) [AV1].mkv")));
+    }
+
+
+    [Fact]
+    public async Task Episodes_replaced_together_are_renamed_in_one_command()
+    {
+        var servers = new FakeServers(series: SeriesJson, movies: MoviesJson, naming: NamingOn, rename: SeriesRenameJson);
+        var svc     = NewService(servers, rename: true);
+        svc.RescanQuietPeriod = BurstQuietPeriod;
+
+        svc.QueueArrRescan(ShowDir + "/Season 01/Some Show - S01E01.mkv", MediaKind.Video);
+        await Task.Delay(30);
+        svc.QueueArrRescan(ShowDir + "/Season 01/Some Show - S01E03.mkv", MediaKind.Video);
+        await SettleAsync(() => Renames(servers).Count >= 1);
+
+        servers.Commands.Count(c => c.Body.GetProperty("name").GetString() == "RescanSeries").Should().Be(1);
+        FilesOf(Renames(servers).Should().ContainSingle().Subject).Should().BeEquivalentTo([101, 103]);
+    }
+
+
+    [Theory]
+    [InlineData(MediaInfoOff, "Analyse video files is off: the rescan kept the old file's codec, so the name can't follow the new one")]
+    [InlineData(null,         "the media management settings could not be read")]
+    public async Task Nothing_is_renamed_unless_sonarr_reads_the_new_files_details(string? mediaInfo, string because)
+    {
+        var servers = new FakeServers(series: SeriesJson, movies: MoviesJson, naming: NamingOn, rename: SeriesRenameJson, mediaInfo: mediaInfo);
+        var svc     = NewService(servers, rename: true);
+
+        svc.QueueArrRescan(ShowDir + "/Season 01/Some Show - S01E01.mkv", MediaKind.Video);
+        await SettleAsync(() => servers.RequestPaths.Contains("/api/v3/config/mediamanagement"));
+
+        Renames(servers).Should().BeEmpty(because);
+        servers.RequestPaths.Should().NotContain("/api/v3/rename", because);
+    }
+
+
+    [Theory]
+    [InlineData(NamingOff, SeriesRenameJson, "renaming is off in Sonarr: its preview would propose the release names")]
+    [InlineData(null,      SeriesRenameJson, "the naming settings could not be read")]
+    [InlineData(NamingOn,  "[]",             "Sonarr already names the file as it would")]
+    public async Task Nothing_is_renamed_without_a_rename_sonarr_would_make(string? naming, string preview, string because)
+    {
+        var servers = new FakeServers(series: SeriesJson, movies: MoviesJson, naming: naming, rename: preview);
+        var svc     = NewService(servers, rename: true);
+
+        svc.QueueArrRescan(ShowDir + "/Season 01/Some Show - S01E01.mkv", MediaKind.Video);
+        await SettleAsync(() => servers.RequestPaths.Contains("/api/v3/config/naming"));
+
+        Renames(servers).Should().BeEmpty(because);
+        if (naming != NamingOn) servers.RequestPaths.Should().NotContain("/api/v3/rename", because);
+    }
+
+
+    [Theory]
+    [InlineData("failed")]
+    [InlineData("aborted")]
+    public async Task A_scan_that_did_not_complete_renames_nothing(string status)
+    {
+        var servers = new FakeServers(series: SeriesJson, movies: MoviesJson, naming: NamingOn, rename: SeriesRenameJson,
+            commandStatuses: [status]);
+        var svc     = NewService(servers, rename: true);
+
+        svc.QueueArrRescan(ShowDir + "/Season 01/Some Show - S01E01.mkv", MediaKind.Video);
+        await SettleAsync(() => servers.RequestPaths.Any(p => p.StartsWith("/api/v3/command/")));
+
+        Renames(servers).Should().BeEmpty();
+        servers.RequestPaths.Should().NotContain(p => p.StartsWith("/api/v3/config/"));
+    }
+
+
+    [Fact]
+    public async Task A_file_whose_scan_was_merged_is_renamed_after_the_rearmed_scan()
+    {
+        // E01's scan runs as command 7; E02's request is merged into it ("started", id 7), so E02's
+        // rename waits for the re-armed scan (command 8) rather than following a scan that may have missed it.
+        var servers = new FakeServers(series: SeriesJson, movies: MoviesJson, naming: NamingOn, rename: SeriesRenameJson,
+            responses: [(7, "started"), (7, "started"), (8, "queued")]);
+        var svc     = NewService(servers, rename: true);
+
+        svc.QueueArrRescan(ShowDir + "/Season 01/Some Show - S01E01.mkv", MediaKind.Video);
+        await SettleAsync(() => Renames(servers).Count >= 1);
+        svc.QueueArrRescan(ShowDir + "/Season 01/Some Show - S01E02.mkv", MediaKind.Video);
+        await SettleAsync(() => Renames(servers).Count >= 2);
+
+        servers.Commands.Select(c => c.Body.GetProperty("name").GetString())
+            .Should().Equal("RescanSeries", "RenameFiles", "RescanSeries", "RescanSeries", "RenameFiles");
+        Renames(servers).Select(FilesOf).Should().BeEquivalentTo(new[] { new[] { 101 }, new[] { 102 } }, o => o.WithStrictOrdering());
+    }
+
+
+    [Theory]
+    [InlineData("Season 01/Some Show - S01E01.mkv",  "Season 01/Some Show - S01E01 - Pilot.mkv", new[] { "Season 01", "Some Show - S01E01 - Pilot.mkv" })]
+    [InlineData("Season 01\\Some Show - S01E01.mkv", "Season 1\\Some Show - S01E01 - Pilot.mkv", new[] { "Season 1", "Some Show - S01E01 - Pilot.mkv" })]
+    [InlineData("season 01/SOME SHOW - S01E01.MKV",  "Season 01/Some Show - S01E01 - Pilot.mkv", new[] { "Season 01", "Some Show - S01E01 - Pilot.mkv" })]
+    [InlineData("Season 02/Some Show - S01E01.mkv",  "Season 02/Some Show - S01E01 - Pilot.mkv", null)]
+    [InlineData("Season 01/Some Show - S01E02.mkv",  "Season 01/Some Show - S01E02 - Two.mkv",   null)]
+    [InlineData("Season 01/Some Show - S01E01.mkv",  "../Some Show - S01E01.mkv",                null)]
+    public void The_renamed_path_follows_the_preview_from_the_series_folder(string existing, string renamed, string[]? expected)
+    {
+        var original = ShowDir + "/Season 01/Some Show - S01E01.mp4";
+
+        var result = IntegrationService.RenamedSnacksPath(original, existing, renamed);
+
+        result.Should().Be(expected == null ? null : Path.Combine([ShowDir, .. expected]));
+    }
+
+
+    /******************************************************************
      *  HTTP stubs
      ******************************************************************/
 
@@ -393,13 +592,13 @@ public sealed class ArrRescanTests : IDisposable
     private sealed record PostedCommand(string Host, string Path, string ApiKey, JsonElement Body);
 
     /// <summary>
-    ///     Minimal Lidarr / Sonarr / Radarr. Serves catalogues and root folders,
+    ///     Minimal Lidarr / Sonarr / Radarr. Serves catalogues, root folders and the settings a rename reads,
     ///     records each command, and answers commands with the next scripted (id, status) —
     ///     fresh incrementing ids once the script runs out.
     /// </summary>
     private sealed class FakeServers : HttpMessageHandler
     {
-        private readonly string? _lidarrRoots, _series, _movies;
+        private readonly string? _lidarrRoots, _series, _movies, _naming, _rename, _mediaInfo;
         private readonly ConcurrentQueue<(int?, string)> _responses;
         private readonly ConcurrentQueue<bool?>          _monitoredReads;
         private readonly ConcurrentQueue<string?>        _commandStatuses;
@@ -409,17 +608,25 @@ public sealed class ArrRescanTests : IDisposable
 
         private readonly ConcurrentQueue<PostedCommand> _commands     = new();
         private readonly ConcurrentQueue<string>        _paths        = new();
+        private readonly ConcurrentQueue<string>        _urls         = new();
         private readonly ConcurrentQueue<JsonElement>   _editorPuts   = new();
         public int Requests;
 
         /// <param name="monitoredReads">  Successive answers for a Radarr movie's <c>monitored</c> flag (last one repeats; <see langword="null"/> = HTTP 500). </param>
         /// <param name="commandStatuses">    Successive answers for a command's status (last one repeats; default "completed"; <see langword="null"/> = HTTP 500). </param>
         /// <param name="unmonitorAfterScan"> Like Radarr with "Unmonitor Deleted Movies": the movie reads monitored until a status poll reports "completed". Overrides <paramref name="monitoredReads"/>. </param>
+        /// <param name="naming">  <c>/api/v3/config/naming</c> (null = HTTP 404). </param>
+        /// <param name="rename">  <c>/api/v3/rename</c>, the rename preview (null = HTTP 404). </param>
+        /// <param name="mediaInfo"> <c>/api/v3/config/mediamanagement</c> (default: Analyse video files on; null = HTTP 404). </param>
         public FakeServers(string? lidarrRoots = null, string? series = null, string? movies = null,
                            (int? id, string status)[]? responses = null,
                            bool?[]? monitoredReads = null, string?[]? commandStatuses = null,
-                           bool unmonitorAfterScan = false)
+                           bool unmonitorAfterScan = false, string? naming = null, string? rename = null,
+                           string? mediaInfo = MediaInfoOn)
         {
+            _mediaInfo          = mediaInfo;
+            _naming             = naming;
+            _rename             = rename;
             _lidarrRoots        = lidarrRoots;
             _series             = series;
             _movies             = movies;
@@ -431,6 +638,7 @@ public sealed class ArrRescanTests : IDisposable
 
         public IReadOnlyList<PostedCommand> Commands          => _commands.ToList();
         public IReadOnlyList<string>        RequestPaths      => _paths.ToList();
+        public IReadOnlyList<string>        Urls              => _urls.ToList();
         public IReadOnlyList<JsonElement>   EditorPuts        => _editorPuts.ToList();
         public int Reads(string path) => _paths.Count(p => p == path);
 
@@ -439,13 +647,16 @@ public sealed class ArrRescanTests : IDisposable
             Interlocked.Increment(ref Requests);
             var uri = request.RequestUri!;
             _paths.Enqueue(uri.AbsolutePath);
+            _urls.Enqueue(uri.PathAndQuery);
 
             if (request.Method == HttpMethod.Post && uri.AbsolutePath.EndsWith("/command"))
             {
                 var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct)).RootElement.Clone();
                 var key  = request.Headers.TryGetValues("X-Api-Key", out var keys) ? keys.Single() : "";
                 _commands.Enqueue(new PostedCommand(uri.Host, uri.AbsolutePath, key, body));
-                var (id, status) = _responses.TryDequeue(out var scripted)
+                // The script answers rescans; a rename always gets a fresh command.
+                var rescan = body.GetProperty("name").GetString() != "RenameFiles";
+                var (id, status) = rescan && _responses.TryDequeue(out var scripted)
                     ? scripted
                     : (Interlocked.Increment(ref _nextId), "queued");
                 return Json(id is int i ? JsonSerializer.Serialize(new { id = i, status }) : JsonSerializer.Serialize(new { status }));
@@ -480,6 +691,9 @@ public sealed class ArrRescanTests : IDisposable
                 case "/api/v1/rootfolder" when _lidarrRoots != null: return Json(_lidarrRoots);
                 case "/api/v3/series"     when _series      != null: return Json(_series);
                 case "/api/v3/movie"      when _movies      != null: return Json(_movies);
+                case "/api/v3/config/naming" when _naming   != null: return Json(_naming);
+                case "/api/v3/config/mediamanagement" when _mediaInfo != null: return Json(_mediaInfo);
+                case "/api/v3/rename"     when _rename      != null: return Json(_rename);
                 case "/api/v1/system/status":
                 case "/api/v3/system/status":                        return Json("""{"appName":"Fake"}""");
                 default:

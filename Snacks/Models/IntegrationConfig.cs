@@ -60,6 +60,14 @@ public sealed class ArrIntegration
 
     /// <summary> Whether this integration is active. </summary>
     public bool Enabled { get; set; } = false;
+
+    /// <summary>
+    ///     Sonarr and Radarr only (Lidarr ignores it): once the rescan that follows a replaced original has finished, ask
+    ///     the app to rename the files Snacks replaced with its own naming format, so a codec or quality in the name
+    ///     matches the new file. Off by default. Nothing is renamed while the app's own renaming (Rename Episodes,
+    ///     Rename Movies) is off.
+    /// </summary>
+    public bool RenameAfterRescan { get; set; } = false;
 }
 
 /// <summary> TheTVDB v4 connection settings. </summary>

@@ -149,6 +149,8 @@
             </div>
             <div class="mb-2"><label class="form-label">Base URL</label><input type="text" class="form-control form-control-sm" id="sonarrBaseUrl" placeholder="http://192.168.1.10:8989"></div>
             <div class="mb-2"><label class="form-label">API Key</label><input type="password" class="form-control form-control-sm" id="sonarrApiKey"></div>
+            <div class="form-check mb-1"><input class="form-check-input" type="checkbox" id="sonarrRenameAfterRescan"><label class="form-check-label" for="sonarrRenameAfterRescan">Rename replaced episodes after the rescan</label></div>
+            <div class="form-text mt-0 mb-2">Once Sonarr has rescanned a file Snacks replaced, it renames that file with its own naming format, so a codec in the name matches the new file. Needs <strong>Analyse video files</strong> and <strong>Rename Episodes</strong> on in Sonarr.</div>
             <div class="d-flex gap-2"><button class="btn btn-sm btn-outline-primary" id="testSonarr"><i class="fas fa-vial me-1"></i>Test</button><span class="small align-self-center" id="sonarrTestResult"></span></div>
         </div>
     </div>
@@ -162,6 +164,8 @@
             </div>
             <div class="mb-2"><label class="form-label">Base URL</label><input type="text" class="form-control form-control-sm" id="radarrBaseUrl" placeholder="http://192.168.1.10:7878"></div>
             <div class="mb-2"><label class="form-label">API Key</label><input type="password" class="form-control form-control-sm" id="radarrApiKey"></div>
+            <div class="form-check mb-1"><input class="form-check-input" type="checkbox" id="radarrRenameAfterRescan"><label class="form-check-label" for="radarrRenameAfterRescan">Rename replaced movies after the rescan</label></div>
+            <div class="form-text mt-0 mb-2">Once Radarr has rescanned a file Snacks replaced, it renames that file with its own naming format, so a codec in the name matches the new file. Needs <strong>Analyse video files</strong> and <strong>Rename Movies</strong> on in Radarr.</div>
             <div class="d-flex gap-2"><button class="btn btn-sm btn-outline-primary" id="testRadarr"><i class="fas fa-vial me-1"></i>Test</button><span class="small align-self-center" id="radarrTestResult"></span></div>
         </div>
     </div>

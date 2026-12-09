@@ -168,6 +168,43 @@ public class MediaFileRepository
         }
 
         /// <summary>
+        ///     Moves a file's record to the path the file was renamed to (by Sonarr or Radarr after Snacks replaced it), keeping
+        ///     its status and history, and records the renamed file's size and modification time: a scan then finds it known and
+        ///     unchanged, and skips it without probing, instead of taking it for a new or changed file. A record already at the
+        ///     new path that a scan only saw (<see cref="MediaFileStatus.Unseen" />) gives way; any other is left alone.
+        /// </summary>
+        /// <param name="normalizedPath"> The record's current path (the original Snacks replaced). </param>
+        /// <param name="newNormalizedPath"> The renamed file's normalized absolute path. </param>
+        /// <param name="fileSize"> The renamed file's size in bytes. </param>
+        /// <param name="fileMtimeTicks"> The renamed file's last write time (UTC ticks). </param>
+        /// <returns> <see langword="true" /> when the record was moved. </returns>
+        public async Task<bool> MovePathAsync(string normalizedPath, string newNormalizedPath, long fileSize, long fileMtimeTicks)
+        {
+            using var context = await _contextFactory.CreateDbContextAsync();
+            var file = await context.MediaFiles.FirstOrDefaultAsync(f => f.FilePath == normalizedPath);
+            if (file == null) return false;
+
+            var there = string.Equals(normalizedPath, newNormalizedPath, StringComparison.Ordinal)
+                ? null
+                : await context.MediaFiles.FirstOrDefaultAsync(f => f.FilePath == newNormalizedPath);
+            if (there != null)
+            {
+                if (there.Status != MediaFileStatus.Unseen) return false;
+                context.MediaFiles.Remove(there);
+                await SaveChangesWithRetryAsync(context);
+            }
+
+            file.FilePath  = newNormalizedPath;
+            file.Directory = Path.GetDirectoryName(newNormalizedPath) ?? "";
+            file.FileName  = Path.GetFileName(newNormalizedPath);
+            file.BaseName  = Path.GetFileNameWithoutExtension(newNormalizedPath);
+            file.FileSize  = fileSize;
+            file.FileMtime = fileMtimeTicks;
+            await SaveChangesWithRetryAsync(context);
+            return true;
+        }
+
+        /// <summary>
         ///     Updates the processing status of a file by path, optionally recording a failure reason.
         ///     <see cref="MediaFile.CompletedAt" /> is set automatically when <paramref name="status" />
         ///     is <see cref="MediaFileStatus.Completed" />.
