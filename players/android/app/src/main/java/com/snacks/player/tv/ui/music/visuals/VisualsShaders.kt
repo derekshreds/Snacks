@@ -2,7 +2,7 @@ package com.snacks.player.tv.ui.music.visuals
 
 /**
  * The visuals' GLSL ES 3.00, exactly the desktop's (players/desktop/renderer/js/music/visuals/engine.js), written by
- * players/android/scripts/sync-visual-shaders.py; VisualsShadersTest fails when the two drift. Do not edit by hand.
+ * players/android/scripts/sync-visual-shaders.py; MusicVisualsTest fails when the two drift. Do not edit by hand.
  */
 object VisualsShaders {
     const val V2 = """#version 300 es

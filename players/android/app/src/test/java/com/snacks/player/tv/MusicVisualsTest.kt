@@ -109,6 +109,33 @@ class MusicVisualsTest {
         assertArrayEquals(FloatArray(3), out, 0f)
     }
 
+    /**
+     * The visuals analyse what is heard: the tap knows the media time of its newest sample (the sink's buffer times) and the
+     * time being heard (the sink's position, which the player's lip sync goes by), and reads that far back, a little sooner
+     * for the picture's way to the screen; before it knows, a fixed guess; a seek starts it again.
+     */
+    @Test
+    fun theVisualsReadTheSoundBeingHeardByTheMusicsOwnClock() {
+        val tap = MusicTap().apply { active = true }
+        tap.flush(48_000, 1, C.ENCODING_PCM_16BIT)
+        val guess = tap.delayFrames()
+        assertEquals("before the clock: about a sink's buffer and a TV's output", 14_400, guess)
+        // A second of sound from 10 s into the song while 10.6 s is being heard.
+        tap.presenting(10_000_000L)
+        tap.handleBuffer(ByteBuffer.allocate(48_000 * 2).order(ByteOrder.nativeOrder()))
+        tap.heard(10_600_000L)
+        // The newest sample is at 11 s: what is heard (10.6 s, 60 ms sooner) is 0.34 s behind it.
+        assertEquals(16_320, tap.delayFrames())
+        // 100 ms on, nothing written: what is heard has moved on, 100 ms nearer the newest.
+        ShadowSystemClock.advanceBy(Duration.ofMillis(100))
+        assertEquals(11_520, tap.delayFrames())
+        // The next buffer carries on from the last one's end.
+        tap.handleBuffer(ByteBuffer.allocate(4_800 * 2).order(ByteOrder.nativeOrder()))
+        assertEquals(16_320, tap.delayFrames())
+        tap.flush(48_000, 1, C.ENCODING_PCM_16BIT)
+        assertEquals("a seek: the guess until the clock is known again", guess, tap.delayFrames())
+    }
+
     /* ---------- The engine's reading of the music and the cover ---------- */
 
     @Test

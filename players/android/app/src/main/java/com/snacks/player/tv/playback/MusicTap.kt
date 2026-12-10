@@ -17,7 +17,8 @@ import kotlin.math.sqrt
  * newest second of the decoded PCM, mixed to mono, for [MusicSpectrum] to analyse on the visuals' own thread. It runs on the
  * playback thread: nothing is allocated per buffer, and while no visual shows ([active] false) it returns at once. The tee
  * passes the sound on untouched, before the player's volume; bitstream (passthrough) audio never reaches a tee, so the
- * visuals idle then.
+ * visuals idle then. It also keeps the music's clock (PlayerFactory's sink reports [presenting] and [heard]): [delayFrames]
+ * says how far behind its newest sample the sound being heard is, so the visuals analyse what is heard.
  */
 @OptIn(UnstableApi::class)
 class MusicTap : TeeAudioProcessor.AudioBufferSink {
@@ -33,8 +34,41 @@ class MusicTap : TeeAudioProcessor.AudioBufferSink {
     private val ring = FloatArray(RING)
     @Volatile private var written = 0L
     @Volatile private var lastWriteAt = 0L
+    // The clock: the media time of the buffer the sink is taking, of the ring's end, and the one heard at [heardAt].
+    @Volatile private var pendingUs = UNKNOWN
+    @Volatile private var endUs = UNKNOWN
+    @Volatile private var heardUs = UNKNOWN
+    @Volatile private var heardAt = 0L
+
+    /** The sink is taking a buffer that starts at media time [presentationTimeUs] (the tee sees it next). */
+    fun presenting(presentationTimeUs: Long) {
+        pendingUs = presentationTimeUs
+    }
+
+    /** The sink is playing media time [positionUs] out now (Long.MIN_VALUE: it can't say yet). */
+    fun heard(positionUs: Long) {
+        if (positionUs == Long.MIN_VALUE || positionUs == C.TIME_UNSET) return
+        heardUs = positionUs
+        heardAt = SystemClock.elapsedRealtimeNanos()
+    }
+
+    /**
+     * How many frames behind the ring's newest one the sound being heard now is, [LOOK_AHEAD_US] sooner (the picture's own
+     * way to the screen, and the analyser's smoothing): the delay for [latest]. Before the clock is known, a fixed guess.
+     */
+    fun delayFrames(): Int {
+        val end = endUs
+        val heard = heardUs
+        if (end == UNKNOWN || heard == UNKNOWN) return (sampleRate * FALLBACK_DELAY_US / 1_000_000L).toInt()
+        val now = heard + (SystemClock.elapsedRealtimeNanos() - heardAt) / 1000 + LOOK_AHEAD_US
+        return ((end - now) * sampleRate / 1_000_000L).toInt().coerceIn(0, RING / 2)
+    }
 
     override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
+        // A seek or a new format: the clock starts again with the next buffers.
+        pendingUs = UNKNOWN
+        endUs = UNKNOWN
+        heardUs = UNKNOWN
         if (sampleRateHz > 0) sampleRate = sampleRateHz
         channels = channelCount.coerceAtLeast(1)
         this.encoding = encoding
@@ -59,8 +93,12 @@ class MusicTap : TeeAudioProcessor.AudioBufferSink {
             w++
             at += frame
         }
+        val frames = w - written
         written = w
         lastWriteAt = SystemClock.elapsedRealtime()
+        val start = if (pendingUs != UNKNOWN) pendingUs else endUs
+        pendingUs = UNKNOWN
+        if (start != UNKNOWN) endUs = start + frames * 1_000_000L / sampleRate
     }
 
     private fun sampleAt(buffer: ByteBuffer, index: Int): Float = when (encoding) {
@@ -94,6 +132,11 @@ class MusicTap : TeeAudioProcessor.AudioBufferSink {
         const val RING = 1 shl 16
         const val MASK = (RING - 1).toLong()
         const val QUIET_MS = 400L
+        const val UNKNOWN = Long.MIN_VALUE
+        /** Before the clock is known: about a sink's buffer and a TV's output. */
+        const val FALLBACK_DELAY_US = 300_000L
+        /** Two display frames (the picture's way to the screen) and the analyser's smoothing. */
+        const val LOOK_AHEAD_US = 60_000L
     }
 }
 

@@ -51,6 +51,16 @@ class VisualsRenderer(
 
     private var failed = false
     private var drawn = false
+    // The screen's buffer as it is this frame (VisualsSurface): the last pass draws to all of it.
+    private var screenW = 0
+    private var screenH = 0
+
+    /** The size of the buffer this frame goes to (GL thread, before [onDrawFrame]). */
+    fun screen(width: Int, height: Int) {
+        screenW = width
+        screenH = height
+    }
+    private var packedFloat = true
     private var w = 0
     private var h = 0
     private val start = SystemClock.elapsedRealtimeNanos()
@@ -92,6 +102,8 @@ class VisualsRenderer(
             val extensions = GLES30.glGetString(GLES30.GL_EXTENSIONS).orEmpty()
             Log.i(TAG, "GPU: ${GLES30.glGetString(GLES30.GL_RENDERER)} · ${GLES30.glGetString(GLES30.GL_VERSION)} · half-float targets ${"GL_EXT_color_buffer_half_float" in extensions || "GL_EXT_color_buffer_float" in extensions}")
             if ("GL_EXT_color_buffer_half_float" !in extensions && "GL_EXT_color_buffer_float" !in extensions) throw IllegalStateException("no half-float render targets")
+            // R11G11B10F is renderable only with EXT_color_buffer_float; half floats alone take RGBA16F for it.
+            packedFloat = "GL_EXT_color_buffer_float" in extensions
             GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
             for ((name, body) in VisualsShaders.PASSES) if (name !in DESKTOP_ONLY) programs[name] = program(VisualsShaders.V2, VisualsShaders.F2 + body)
             programs["dustUpdate"] = program(VisualsShaders.DUST_UPDATE, VisualsShaders.FEEDBACK_F, arrayOf("oPos", "oVel"))
@@ -189,7 +201,7 @@ class VisualsRenderer(
     // ---- Analysis ----
 
     private fun analyse(dt: Float, now: Double) {
-        tap.latest(window, (tap.sampleRate * OUTPUT_DELAY_SECONDS).toInt())
+        tap.latest(window, tap.delayFrames())
         spectrum.analyse(window)
         val historyRow = analysis.update(spectrum.bytes, dt, now)
         copy = 1 - copy
@@ -355,7 +367,7 @@ class VisualsRenderer(
         val (internal, format) = when (channels) {
             1 -> GLES30.GL_R16F to GLES30.GL_RED
             2 -> GLES30.GL_RG16F to GLES30.GL_RG
-            3 -> GLES30.GL_R11F_G11F_B10F to GLES30.GL_RGB
+            3 -> if (packedFloat) GLES30.GL_R11F_G11F_B10F to GLES30.GL_RGB else GLES30.GL_RGBA16F to GLES30.GL_RGBA
             else -> GLES30.GL_RGBA16F to GLES30.GL_RGBA
         }
         GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, internal, width, height, 0, format, GLES30.GL_HALF_FLOAT, null)
@@ -387,7 +399,7 @@ class VisualsRenderer(
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, target?.fbo ?: 0)
         // A pass that draws every pixel: the tiler need not load the old ones first.
         if (fresh && target != null) GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, 1, intArrayOf(GLES30.GL_COLOR_ATTACHMENT0), 0)
-        GLES30.glViewport(0, 0, target?.w ?: w, target?.h ?: h)
+        GLES30.glViewport(0, 0, target?.w ?: if (screenW > 0) screenW else w, target?.h ?: if (screenH > 0) screenH else h)
         GLES30.glBindVertexArray(quadVao)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
     }
@@ -696,8 +708,6 @@ class VisualsRenderer(
         /** The desktop's under-the-controls exposure. */
         private const val UNDER_UI_EXPOSURE = 0.78f
         /** How far the sound the tap hands over runs ahead of the speakers (the audio sink's buffer); to be measured on the TV. */
-        const val OUTPUT_DELAY_SECONDS = 0.2
-
         /** The desktop's passes the TV draws its own way (TvShaders): not compiled here. */
         private val DESKTOP_ONLY = setOf("splats", "fluidShow", "down", "up", "composite")
 

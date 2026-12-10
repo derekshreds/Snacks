@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes the TV's VisualsShaders.kt from the desktop engine (players/desktop/renderer/js/music/visuals/engine.js): one
-shader source for both players. VisualsShadersTest fails when the two drift; run this, then rebuild."""
+shader source for both players. MusicVisualsTest fails when the two drift; run this, then rebuild."""
 import pathlib, re
 
 root = pathlib.Path(__file__).resolve().parents[2]
@@ -22,7 +22,7 @@ lines = [
     "",
     "/**",
     " * The visuals' GLSL ES 3.00, exactly the desktop's (players/desktop/renderer/js/music/visuals/engine.js), written by",
-    " * players/android/scripts/sync-visual-shaders.py; VisualsShadersTest fails when the two drift. Do not edit by hand.",
+    " * players/android/scripts/sync-visual-shaders.py; MusicVisualsTest fails when the two drift. Do not edit by hand.",
     " */",
     "object VisualsShaders {",
 ]

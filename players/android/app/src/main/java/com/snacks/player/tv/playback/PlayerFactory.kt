@@ -33,7 +33,7 @@ object PlayerFactory {
      * The player. [audioTap] (music only): a TeeAudioProcessor in its audio sink hands the decoded sound to Now Playing's
      * visuals (MusicTap), passing it on untouched; video players have none.
      */
-    fun create(context: Context, serverBase: String, token: () -> String?, audioTap: androidx.media3.exoplayer.audio.TeeAudioProcessor.AudioBufferSink? = null): ExoPlayer {
+    fun create(context: Context, serverBase: String, token: () -> String?, audioTap: MusicTap? = null): ExoPlayer {
         val origin = Uri.parse(serverBase)
         val http = DefaultHttpDataSource.Factory()
             .setConnectTimeoutMs(10_000)
@@ -144,11 +144,22 @@ class SessionLoadControl(targetBufferBytes: Int) : DefaultLoadControl(
  * otherwise): the decoded PCM goes to [tap] as it passes, unchanged. Bitstream (passthrough) audio skips the chain.
  */
 @OptIn(UnstableApi::class)
-class TappedRenderersFactory(context: Context, private val tap: androidx.media3.exoplayer.audio.TeeAudioProcessor.AudioBufferSink) : DefaultRenderersFactory(context) {
-    override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): androidx.media3.exoplayer.audio.AudioSink =
-        androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+class TappedRenderersFactory(context: Context, private val tap: MusicTap) : DefaultRenderersFactory(context) {
+    override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): androidx.media3.exoplayer.audio.AudioSink {
+        val sink = androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
             .setEnableFloatOutput(enableFloatOutput)
             .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
             .setAudioProcessors(arrayOf(androidx.media3.exoplayer.audio.TeeAudioProcessor(tap)))
             .build()
+        // The music's clock for the tap: the time of each buffer the sink takes, and the time being heard (the sink's
+        // position, which the player's own lip sync goes by), so the visuals analyse what is heard now.
+        return object : androidx.media3.exoplayer.audio.ForwardingAudioSink(sink) {
+            override fun handleBuffer(buffer: java.nio.ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
+                tap.presenting(presentationTimeUs)
+                val handled = super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+                if (tap.active) tap.heard(sink.getCurrentPositionUs(false))
+                return handled
+            }
+        }
+    }
 }

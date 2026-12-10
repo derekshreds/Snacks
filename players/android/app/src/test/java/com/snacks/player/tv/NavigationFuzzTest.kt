@@ -6218,6 +6218,31 @@ class NavigationFuzzTest {
     }
 
     /**
+     * Music playing keeps the TV's screen on, as a film does (the TV sleeps after its own timeout without a press); stopped,
+     * the screen is the TV's again, after a few seconds' grace (a track's start buffers a moment).
+     */
+    @Test
+    fun musicPlayingKeepsTheScreenOnAndStoppedGivesItBack() {
+        val (graph, _) = launch(Start.HOME)
+        fun held(view: android.view.View): Boolean =
+            view.keepScreenOn || (view is android.view.ViewGroup && (0 until view.childCount).any { held(view.getChildAt(it)) })
+        val window = compose.activity.window.decorView
+        assertFalse("nothing playing: the TV's own timeout", held(window))
+        val tracks = (1..2).map { com.snacks.player.tv.api.Item(id = 960 + it, type = "track", title = "Song $it", durationSeconds = 30.0) }
+        compose.runOnUiThread {
+            graph.music.play(null, tracks, 0)
+            com.snacks.player.tv.ui.NavigatorProbe.current!!.push(com.snacks.player.tv.ui.Screen.NowPlaying)
+        }
+        settle(500)
+        assertTrue("playing: the screen stays on", held(window))
+        compose.runOnUiThread { graph.music.stop() }
+        settle(1_000)
+        assertTrue("just stopped: still on for the grace", held(window))
+        settle(com.snacks.player.tv.ui.MUSIC_SCREEN_GRACE_MS + 1_000)
+        assertFalse("stopped: the TV's own timeout again", held(window))
+    }
+
+    /**
      * Now Playing's queue: a row chosen while the album is paused plays that track from its start, as the desktop's queue
      * jump does (it plays).
      */

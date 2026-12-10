@@ -5,7 +5,6 @@ import android.graphics.SurfaceTexture
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.EGLExt
-import android.opengl.GLSurfaceView
 import android.util.Log
 import android.view.Choreographer
 import android.view.TextureView
@@ -19,7 +18,7 @@ import android.view.TextureView
  */
 class VisualsSurface(
     context: Context,
-    private val renderer: GLSurfaceView.Renderer,
+    private val renderer: VisualsRenderer,
     private val width: Int,
     private val height: Int,
     private val onFailure: (String) -> Unit,
@@ -101,6 +100,7 @@ class VisualsSurface(
                 EGL14.eglDestroyContext(display, context)
                 return onFailure("no window surface")
             }
+            val size = IntArray(2)
             try {
                 renderer.onSurfaceCreated(null, null)
                 renderer.onSurfaceChanged(null, width, height)
@@ -111,6 +111,13 @@ class VisualsSurface(
                         running
                     }
                     if (!go) break
+                    // The TextureView sets its buffers back to its own size when it makes its layer again (the app back in
+                    // front after the TV slept), and says nothing: the picture would fill only a corner. Ours again.
+                    // (That frame is drawn at the size it has.)
+                    if (EGL14.eglQuerySurface(display, surface, EGL14.EGL_WIDTH, size, 0) && EGL14.eglQuerySurface(display, surface, EGL14.EGL_HEIGHT, size, 1)) {
+                        if (size[0] != width || size[1] != height) texture.setDefaultBufferSize(width, height)
+                        renderer.screen(size[0], size[1])
+                    }
                     renderer.onDrawFrame(null)
                     if (!EGL14.eglSwapBuffers(display, surface)) Log.w("SnacksVisuals", "swap failed: 0x${Integer.toHexString(EGL14.eglGetError())}")
                 }
