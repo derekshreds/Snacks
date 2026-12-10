@@ -321,6 +321,33 @@ public sealed partial class PlaybackSessionApiTests(PlaybackTestMedia media, Xun
     }
 
     [FfmpegFact]
+    public async Task The_preferred_audio_language_is_the_selected_track_when_the_create_names_none_played_directly_where_the_device_switches_tracks_else_the_default_rendition()
+    {
+        await using var h = await SessionHarness.StartAsync();
+        var movie = h.Movie();
+        await h.UseMediaAsync(movie, media.Get("h264.mkv")); // English AAC (the file's default), then Spanish AC-3
+        (await h.SendAsync(h.Browse.Adult, HttpMethod.Put, "me/preferences", new { audioLanguage = "spa" })).StatusCode.Should().Be(HttpStatusCode.OK);
+        static List<string?> Selected(JsonObject session)
+            => session["audioTracks"]!.AsArray().Where(a => a!["selected"]!.GetValue<bool>()).Select(a => a!["language"]?.GetValue<string>()).ToList();
+
+        // The TV (its own AC-3 decoder, any track of a file): the file itself, with the Spanish track named for the player to
+        // switch to — the file's own default is English.
+        var tv = await h.CreateAsync(h.Browse.Adult, new { itemId = movie, subtitleId = "off", profile = Profiles.Tv });
+        tv["method"]!.GetValue<string>().Should().Be("directPlay", "the TV plays the Spanish AC-3 track of the file itself");
+        Selected(tv).Should().Equal("spa");
+        (await h.SendAsync(h.Browse.Adult, HttpMethod.Delete, Base(tv).TrimEnd('/'))).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        // The desktop (AC-3 never direct-plays in Chromium): HLS whose default audio rendition is the Spanish one.
+        var desktop = await h.CreateAsync(h.Browse.Adult, new { itemId = movie, subtitleId = "off", profile = Profiles.Electron });
+        desktop["method"]!.GetValue<string>().Should().Be("directStream");
+        Selected(desktop).Should().Equal("spa");
+        var master = await h.TextAsync(h.Browse.Adult, desktop["playbackUrl"]!.GetValue<string>());
+        Lines(master, "#EXT-X-MEDIA:TYPE=AUDIO").Single(l => l.Contains("DEFAULT=YES")).Should().Contain("LANGUAGE=\"spa\"");
+        (await h.SendAsync(h.Browse.Adult, HttpMethod.Delete, Base(desktop).TrimEnd('/'))).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        await WaitForNoProcessesAsync(h, TimeSpan.FromSeconds(5));
+    }
+
+    [FfmpegFact]
     public async Task A_transcode_only_session_serves_its_rung_from_the_start_and_after_a_far_seek_and_stops_ffmpeg_at_the_end()
     {
         await using var h = await SessionHarness.StartAsync();

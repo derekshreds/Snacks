@@ -228,6 +228,20 @@
         </div>
     </div>
 
+    <div class="col-md-6">
+        <div class="encoder-panel rounded">
+            <h6 class="fw-bold mb-3"><i class="fas fa-image me-2 text-primary"></i>TheAudioDB</h6>
+            <div class="form-text mb-3">Artist photos, backgrounds and logos that fanart.tv doesn't have, while the media server's "Fetch music info and artwork online" setting is on. Snacks uses TheAudioDB's free key, which allows 30 lookups a minute.</div>
+            <details id="audioDbOwnKey">
+                <summary class="form-label fw-semibold" id="audioDbOwnKeyToggle">Use your own TheAudioDB key (optional)</summary>
+                <div class="mt-2">
+                    <div class="mb-2"><label class="form-label" for="audioDbApiKey">Premium API key</label><input type="password" class="form-control form-control-sm" id="audioDbApiKey" autocomplete="off"></div>
+                    <div class="form-text">Leave empty to use the free key. A premium key replaces it: Snacks then uses TheAudioDB's v2 API, at up to 100 lookups a minute.</div>
+                </div>
+            </details>
+        </div>
+    </div>
+
     <div class="col-12">
         <button class="btn btn-primary" id="saveIntegrationConfig"><i class="fas fa-save me-1"></i> Save Integrations</button>
     </div>

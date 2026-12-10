@@ -75,6 +75,9 @@ class MusicController(
         surround.recover()
     }
 
+    /** The music's decoded sound for Now Playing's visuals (inert until a visual shows: MusicTap.active). */
+    val tap = MusicTap()
+
     data class State(
         val queue: List<Item> = emptyList(),
         val index: Int = -1,
@@ -137,7 +140,7 @@ class MusicController(
         val base = serverBase() ?: return
         if (tracks.isEmpty()) return
         val codecs = CapabilityProbe.capabilities(context).audioCodecs
-        val exo = player ?: PlayerFactory.create(context, base, token).also {
+        val exo = player ?: PlayerFactory.create(context, base, token, audioTap = tap).also {
             it.addListener(listener)
             // Music: audio focus (another app's sound pauses it), a network wake lock to keep streaming when the TV shows
             // something else, and a media session so the remote's play/pause, next and previous reach it in or out of

@@ -29,7 +29,11 @@ import com.snacks.player.tv.auth.DeviceIdentity
 @OptIn(UnstableApi::class)
 object PlayerFactory {
 
-    fun create(context: Context, serverBase: String, token: () -> String?): ExoPlayer {
+    /**
+     * The player. [audioTap] (music only): a TeeAudioProcessor in its audio sink hands the decoded sound to Now Playing's
+     * visuals (MusicTap), passing it on untouched; video players have none.
+     */
+    fun create(context: Context, serverBase: String, token: () -> String?, audioTap: androidx.media3.exoplayer.audio.TeeAudioProcessor.AudioBufferSink? = null): ExoPlayer {
         val origin = Uri.parse(serverBase)
         val http = DefaultHttpDataSource.Factory()
             .setConnectTimeoutMs(10_000)
@@ -42,7 +46,7 @@ object PlayerFactory {
         }
         val sources = DefaultMediaSourceFactory(authorized).setLoadErrorHandlingPolicy(SessionLoadErrorPolicy())
         val load = SessionLoadControl(targetBufferBytes(Runtime.getRuntime().maxMemory()))
-        val renderers = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+        val renderers = (if (audioTap == null) DefaultRenderersFactory(context) else TappedRenderersFactory(context, audioTap)).setEnableDecoderFallback(true)
         // The server's ladder mixes codecs (HEVC at 1080, H.264 below it, the Original in its own codec): Auto may adapt
         // across them (Media3 keeps to one codec by default).
         val selector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(context).apply {
@@ -133,4 +137,18 @@ class SessionLoadControl(targetBufferBytes: Int) : DefaultLoadControl(
 ) {
     override fun shouldContinueLoading(parameters: androidx.media3.exoplayer.LoadControl.Parameters): Boolean =
         PlayerFactory.keepsLoading(super.shouldContinueLoading(parameters), parameters.bufferedDurationUs)
+}
+
+/**
+ * The default renderers with a [TeeAudioProcessor] in the audio sink's processor chain (DefaultRenderersFactory's own sink
+ * otherwise): the decoded PCM goes to [tap] as it passes, unchanged. Bitstream (passthrough) audio skips the chain.
+ */
+@OptIn(UnstableApi::class)
+class TappedRenderersFactory(context: Context, private val tap: androidx.media3.exoplayer.audio.TeeAudioProcessor.AudioBufferSink) : DefaultRenderersFactory(context) {
+    override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): androidx.media3.exoplayer.audio.AudioSink =
+        androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+            .setAudioProcessors(arrayOf(androidx.media3.exoplayer.audio.TeeAudioProcessor(tap)))
+            .build()
 }

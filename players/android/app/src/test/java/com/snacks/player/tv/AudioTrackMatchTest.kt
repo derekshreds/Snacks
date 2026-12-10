@@ -59,6 +59,18 @@ class AudioTrackMatchTest {
     }
 
     @Test
+    fun theTrackPlayingIsTheSessionsOwnWhenRenditionsLookTheSame() {
+        // Two English 5.1 tracks, both sent as AAC renditions: the one playing is the one the session sends, whichever it is.
+        val twins = listOf(Listed(1, "en", 6, "ac3"), Listed(2, "en", 6, "eac3"))
+        val renditions = listOf(Candidate("en", 6, "aac"), Candidate("en", 6, "aac"))
+        assertEquals(2, AudioTrackMatch.listedFor(twins, renditions, 0, directPlay = false, current = 2)?.index)
+        assertEquals(1, AudioTrackMatch.listedFor(twins, renditions, 1, directPlay = false, current = 1)?.index)
+        // A closer match still wins over the session's own (stereo playing, the session's track 5.1).
+        val mixed = listOf(Listed(1, "en", 2, "aac"), Listed(2, "en", 6, "aac"))
+        assertEquals(1, AudioTrackMatch.listedFor(mixed, listOf(Candidate("en", 2, "aac")), 0, directPlay = false, current = 2)?.index)
+    }
+
+    @Test
     fun theCodecBreaksATieBetweenRenditionsOfOneLanguage() {
         val dolby = listOf(Listed(1, "en", 6, "aac"), Listed(2, "en", 6, "eac3"))
         val renditions = listOf(Candidate("en", 6, "aac"), Candidate("en", 6, "eac3"))

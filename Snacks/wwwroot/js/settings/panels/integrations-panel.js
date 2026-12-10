@@ -88,6 +88,9 @@ function buildConfig() {
         fanartTv: {
             personalKey: val('fanartPersonalKey'),
         },
+        theAudioDb: {
+            apiKey: val('audioDbApiKey'),
+        },
         luna: {
             enabled:             chk('lunaEnabled'),
             baseUrl:             lunaServiceUrl,
@@ -144,6 +147,11 @@ async function load() {
         // A saved personal key: open the section so they can see it is set.
         const fanartOwnKey = document.getElementById('fanartOwnKey');
         if (fanartOwnKey && (cfg.fanartTv?.personalKey ?? '').trim()) fanartOwnKey.open = true;
+
+        setVal('audioDbApiKey', cfg.theAudioDb?.apiKey);
+        // A saved key of their own: open the section so they can see it is set.
+        const audioDbOwnKey = document.getElementById('audioDbOwnKey');
+        if (audioDbOwnKey && (cfg.theAudioDb?.apiKey ?? '').trim()) audioDbOwnKey.open = true;
 
         const officialLunaUrl = cfg._lunaOfficialBaseUrl || 'https://veryluna.com';
         const customLunaUrlAllowed = cfg._lunaCustomUrlAllowed === true;

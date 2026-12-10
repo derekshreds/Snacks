@@ -29,6 +29,9 @@ public sealed class IntegrationConfig
     /// <summary> fanart.tv key for the media server's music artwork. </summary>
     public FanartTvIntegration FanartTv { get; set; } = new();
 
+    /// <summary> TheAudioDB key for the media server's music artwork. </summary>
+    public TheAudioDbIntegration TheAudioDb { get; set; } = new();
+
     /// <summary> Outbound, privacy-filtered task connection to Luna. </summary>
     public LunaIntegration Luna { get; set; } = new();
 }
@@ -102,6 +105,16 @@ public sealed class FanartTvIntegration
 {
     /// <summary> The user's fanart.tv personal API key; empty = only Snacks' built-in project key is sent. </summary>
     public string PersonalKey { get; set; } = "";
+}
+
+/// <summary>
+///     TheAudioDB settings for the media server's music artwork. Snacks uses TheAudioDB's free public key; a key the user
+///     enters (a supporter's key) replaces it. Never sent to cluster workers (the media server runs on the master).
+/// </summary>
+public sealed class TheAudioDbIntegration
+{
+    /// <summary> The user's TheAudioDB API key; empty = Snacks' built-in free key. </summary>
+    public string ApiKey { get; set; } = "";
 }
 
 /// <summary>

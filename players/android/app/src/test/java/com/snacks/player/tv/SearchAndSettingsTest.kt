@@ -134,6 +134,20 @@ class SearchAndSettingsTest {
     }
 
     @Test
+    fun theVisualizerIsFluidUntilChangedAndKeptOnTheTv() {
+        val store = MapStore()
+        val settings = SettingsStore(store)
+        assertEquals("Fluid by default", "fluid", settings.load().musicVisual)
+        settings.save(DeviceSettings(musicVisual = "silk"))
+        assertEquals("kept", "silk", settings.load().musicVisual)
+        settings.save(DeviceSettings(musicVisual = "off"))
+        assertEquals("Off kept", "off", settings.load().musicVisual)
+        store.values["settings.musicVisual"] = "lava"
+        assertEquals("an unknown style: Fluid", "fluid", settings.load().musicVisual)
+        assertEquals("its menu: the styles, then Off", listOf("Fluid", "Cover dust", "Silk", "Ambient cover", "Off"), SettingsOptions.MUSIC_VISUAL.map { it.label })
+    }
+
+    @Test
     fun theTextSizeIsKeptOnTheTvAndScalesEveryWordButTheSubtitles() {
         val store = MapStore()
         val settings = SettingsStore(store)

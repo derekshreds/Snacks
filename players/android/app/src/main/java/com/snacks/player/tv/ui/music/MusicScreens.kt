@@ -51,6 +51,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.setValue
+import com.snacks.player.tv.ui.music.visuals.VisualChoice
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.border
@@ -82,6 +83,12 @@ import com.snacks.player.tv.ui.SecondSlotRow
 import com.snacks.player.tv.ui.rowEntry
 import com.snacks.player.tv.ui.rowCard
 import com.snacks.player.tv.ui.withText
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+
+/** Now Playing's blurred cover fading away over the visuals, and back over them when they are turned off. */
+private const val VISUAL_REVEAL_MS = 700
+private const val VISUAL_HIDE_MS = 350
 
 private fun cover(item: Item?): String? = item?.artwork?.poster ?: item?.artwork?.thumb
 
@@ -375,7 +382,45 @@ fun NowPlayingScreen(graph: AppGraph, navigator: Navigator) {
         // The song's own album: the album played, else the one the song is on (an artist's songs come from several).
         val albumArt = cover(state.album) ?: MusicRules.albumCover(track)
         val albumTitle = state.album?.title ?: track.album?.title ?: track.parent?.title
-        BlurredCover(Artwork.url(base, albumArt, 342), saturation = 1.7f)
+        // The visualizer (this TV's pick, Fluid at first) under the blurred cover, which fades away once the visuals have
+        // drawn (they fade with the screen as it comes and goes), and back over them when they are turned off.
+        val device by graph.settings.collectAsState()
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val supported = remember { com.snacks.player.tv.ui.music.visuals.visualsSupported(context) }
+        var visualFailed by remember { mutableStateOf(false) }
+        var visualDrawn by remember { mutableStateOf(false) }
+        val wants = supported && !visualFailed && VisualChoice.shows(device.musicVisual)
+        var visualStyle by remember { mutableStateOf(device.musicVisual) }
+        if (VisualChoice.shows(device.musicVisual)) visualStyle = device.musicVisual
+        val coverAlpha = remember { androidx.compose.animation.core.Animatable(1f) }
+        val reveal = wants && visualDrawn
+        androidx.compose.runtime.LaunchedEffect(reveal, wants, visualFailed) {
+            when {
+                visualFailed -> coverAlpha.snapTo(1f)
+                reveal -> coverAlpha.animateTo(0f, androidx.compose.animation.core.tween(VISUAL_REVEAL_MS))
+                !wants -> coverAlpha.animateTo(1f, androidx.compose.animation.core.tween(VISUAL_HIDE_MS))
+            }
+        }
+        // Off: the cover comes back over the visuals first; then they go.
+        val fading by remember { androidx.compose.runtime.derivedStateOf { coverAlpha.value < 1f } }
+        val drawing = wants || (supported && !visualFailed && fading)
+        androidx.compose.runtime.LaunchedEffect(drawing) { if (!drawing) visualDrawn = false }
+        BlurredCover(
+            Artwork.url(base, albumArt, 342), saturation = 1.7f, imageAlpha = { coverAlpha.value },
+            underneath = if (!drawing) null else {
+                {
+                    com.snacks.player.tv.ui.music.visuals.MusicVisuals(
+                        tap = graph.music.tap,
+                        style = visualStyle,
+                        coverUrl = Artwork.url(base, albumArt, 500),
+                        colors = track.artwork.colors ?: track.parent?.artwork?.colors,
+                        onDrawn = { visualDrawn = true },
+                        onFailure = { visualFailed = true },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            },
+        )
         // "Playing from" what it was started from, as the desktop names it: the album, or the artist (nothing with neither).
         (state.from ?: state.album)?.title?.takeIf { it.isNotBlank() }?.let { from ->
             Column(Modifier.align(Alignment.TopCenter).padding(top = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -386,6 +431,16 @@ fun NowPlayingScreen(graph: AppGraph, navigator: Navigator) {
         // The queue's playing row and first row (Right from Repeat goes in there).
         val playingRow = remember { androidx.compose.ui.focus.FocusRequester() }
         val firstRow = remember { androidx.compose.ui.focus.FocusRequester() }
+        // The Visualizer button (the desktop's), the transport row's last control: the style under the controls, remembered
+        // on this TV; its menu lists the styles, then Off.
+        var visualMenu by remember { mutableStateOf(false) }
+        val visualEntries = com.snacks.player.tv.data.SettingsOptions.MUSIC_VISUAL.map { choice ->
+            com.snacks.player.tv.ui.MenuEntry(choice.label, checked = choice.value == device.musicVisual) {
+                visualMenu = false
+                graph.updateSettings { it.copy(musicVisual = choice.value) }
+            }
+        }
+
         Row(Modifier.fillMaxSize().padding(start = 48.dp, end = 48.dp, top = 52.dp, bottom = 17.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(269.dp).clip(RoundedCornerShape(5.dp)).background(Palette.Surface3)) {
                 val playingCover = albumArt
@@ -437,13 +492,18 @@ fun NowPlayingScreen(graph: AppGraph, navigator: Navigator) {
                         if (state.playing) PauseGlyph(ink, size = 16.dp) else PlayGlyph(ink, size = 17.dp)
                     }
                     RoundControl(size = 34.dp, onClick = graph.music::next) { ink -> SkipGlyph(ink, forward = true) }
-                    // Right from Repeat goes into the queue at the playing track (else its first), not the row level with it.
-                    RoundControl(
-                        size = 34.dp, onClick = graph.music::cycleRepeat,
-                        modifier = Modifier.focusProperties { right = if (playingRow.isAttached) playingRow else firstRow.orDefault() },
-                    ) { ink ->
+                    // Right from the row's last control goes into the queue at the playing track (else its first), not the row
+                    // level with it.
+                    val intoQueue = Modifier.focusProperties { right = if (playingRow.isAttached) playingRow else firstRow.orDefault() }
+                    RoundControl(size = 34.dp, onClick = graph.music::cycleRepeat) { ink ->
                         val on = state.repeat != androidx.media3.common.Player.REPEAT_MODE_OFF
                         Text(if (state.repeat == androidx.media3.common.Player.REPEAT_MODE_ONE) "\u21BB1" else "\u21BB", style = MaterialTheme.typography.titleMedium, color = if (!on) ink else if (ink == Palette.Text) Palette.Accent else Palette.AccentDeep)
+                    }
+                    Box {
+                        RoundControl(size = 34.dp, onClick = { visualMenu = true }, modifier = intoQueue.testTag("visualizer").semantics { contentDescription = "Visualizer" }) { ink ->
+                            com.snacks.player.tv.ui.SnacksIcon("sparkles", ink, 18.dp)
+                        }
+                        if (visualMenu) com.snacks.player.tv.ui.MenuPopover(label = "Visualizer", entries = visualEntries, onDismiss = { visualMenu = false }, above = true, alignEnd = true)
                     }
                 }
                 state.error?.let { Text(it, Modifier.padding(top = 10.dp), style = MaterialTheme.typography.labelMedium, color = Palette.Danger) }

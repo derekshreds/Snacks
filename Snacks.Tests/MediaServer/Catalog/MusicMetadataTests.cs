@@ -41,6 +41,8 @@ public sealed class MusicMetadataTests
     private static readonly byte[] CommonsPhoto = TestImages.Solid(800, 700, new SKColor(20, 120, 200));
     private static readonly byte[] FanartThumb = TestImages.Solid(1000, 1000, new SKColor(240, 200, 20));
     private static readonly byte[] FanartBackground = TestImages.Solid(1280, 720, new SKColor(30, 30, 30));
+    private static readonly byte[] AudioDbThumb = TestImages.Solid(700, 700, new SKColor(90, 200, 120));
+    private static readonly byte[] AudioDbFanart = TestImages.Solid(1280, 720, new SKColor(60, 20, 90));
 
     [Fact]
     public async Task Tagged_music_gets_genres_an_online_cover_a_photo_and_a_credited_biography_with_only_the_Snacks_user_agent()
@@ -308,6 +310,121 @@ public sealed class MusicMetadataTests
         h.Web.Seen.Should().NotContain(r => r.Host == "evil.example", "image URLs are only followed to fanart.tv's own host");
     }
 
+    /// <summary> TheAudioDB's answer for Test Band (listed under <paramref name="list"/>): a photo and a background on its image host, a logo off it. </summary>
+    private static string AudioDbAnswer(string list = "artists") => $$"""
+        {"{{list}}":[{"idArtist":"555","strArtist":"Test Band","strMusicBrainzID":"{{ArtistId}}",
+          "strArtistThumb":"https://r2.theaudiodb.com/images/media/artist/thumb/test-band.jpg",
+          "strArtistFanart":"https://r2.theaudiodb.com/images/media/artist/fanart/test-band.jpg","strArtistFanart2":null,
+          "strArtistLogo":"https://evil.example/images/media/artist/logo/test-band.png"}]}
+        """;
+
+    private static void AudioDbImages(FakeMusicWeb web)
+    {
+        web.Images["https://r2.theaudiodb.com/images/media/artist/thumb/test-band.jpg"] = AudioDbThumb;
+        web.Images["https://r2.theaudiodb.com/images/media/artist/fanart/test-band.jpg"] = AudioDbFanart;
+    }
+
+    [Fact]
+    public async Task TheAudioDB_gives_the_photo_and_background_fanart_tv_lacks_and_the_users_own_key_goes_to_its_v2_API_in_a_header_at_its_pace()
+    {
+        using var h = new MusicHarness();
+        h.Web.TaggedBand();
+        h.Sources.AudioDbBuiltInKey = "builtinstandin";
+        h.Integrations.TheAudioDb = new TheAudioDbIntegration { ApiKey = "ownstandin2222" };
+        h.Web.Json[$"https://www.theaudiodb.com/api/v2/json/lookup/artist_mb/{ArtistId}"] = AudioDbAnswer("lookup");
+        AudioDbImages(h.Web);
+        var library = await h.Library.CreateLibraryAsync(LibraryKind.Music, "music");
+        h.Library.Write("music/Test Band/2019 - First Light/01 - Dawn.flac", Track("Dawn", 1, tagged: true));
+        await h.Library.ScanAndProbeAsync(library);
+
+        await h.RunUntilIdleAsync();
+
+        var artist = (await h.Library.ItemsAsync(CatalogItemType.Artist)).Single();
+        artist.PosterKey.Should().Be(ArtworkKeys.Compute(AudioDbThumb), "with no fanart.tv photo, TheAudioDB's comes before Commons");
+        ArtworkMeta.Parse(artist.ArtworkMetaJson).PosterOnline.Should().BeTrue();
+        artist.BackdropKey.Should().Be(ArtworkKeys.Compute(AudioDbFanart));
+        artist.LogoKey.Should().BeNull("an image off TheAudioDB's own hosts is never followed");
+        var credits = MusicCredits.Parse(artist.CreditsJson);
+        credits["poster"].Should().Be(new MusicCredit("TheAudioDB", "https://www.theaudiodb.com/artist/555"));
+        credits["backdrop"].Should().Be(new MusicCredit("TheAudioDB", "https://www.theaudiodb.com/artist/555"));
+
+        var asked = h.Web.Seen.Where(r => r.Host == "www.theaudiodb.com").Should().ContainSingle().Subject;
+        asked.Url.Should().Be($"https://www.theaudiodb.com/api/v2/json/lookup/artist_mb/{ArtistId}", "a premium key is asked through the v2 API");
+        asked.AudioDbKey.Should().Be("ownstandin2222", "in the X-API-KEY header, replacing the built-in key");
+        h.Web.Seen.Should().NotContain(r => r.Url.Contains("standin", StringComparison.Ordinal), "neither key travels in a URL here");
+        h.Web.Seen.Should().NotContain(r => r.Host == "evil.example");
+        h.Web.Seen.Should().NotContain(r => r.Host == "upload.wikimedia.org", "the Commons photo is not needed");
+        // TheAudioDB allows 30 requests a minute with its free key and 100 with a premium one: one request at a time, at most one
+        // every 2.1 s (v1, the free key) or 0.65 s (v2, the user's key).
+        MusicBucket.AudioDb.Interval.Should().BeGreaterThanOrEqualTo(TimeSpan.FromSeconds(2.1));
+        MusicBucket.AudioDbPremium.Interval.Should().BeGreaterThanOrEqualTo(TimeSpan.FromSeconds(0.6));
+        (MusicBucket.AudioDb.Concurrency, MusicBucket.AudioDbPremium.Concurrency).Should().Be((1, 1));
+    }
+
+    [Fact]
+    public async Task An_artist_MusicBrainz_cannot_tell_apart_by_name_takes_the_MusicBrainz_id_TheAudioDB_names_and_gets_its_photo()
+    {
+        using var h = new MusicHarness();
+        h.Web.TaggedBand();
+        h.Sources.AudioDbBuiltInKey = "builtinstandin";
+        h.Web.Json["https://musicbrainz.org/ws/2/release-group?query="] = ReleaseGroupSearch();
+        h.Web.Json["https://musicbrainz.org/ws/2/artist?query="] = $$"""
+            {"artists":[
+              {"id":"{{ArtistId}}","name":"Test Band","disambiguation":"synthetic shoegaze band","score":100},
+              {"id":"77777777-7777-4777-8777-777777777777","name":"Test Band","disambiguation":"synthetic jazz trio","score":100}]}
+            """;
+        h.Web.Json["https://www.theaudiodb.com/api/v1/json/builtinstandin/search.php?s="] = AudioDbAnswer();
+        h.Web.Json[$"https://www.theaudiodb.com/api/v1/json/builtinstandin/artist-mb.php?i={ArtistId}"] = AudioDbAnswer();
+        AudioDbImages(h.Web);
+        var library = await h.Library.CreateLibraryAsync(LibraryKind.Music, "music");
+        h.Library.Write("music/Test Band/2019 - First Light/01 - Dawn.flac", Track("Dawn", 1, tagged: false));
+        await h.Library.ScanAndProbeAsync(library);
+
+        await h.RunUntilIdleAsync();
+
+        var artist = (await h.Library.ItemsAsync(CatalogItemType.Artist)).Single();
+        artist.MusicBrainzMatchId.Should().Be(ArtistId, "TheAudioDB's one Test Band names its MusicBrainz artist");
+        artist.MatchIssue.Should().Be(MatchIssue.None);
+        artist.PosterKey.Should().Be(ArtworkKeys.Compute(AudioDbThumb));
+        h.Web.Seen.Should().Contain(r => r.Url.StartsWith("https://www.theaudiodb.com/api/v1/json/builtinstandin/search.php?s=Test%20Band", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Artists_looked_up_before_TheAudioDB_without_a_photo_are_looked_up_again_once_and_get_its_photo()
+    {
+        using var h = new MusicHarness();
+        h.Web.TaggedBand(commonsLicense: "CC BY-SA 4.0", attributionRequired: true);   // the Commons photo needs a credit: not taken
+        var library = await h.Library.CreateLibraryAsync(LibraryKind.Music, "music");
+        h.Library.Write("music/Test Band/2019 - First Light/01 - Dawn.flac", Track("Dawn", 1, tagged: true));
+        await h.Library.ScanAndProbeAsync(library);
+        await h.RunUntilIdleAsync();
+        var before = (await h.Library.ItemsAsync(CatalogItemType.Artist)).Single();
+        ArtworkMeta.Parse(before.ArtworkMetaJson).PosterOnline.Should().BeFalse("no source had a photo (the precondition)");
+        ArtworkMeta.Parse(before.ArtworkMetaJson).PhotoSources.Should().Be(MusicMatcher.PhotoSources, "every lookup is stamped with its sources");
+        before.NextMatchAttemptAt.Should().BeAfter(h.Now + TimeSpan.FromDays(1), "a matched artist waits for its next refresh");
+
+        // As stored by a server before TheAudioDB: no stamp. TheAudioDB now answers; the server restarts.
+        var unstamped = (ArtworkMeta.Parse(before.ArtworkMetaJson) with { PhotoSources = 0 }).ToJson();
+        await using (var db = h.Library.Db())
+            await db.CatalogItems.Where(i => i.Id == before.Id).ExecuteUpdateAsync(u => u.SetProperty(i => i.ArtworkMetaJson, unstamped));
+        h.Sources.AudioDbBuiltInKey = "builtinstandin";
+        h.Web.Json[$"https://www.theaudiodb.com/api/v1/json/builtinstandin/artist-mb.php?i={ArtistId}"] = AudioDbAnswer();
+        AudioDbImages(h.Web);
+        h.Matcher.RestartedForTests();
+        await h.RunUntilIdleAsync();
+
+        var after = await h.Library.ItemAsync(before.Id);
+        after.PosterKey.Should().Be(ArtworkKeys.Compute(AudioDbThumb), "looked up again at once, not at its next refresh");
+        ArtworkMeta.Parse(after.ArtworkMetaJson).PhotoSources.Should().Be(MusicMatcher.PhotoSources);
+        MusicCredits.Parse(after.CreditsJson)["poster"].Source.Should().Be("TheAudioDB");
+
+        // Once only: another restart asks nothing again.
+        var asked = h.Web.Seen.Count(r => r.Host == "www.theaudiodb.com");
+        h.Matcher.RestartedForTests();
+        await h.RunUntilIdleAsync();
+        h.Web.Seen.Count(r => r.Host == "www.theaudiodb.com").Should().Be(asked);
+    }
+
     [Fact]
     public async Task A_busy_MusicBrainz_pauses_music_matching_without_marking_anything_failed_and_redirects_leave_no_allowed_host()
     {
@@ -488,6 +605,11 @@ public sealed class MusicMetadataTests
         MusicSources.IsCommonsImage(new Uri("https://upload.wikimedia.org/wikipedia/commons/a/a1/X.jpg")).Should().BeTrue();
         MusicSources.IsCommonsImage(new Uri("https://upload.wikimedia.org/wikipedia/en/a/a1/X.jpg")).Should().BeFalse("only Commons media");
         MusicSources.IsFanartImage(new Uri("http://assets.fanart.tv/fanart/x.jpg")).Should().BeFalse("https only");
+        MusicSources.IsAudioDbImage(new Uri("https://r2.theaudiodb.com/images/media/artist/thumb/x.jpg")).Should().BeTrue();
+        MusicSources.IsAudioDbImage(new Uri("https://www.theaudiodb.com/images/media/artist/thumb/x.jpg")).Should().BeTrue();
+        MusicSources.IsAudioDbImage(new Uri("https://r2.theaudiodb.com.evil.example/images/media/x.jpg")).Should().BeFalse();
+        MusicSources.IsAudioDbImage(new Uri("https://r2.theaudiodb.com/api/v1/json/123/x.jpg")).Should().BeFalse("only its media images");
+        MusicSources.IsAudioDbImage(new Uri("http://r2.theaudiodb.com/images/media/artist/thumb/x.jpg")).Should().BeFalse("https only");
     }
 
     /******************************************************************
@@ -512,7 +634,8 @@ public sealed class MusicMetadataTests
                    .Replace("@ID", h.Id).Replace("@TITLE", h.Title).Replace("@DATE", h.Date).Replace("@ARTISTID", ArtistId).Replace("@ARTIST", h.Artist))) + "]}";
 
     /// <summary> One request the fake network saw. </summary>
-    internal sealed record SeenMusicRequest(string Url, string Host, string? UserAgent, string? Cookie, string? TraceParent, string? ApiKey, string? ClientKey);
+    internal sealed record SeenMusicRequest(string Url, string Host, string? UserAgent, string? Cookie, string? TraceParent, string? ApiKey, string? ClientKey,
+                                            string? AudioDbKey = null);
 
     /// <summary> The fake network: JSON by URL prefix, images and redirects by exact URL, injected statuses. </summary>
     internal sealed class FakeMusicWeb : HttpMessageHandler
@@ -570,7 +693,7 @@ public sealed class MusicMetadataTests
             // As sent on the wire: the product and its comment separated by a space.
             var userAgent = request.Headers.UserAgent.Count == 0 ? null : request.Headers.UserAgent.ToString();
             Seen.Enqueue(new SeenMusicRequest(url, request.RequestUri.Host, userAgent, Header("Cookie"), Header("traceparent"),
-                                              Header("api-key"), Header("client-key")));
+                                              Header("api-key"), Header("client-key"), Header("X-API-KEY")));
 
             if (Statuses.FirstOrDefault(s => url.StartsWith(s.Key, StringComparison.Ordinal)) is { Key: not null } failure)
             {
@@ -600,6 +723,7 @@ public sealed class MusicMetadataTests
         public ArrIntegration Radarr { get; set; } = new();
         public ArrIntegration Sonarr { get; set; } = new();
         public FanartTvIntegration FanartTv { get; set; } = new();
+        public TheAudioDbIntegration TheAudioDb { get; set; } = new();
     }
 
     /// <summary> The library pipeline plus the Catalog area with the fake network. </summary>

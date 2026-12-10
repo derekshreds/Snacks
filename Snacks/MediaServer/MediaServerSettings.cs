@@ -197,8 +197,9 @@ public sealed partial class MediaServerSettings
 
     /// <summary>
     ///     Whether music is matched with MusicBrainz and artist photos, biographies, genres and missing album covers are
-    ///     fetched online (MusicBrainz, Cover Art Archive, Wikipedia, Wikimedia Commons and fanart.tv, with Snacks'
-    ///     built-in fanart.tv key plus the user's optional personal key under Settings → Connections). On by default, also for a <c>mediaserver.json</c> written before the setting
+    ///     fetched online (MusicBrainz, Cover Art Archive, Wikipedia, Wikimedia Commons, fanart.tv and TheAudioDB, with Snacks'
+    ///     built-in fanart.tv key plus the user's optional personal key, and TheAudioDB's free key or the user's own, under
+    ///     Settings → Connections). On by default, also for a <c>mediaserver.json</c> written before the setting
     ///     existed. Off keeps music local: nothing is sent, names and covers come from the files, artists show a mosaic
     ///     of their covers, and what was already fetched stays. Turning it back on queues music at once.
     /// </summary>

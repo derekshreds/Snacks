@@ -20,6 +20,9 @@ public interface ICatalogIntegrations
 
     /// <summary> fanart.tv key for music artwork (empty: fanart.tv is skipped). </summary>
     FanartTvIntegration FanartTv => new();
+
+    /// <summary> The user's TheAudioDB key for music artwork (empty: Snacks' built-in free key). </summary>
+    TheAudioDbIntegration TheAudioDb => new();
 }
 
 /// <summary> <see cref="ICatalogIntegrations"/> over the transcoder's <see cref="IntegrationService"/> (live, env overrides applied). </summary>
@@ -37,4 +40,7 @@ public sealed class TranscoderCatalogIntegrations(IntegrationService integration
 
     /// <inheritdoc/>
     public FanartTvIntegration FanartTv => integrations.GetConfig().FanartTv ?? new FanartTvIntegration();
+
+    /// <inheritdoc/>
+    public TheAudioDbIntegration TheAudioDb => integrations.GetConfig().TheAudioDb ?? new TheAudioDbIntegration();
 }

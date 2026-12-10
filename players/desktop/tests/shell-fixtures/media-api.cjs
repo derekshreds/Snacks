@@ -512,10 +512,11 @@ function summary(item) {
 
 // ---- The stub --------------------------------------------------------------------------------------------------------
 
-function createMediaApi({ heartbeatSeconds = 10, leaseMs = LEASE_MS, sweepMs = SWEEP_MS, resumeFrameMs = 1500 } = {}) {
+function createMediaApi({ heartbeatSeconds = 10, leaseMs = LEASE_MS, sweepMs = SWEEP_MS, resumeFrameMs = 1500, picture: ownPicture = null } = {}) {
   const media = ensureWiringMedia();
   if (!media) return null;
-  const picture = ensurePicture();
+  // Every artwork answer: a flat 64×36 picture, or the case's own (`picture`, a JPEG Buffer).
+  const picture = ownPicture ?? ensurePicture();
   const upstream = createFakeUpstream({ media: null });
   const items = buildCatalog(media);
   const options = { heartbeatSeconds, leaseMs, sweepMs, resumeFrameMs, patchNewSession: false };

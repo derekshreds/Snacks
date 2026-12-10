@@ -51,6 +51,15 @@ public sealed record FanartImage(Uri Url, int Likes);
 public sealed record FanartArtist(IReadOnlyList<FanartImage> Thumbs, IReadOnlyList<FanartImage> Backgrounds, IReadOnlyList<FanartImage> Logos,
                                   IReadOnlyDictionary<string, IReadOnlyList<FanartImage>> AlbumCovers);
 
+/// <summary> TheAudioDB's artist: its photo (thumb), backgrounds (fanart) and logo, and the MusicBrainz artist it names. </summary>
+/// <param name="Id"> TheAudioDB artist id (its page: <c>https://www.theaudiodb.com/artist/{Id}</c>). </param>
+/// <param name="Name"> Name as TheAudioDB writes it. </param>
+/// <param name="MusicBrainzId"> The MusicBrainz artist TheAudioDB links, when it does. </param>
+/// <param name="Thumb"> The artist photo. </param>
+/// <param name="Fanart"> Backgrounds, best first. </param>
+/// <param name="Logo"> Transparent logo. </param>
+public sealed record AudioDbArtist(string Id, string Name, string? MusicBrainzId, Uri? Thumb, IReadOnlyList<Uri> Fanart, Uri? Logo);
+
 /// <summary>
 ///     The music sources over <see cref="MusicWeb"/>: MusicBrainz (lookups and conservative searches), the Cover Art
 ///     Archive, Wikidata, Wikipedia, Wikimedia Commons and fanart.tv. Every URL is built here from validated parts
@@ -381,6 +390,101 @@ public sealed partial class MusicSources
     /// <summary> An https assets.fanart.tv image URL. </summary>
     public static bool IsFanartImage(Uri url)
         => MusicWeb.IsPlainHttps(url) && url.Host == "assets.fanart.tv" && url.AbsolutePath.StartsWith("/fanart/", StringComparison.Ordinal);
+
+    /******************************************************************
+     *  TheAudioDB
+     ******************************************************************/
+
+    /// <summary> TheAudioDB's key when the user set none; <see langword="null"/> = <see cref="AudioDbBuiltInCredential.Key"/>. Tests set a stand-in. </summary>
+    internal string? AudioDbBuiltInKey { get; set; }
+
+    /// <summary> Whether TheAudioDB can be asked: the user's key (<paramref name="userKey"/>), else a built-in key in effect. </summary>
+    public bool HasAudioDb(string? userKey) => AudioDbKey(userKey) != null;
+
+    /// <summary>
+    ///     The key to send: the user's own (letters and digits; a premium key, asked through the v2 API), else the built-in free
+    ///     key (the v1 API), else <see langword="null"/>.
+    /// </summary>
+    private (string Key, bool Premium)? AudioDbKey(string? userKey)
+    {
+        var own = userKey?.Trim();
+        if (!string.IsNullOrEmpty(own) && own.Length <= 64 && own.All(char.IsAsciiLetterOrDigit)) return (own, true);
+        var builtIn = (AudioDbBuiltInKey ?? AudioDbBuiltInCredential.Key)?.Trim();
+        return string.IsNullOrEmpty(builtIn) || !builtIn.All(char.IsAsciiLetterOrDigit) ? null : (builtIn, false);
+    }
+
+    /// <summary>
+    ///     TheAudioDB's artist for a MusicBrainz artist; <see langword="null"/> when it has none or no key is in effect. The free
+    ///     key goes through the v1 API, in its URL path (<c>artist-mb.php</c>, answering <c>artists</c>); the user's premium key
+    ///     through the v2 API, in the <c>X-API-KEY</c> header (<c>lookup/artist_mb</c>, answering <c>lookup</c>) — never in a URL.
+    /// </summary>
+    public async Task<AudioDbArtist?> GetAudioDbArtistAsync(string artistMbid, string? userKey, bool bypass, CancellationToken cancellationToken)
+    {
+        var id = RequireMbid(artistMbid);
+        if (AudioDbKey(userKey) is not { } key) return null;
+        var json = key.Premium
+            ? await _web.GetJsonAsync(MusicBucket.AudioDbPremium, new Uri($"https://www.theaudiodb.com/api/v2/json/lookup/artist_mb/{id}"), AudioDbHeader(key.Key), bypass, cancellationToken)
+            : await _web.GetJsonAsync(MusicBucket.AudioDb, new Uri($"https://www.theaudiodb.com/api/v1/json/{key.Key}/artist-mb.php?i={id}"), null, bypass, cancellationToken);
+        return AudioDbArtists(json, key.Premium ? "lookup" : "artists").FirstOrDefault();
+    }
+
+    /// <summary>
+    ///     TheAudioDB's artists for a name (as Jellyfin searches it); empty without a key. v1: <c>search.php</c>, answering
+    ///     <c>artists</c>; v2: <c>search/artist/{name}</c>, answering <c>search</c> (a shorter record, the MusicBrainz id kept).
+    /// </summary>
+    public async Task<IReadOnlyList<AudioDbArtist>> SearchAudioDbArtistsAsync(string name, string? userKey, bool bypass, CancellationToken cancellationToken)
+    {
+        if (AudioDbKey(userKey) is not { } key || string.IsNullOrWhiteSpace(name)) return [];
+        var escaped = Uri.EscapeDataString(name.Trim());
+        var json = key.Premium
+            ? await _web.GetJsonAsync(MusicBucket.AudioDbPremium, new Uri($"https://www.theaudiodb.com/api/v2/json/search/artist/{escaped}"), AudioDbHeader(key.Key), bypass, cancellationToken)
+            : await _web.GetJsonAsync(MusicBucket.AudioDb, new Uri($"https://www.theaudiodb.com/api/v1/json/{key.Key}/search.php?s={escaped}"), null, bypass, cancellationToken);
+        return AudioDbArtists(json, key.Premium ? "search" : "artists");
+    }
+
+    private static IReadOnlyList<KeyValuePair<string, string>> AudioDbHeader(string key) => [new("X-API-KEY", key)];
+
+    /// <summary> Downloads a TheAudioDB image (its own image hosts only). </summary>
+    public Task<byte[]?> GetAudioDbImageAsync(Uri url, CancellationToken cancellationToken)
+        => IsAudioDbImage(url) ? _web.GetImageAsync(MusicBucket.AudioDbImages, url, IsAudioDbImage, cancellationToken) : Task.FromResult<byte[]?>(null);
+
+    /// <summary> An https image URL on TheAudioDB's own hosts (<c>r2.theaudiodb.com</c>, <c>www.theaudiodb.com</c>). </summary>
+    public static bool IsAudioDbImage(Uri url)
+        => MusicWeb.IsPlainHttps(url) && (url.Host is "r2.theaudiodb.com" or "www.theaudiodb.com")
+           && url.AbsolutePath.StartsWith("/images/media/", StringComparison.Ordinal);
+
+    /// <summary> The artists of a TheAudioDB answer, listed under <paramref name="list"/> (<c>artists</c> in v1; <c>lookup</c>, <c>search</c> in v2). </summary>
+    private static IReadOnlyList<AudioDbArtist> AudioDbArtists(string? json, string list)
+    {
+        if (json == null) return [];
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty(list, out var artists) || artists.ValueKind != JsonValueKind.Array) return [];
+            var found = new List<AudioDbArtist>();
+            foreach (var artist in artists.EnumerateArray())
+            {
+                if (Text(artist, "idArtist") is not { Length: > 0 } id || Text(artist, "strArtist") is not { Length: > 0 } name) continue;
+                var fanart = new[] { "strArtistFanart", "strArtistFanart2", "strArtistFanart3", "strArtistFanart4" }.Select(f => AudioDbImage(artist, f)).OfType<Uri>().ToList();
+                found.Add(new AudioDbArtist(id, name, IdentityKeys.NormalizeMusicBrainzId(Text(artist, "strMusicBrainzID")), AudioDbImage(artist, "strArtistThumb"), fanart,
+                                           AudioDbImage(artist, "strArtistLogo")));
+            }
+            return found;
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    private static Uri? AudioDbImage(JsonElement artist, string name)
+    {
+        var text = Text(artist, name)?.Trim();
+        if (string.IsNullOrEmpty(text)) return null;
+        if (text.StartsWith("http://", StringComparison.Ordinal)) text = "https://" + text["http://".Length..];
+        return Uri.TryCreate(text, UriKind.Absolute, out var url) && IsAudioDbImage(url) ? url : null;
+    }
 
     private static IReadOnlyList<FanartImage> FanartImages(JsonElement parent, string name)
     {

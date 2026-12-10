@@ -349,6 +349,17 @@ internal static class Profiles
         hdr = Array.Empty<string>(), maxWidth = 3840, maxHeight = 2160, maxAudioChannels = 2, audioTrackSwitching = true,
     };
 
+    /// <summary>
+    ///     The TV app (ExoPlayer, players/android DeviceProfileBuilder): its own decoders and passthrough, AC-3 among them
+    ///     (<c>exactCodecs</c>), and any audio track of a file it plays directly.
+    /// </summary>
+    public static object Tv => new
+    {
+        directPlay = new { containers = new[] { "mp4", "mov", "matroska", "webm" }, videoCodecs = new[] { "h264", "hevc" }, audioCodecs = new[] { "aac", "ac3", "eac3" } },
+        mse = new { videoCodecs = new object[] { new { codec = "h264", maxLevel = 52 }, new { codec = "hevc", maxBitDepth = 10 } }, audioCodecs = new[] { "aac", "ac3", "eac3" } },
+        hdr = Array.Empty<string>(), maxWidth = 3840, maxHeight = 2160, maxAudioChannels = 6, audioTrackSwitching = true, exactCodecs = true,
+    };
+
     /// <summary> No Direct Play (a client whose &lt;video src&gt; failed): H.264/HEVC copy into HLS. </summary>
     public static object MseOnly => new
     {
