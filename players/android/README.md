@@ -1,7 +1,7 @@
 # Snacks for Fire TV and Android TV
 
 The Snacks player for Amazon Fire TV and for Android TV and Google TV devices, written in Kotlin with Compose for TV and
-Media3. Package `com.snacks.player.tv`, version 1.4.0.
+Media3. Package `com.snacks.player.tv`, version 1.5.0.
 
 One app, two builds (product flavors) with the same code, package, version and signing key, so either installs over the
 other and keeps its sign-in:
@@ -35,6 +35,10 @@ Use the wrapper in this folder, one flavor per run:
 compile. `assembleRelease` or `assembleDebug` compile both flavors at once and can run out of memory there.
 
 The release build is shrunk with R8 and carries a baseline profile, so it starts much faster than the debug build.
+
+Now Playing's visualizer uses the desktop Player's shaders (`players/desktop/renderer/js/music/visuals/engine.js`).
+After changing them, run `python3 scripts/sync-visual-shaders.py` to rewrite `VisualsShaders.kt`; `MusicVisualsTest`
+fails while the two differ.
 
 The focus and scrolling tests run real Compose layouts on the JVM with Robolectric; its first run downloads an Android
 runtime jar (about 330 MB, into `~/.m2`), later runs work offline. The live-server tests run only when `SNACKS_LIVE_URL`
