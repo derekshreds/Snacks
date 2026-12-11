@@ -1896,10 +1896,14 @@ class Player {
     const position = this.#position();
     s.buffering = true;
     this.#invalidate();
+    // The audio track playing stays through any other change (a quality, a cap, a subtitle burned in): named, so the
+    // server's new stream carries it — a track switched in the player itself (an HLS rendition, the file's own track) is
+    // the player's alone until then.
+    const named = 'audioIndex' in body || s.audioIndex === null ? body : { ...body, audioIndex: s.audioIndex };
     let after;
     try {
       // Not abortable either: the answer may name a replacement session that must be released.
-      after = await this.#client.amend(before.sessionId, { ...body, positionSeconds: Math.round(position * 1000) / 1000 }, { wanted: () => gen === this.gen });
+      after = await this.#client.amend(before.sessionId, { ...named, positionSeconds: Math.round(position * 1000) / 1000 }, { wanted: () => gen === this.gen });
     } catch (error) {
       if (gen !== this.gen || isAbortError(error)) return null;
       if (GONE_CODES.has(error?.code)) {

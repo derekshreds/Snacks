@@ -662,7 +662,7 @@ async function chooseMatch(target, label) {
     const what = isMusic(item)
         ? `<p>Match <strong>${escapeHtml(item.title)}</strong> to <strong>${escapeHtml(label)}</strong>?</p>
            <ul class="small mb-0 ps-3">
-             <li>Its music info and art are fetched from MusicBrainz${item.type === 'artist' ? ', Wikipedia and fanart.tv' : ' and the Cover Art Archive'} now.</li>
+             <li>Its music info and art are fetched from MusicBrainz${item.type === 'artist' ? ', Wikipedia, fanart.tv and TheAudioDB' : ' and the Cover Art Archive'} now.</li>
              <li>The names from your tags and your own art stay.</li>
              <li>The match is locked: automatic matching will not change it again.</li>
            </ul>`

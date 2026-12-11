@@ -1348,6 +1348,7 @@ environment:
               <tr><td>Lidarr</td><td>Album-folder rescan after a music encode replaces its original.</td><td>API key</td></tr>
               <tr><td>TheTVDB / TMDb</td><td>Original-language and metadata lookups used by language-aware processing.</td><td>API key; TVDB PIN optional. TMDb works without one, using Snacks' built-in key.</td></tr>
               <tr><td>fanart.tv</td><td>Artist photos, backgrounds and logos for the media server's music, while <strong>Fetch music info and artwork online</strong> is on.</td><td>Optional personal key (shows newly added artwork sooner); works without one, using Snacks' built-in key.</td></tr>
+              <tr><td>TheAudioDB</td><td>Artist photos, backgrounds and logos that fanart.tv doesn't have, and the MusicBrainz artist for a name MusicBrainz can't tell apart, while <strong>Fetch music info and artwork online</strong> is on.</td><td>Optional premium key (asked through TheAudioDB's v2 API, up to 100 lookups a minute); works without one, using TheAudioDB's free key (30 lookups a minute).</td></tr>
               <tr><td>Homarr</td><td>Compact Snacks iFrame tile, or Homarr's native Media Transcoding widget through a read-only Tdarr adapter.</td><td>Scoped iframe token or Snacks API key</td></tr>
               <tr><td>Notifications</td><td>Webhook, ntfy, or Apprise destinations for encode/scan/node events. The <strong>File Replaced</strong> event (off by default) fires after an output replaces its original or is written beside it; a webhook's <code>payload</code> carries <code>jobId</code>, <code>sourcePath</code>, <code>outputPath</code>, <code>action</code> (<code>replaced</code> or <code>written</code>), <code>sourceSize</code>, <code>outputSize</code>, <code>sourceDuration</code>, <code>outputDuration</code> and <code>codec</code>, is signed like other webhooks when the destination has a secret, and is retried twice (after 2 s and 5 s) without holding up the job.</td><td>Destination-specific</td></tr>
             </tbody>
@@ -2432,7 +2433,7 @@ curl -fsS \
               <tr><td><code>MissingFileGuardPercent</code></td><td><code>20</code></td><td>A scan that would mark more of a library missing (1–100 %) changes nothing and warns instead.</td></tr>
               <tr><td><code>ProbeParallelism</code></td><td><code>2</code></td><td>Files probed in parallel during scans (1–16).</td></tr>
               <tr><td><code>FetchTmdbMetadata</code></td><td><code>true</code></td><td>Match titles with TMDB and fetch their titles, descriptions, cast and artwork. Off keeps everything local: nothing is sent to TMDB, titles use their folder and file names, and what was already fetched stays; turning it back on queues unmatched titles at once.</td></tr>
-              <tr><td><code>FetchMusicMetadata</code></td><td><code>true</code></td><td>Match music with MusicBrainz and fetch artist photos, biographies, genres and missing album covers (MusicBrainz, Cover Art Archive, Wikipedia, Wikimedia Commons, and fanart.tv). Off keeps music local: nothing is sent, names and covers come from the files, and what was already fetched stays; turning it back on queues music at once.</td></tr>
+              <tr><td><code>FetchMusicMetadata</code></td><td><code>true</code></td><td>Match music with MusicBrainz and fetch artist photos, biographies, genres and missing album covers (MusicBrainz, Cover Art Archive, Wikipedia, Wikimedia Commons, fanart.tv and TheAudioDB). Off keeps music local: nothing is sent, names and covers come from the files, and what was already fetched stays; turning it back on queues music at once.</td></tr>
               <tr><td><code>MetadataLanguage</code></td><td><code>en-US</code></td><td>Language of titles, descriptions and title logos fetched from TMDB (two-letter language, optional region: <code>de-DE</code>, <code>fr</code>). Missing translations fall back to English.</td></tr>
               <tr><td><code>RatingCountry</code></td><td><code>US</code></td><td>Whose content ratings parental controls use: <code>US</code>, <code>GB</code>, <code>CA</code>, <code>AU</code>, <code>NZ</code>, <code>IE</code>, <code>DE</code>, <code>FR</code> or <code>NL</code>. Titles without a rating for that country use their US rating.</td></tr>
               <tr><td><code>HomeMinGenreRowItems</code></td><td><code>4</code></td><td>Fewest titles (1–20) a genre row on players' Home needs. A thinner genre is skipped and the next of the profile's larger genres takes its place, so Home never shows one-card genre rows.</td></tr>
@@ -2547,9 +2548,11 @@ curl -fsS \
             <strong>Music</strong> keeps the names from its tags and folders and its covers from the music folders or the
             files. With <em>Fetch music info and artwork online</em> on (the default), albums and then artists are looked up
             in MusicBrainz — by the MusicBrainz ids Picard writes into tags, else by an exact, unambiguous name (never
-            guessed) — and get genres, artist biographies from Wikipedia (in the metadata language, else English), artist
-            photos, backgrounds and logos from fanart.tv (Snacks' built-in key; a personal key under Connections shows new
-            artwork sooner) or a freely licensed photo from Wikimedia Commons, and a Cover Art Archive cover for albums that
+            guessed), else by the MusicBrainz id TheAudioDB gives its one artist of exactly that name — and get genres, artist
+            biographies from Wikipedia (in the metadata language, else English), artist photos, backgrounds and logos from
+            fanart.tv (Snacks' built-in key; a personal key under Connections shows new artwork sooner), else TheAudioDB (its
+            free key, 30 lookups a minute; a premium key of your own under Connections), else a freely licensed photo from
+            Wikimedia Commons, and a Cover Art Archive cover for albums that
             have none of their own. Local art always wins, an online artist photo replaces the cover mosaic, and nothing is
             renamed. Requests are paced (MusicBrainz: about one a second) and carry only Snacks' name, version and project
             page; artist and album names are what is sent. Matched music is refreshed every 90 days. On this page artists and

@@ -625,6 +625,9 @@ snacks-now-playing { display: block; }
   transition: opacity var(--t-art) var(--ease-in-out);
 }
 .np-backdrop .art:is([data-loaded], [data-shown]) { opacity: 0.95; }
+/* The visualizer (music/visuals) in place of the blurred cover, under the same scrim (::after). */
+.np-visual { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.np-backdrop[data-visual] .art { visibility: hidden; }
 .np-backdrop::after {
   content: "";
   position: absolute;
@@ -666,7 +669,7 @@ snacks-now-playing { display: block; }
   text-overflow: ellipsis;
 }
 /* Queue toggle: pressed = a brighter resting platter (the panel is open); current = the white platter. */
-.np-queue-toggle { --btn-h: var(--control-h); }
+.np-queue-toggle, .np-visual-toggle { --btn-h: var(--control-h); }
 .np-queue-toggle[aria-pressed="true"] { --btn-rest: var(--platter-rest-primary); }
 .np-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
 .np[data-queue-open] .np-body { grid-template-columns: minmax(0, 1fr) round(clamp(20rem, 28vw, 30rem), 2px); }

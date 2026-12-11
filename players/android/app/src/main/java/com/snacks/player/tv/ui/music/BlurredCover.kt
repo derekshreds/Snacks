@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
@@ -22,14 +23,22 @@ import coil.transform.Transformation
 /**
  * The music pages' backdrop (music.css:317-346, :585-610): the cover blurred (64–90 px), saturated 1.5–1.7 and dimmed to
  * .62, under the page's scrims. Fire OS 7 (Android 9) has no RenderEffect, so the cover is decoded small, softened with a
- * box blur and scaled up: the same wash of its colours at a fraction of the work.
+ * box blur and scaled up: the same wash of its colours at a fraction of the work. [underneath] (Now Playing's visuals) is drawn
+ * under the image, at [imageAlpha], and the scrims, which it keeps without a cover.
  */
 @Composable
-fun BlurredCover(url: String?, saturation: Float = 1.5f, brightness: Float = 0.62f, modifier: Modifier = Modifier) {
-    if (url == null) return
+fun BlurredCover(
+    url: String?,
+    saturation: Float = 1.5f,
+    brightness: Float = 0.62f,
+    modifier: Modifier = Modifier,
+    imageAlpha: () -> Float = { 1f },
+    underneath: (@Composable () -> Unit)? = null,
+) {
+    if (url == null && underneath == null) return
     val context = LocalContext.current
     val request = remember(url) {
-        ImageRequest.Builder(context).data(url).size(Size(48, 48)).transformations(SoftBlur).memoryCacheKey("blur:$url").build()
+        url?.let { ImageRequest.Builder(context).data(it).size(Size(48, 48)).transformations(SoftBlur).memoryCacheKey("blur:$it").build() }
     }
     val filter = remember(saturation, brightness) {
         val matrix = ColorMatrix().apply { setToSaturation(saturation) }
@@ -38,16 +47,20 @@ fun BlurredCover(url: String?, saturation: Float = 1.5f, brightness: Float = 0.6
         ColorFilter.colorMatrix(matrix)
     }
     Box(modifier.fillMaxSize()) {
-        AsyncImage(
+        // Now Playing's visuals go under the image, which fades to show them.
+        underneath?.invoke()
+        if (request != null) AsyncImage(
             model = request,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             colorFilter = filter,
             filterQuality = FilterQuality.High,
-            modifier = Modifier.fillMaxSize(),
+            modifier = if (underneath == null) Modifier.fillMaxSize() else Modifier.fillMaxSize().graphicsLayer { alpha = imageAlpha() },
         )
         // The scrims: the canvas rising from the foot and a soft dark field under the text.
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x6607080C), 0.55f to Color(0x8C07080C), 1f to Color(0xF207080C))))
+        // (Over Now Playing's visuals they draw it themselves, TvShaders: it fades with the image.)
+        val scrim = if (underneath == null) Modifier.fillMaxSize() else Modifier.fillMaxSize().graphicsLayer { alpha = imageAlpha() }
+        Box(scrim.background(Brush.verticalGradient(0f to Color(0x6607080C), 0.55f to Color(0x8C07080C), 1f to Color(0xF207080C))))
     }
 }
 

@@ -83,10 +83,14 @@ public sealed record MusicPassResult(MusicPassStop Stop, int Processed, int Writ
 ///         when the tags have none, the year when missing, and a cover from the Cover Art Archive (then fanart.tv) only
 ///         while the album has no cover from its files. The release group's artist id is kept on an untagged album artist
 ///         of the same name, so its own match needs no search.</item>
-///         <item><b>Artists</b>: the tagged or corroborated MBID, else a unique exact name search. Writes genres (the sort
+///         <item><b>Artists</b>: the tagged or corroborated MBID, else a unique exact name search, else the MusicBrainz id
+///         TheAudioDB names for its one artist of exactly that name (as Jellyfin finds artists). Writes genres (the sort
 ///         title stays the name as shown: Bob Dylan sorts under B), a biography from Wikipedia (metadata language, else English, with its credit), a photo from
-///         fanart.tv or else Wikimedia Commons (only licences that need no credit unless
-///         <see cref="MusicMatcherOptions.CommonsPhotosNeedingCredit"/>), and fanart.tv's background and logo.</item>
+///         fanart.tv, else TheAudioDB, else Wikimedia Commons (only licences that need no credit unless
+///         <see cref="MusicMatcherOptions.CommonsPhotosNeedingCredit"/>), and a background and logo from fanart.tv, else
+///         TheAudioDB. TheAudioDB is asked with its free key, or the user's own (Settings → Connections), within its 30
+///         requests a minute (<see cref="MusicBucket.AudioDb"/>). Artists without a photo looked up before a source was added
+///         are looked up again once (<see cref="PhotoSources"/>).</item>
 ///         <item><b>Never</b> renames anything (names come from the tags), never re-keys or merges (the MBID found goes to
 ///         <see cref="CatalogItem.MusicBrainzMatchId"/>), never touches a locked item, never replaces local art, and never
 ///         calls a source while holding <see cref="LibraryMutationGate"/>. Music stays <see cref="MatchState.Local"/>: names
@@ -112,6 +116,16 @@ public sealed class MusicMatcher
     private readonly SemaphoreSlim _wake = new(0, 1);
     private int _consecutiveTransient;
     private int _fanartWarned;
+    private int _audioDbWarned;
+    /// <summary> Whether this process already scheduled the artists looked up before the current photo sources. </summary>
+    private bool _photoSourcesChecked;
+
+    /// <summary>
+    ///     The artist photo sources a lookup asks, stamped on each artist (<see cref="ArtworkMeta.PhotoSources"/>):
+    ///     2 = fanart.tv, TheAudioDB and Wikimedia Commons. Raise it when a source is added: every artist without a photo
+    ///     whose stamp is lower is looked up again once.
+    /// </summary>
+    internal const int PhotoSources = 2;
     /// <summary> The Wikipedia language the last pass ran with (<see langword="null"/>: none yet in this process). </summary>
     private string? _language;
 
@@ -174,6 +188,7 @@ public sealed class MusicMatcher
         {
             if (!IsOn) return MusicPassResult.Off;
             await ApplyLanguageChangeAsync(cancellationToken);
+            await ApplyPhotoSourcesAsync(cancellationToken);
             var work = await SelectAsync(Now, cancellationToken);
             if (work.Count == 0) return MusicPassResult.Idle;
 
@@ -226,6 +241,40 @@ public sealed class MusicMatcher
                                 .ExecuteUpdateAsync(u => u.SetProperty(i => i.NextMatchAttemptAt, (DateTime?)now), cancellationToken);
         }
         if (scheduled > 0) Log.Information("Media server: {Count} artist biographies are fetched again in the language {Language}", scheduled, language);
+    }
+
+    /// <summary>
+    ///     Once per process: every artist looked up before the current photo sources (<see cref="PhotoSources"/>) is stamped
+    ///     with them, and the ones without a photo, matched or not, are looked up again now. Locked artists, Various Artists
+    ///     and artists never looked up (they are due anyway) are left alone.
+    /// </summary>
+    /// <summary> As after a restart: the next pass checks the artists' photo-source stamps again (<see cref="ApplyPhotoSourcesAsync"/>). </summary>
+    internal void RestartedForTests() => _photoSourcesChecked = false;
+
+    private async Task ApplyPhotoSourcesAsync(CancellationToken cancellationToken)
+    {
+        if (_photoSourcesChecked) return;
+        _photoSourcesChecked = true;
+        var now = Now;
+        var scheduled = 0;
+        using (await _gate.EnterAsync(cancellationToken))
+        {
+            await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+            var artists = await db.CatalogItems.Where(i => i.Type == CatalogItemType.Artist && !i.MatchLocked && i.IdentityKey != IdentityKeys.VariousArtists
+                                                           && (i.MetadataRefreshedAt != null || i.MatchAttempts > 0))
+                                  .ToListAsync(cancellationToken);
+            foreach (var row in artists)
+            {
+                var meta = ArtworkMeta.Parse(row.ArtworkMetaJson);
+                if (meta.PhotoSources >= PhotoSources) continue;
+                row.ArtworkMetaJson = (meta with { PhotoSources = PhotoSources }).ToJson();
+                if (meta.PosterOnline) continue;
+                row.NextMatchAttemptAt = now;
+                scheduled++;
+            }
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        if (scheduled > 0) Log.Information("Media server: {Count} artists without a photo are looked up again (TheAudioDB was added)", scheduled);
     }
 
     private TimeSpan NextTransientDelay(TimeSpan? retryAfter)
@@ -529,7 +578,8 @@ public sealed class MusicMatcher
         public sealed record Album(Work Work, MbReleaseGroup Group, ArtworkIngestResult? Cover, bool Partial) : Outcome(Work);
 
         public sealed record Artist(Work Work, MbArtist Info, ArtworkIngestResult? Photo, MusicCredit? PhotoCredit, ArtworkIngestResult? Backdrop,
-                                    ArtworkIngestResult? Logo, WikiSummary? Biography, bool Partial) : Outcome(Work);
+                                    ArtworkIngestResult? Logo, WikiSummary? Biography, bool Partial, MusicCredit? BackdropCredit = null,
+                                    MusicCredit? LogoCredit = null) : Outcome(Work);
 
         /// <summary> Nothing to fetch (Various Artists): marked as looked at. </summary>
         public sealed record Nothing(Work Work) : Outcome(Work);
@@ -656,6 +706,9 @@ public sealed class MusicMatcher
         if (mbid == null)
         {
             var (found, issue, note) = await SearchArtistAsync(work, cancellationToken);
+            // MusicBrainz has no artist of that name, or several: TheAudioDB's one artist of exactly that name names its
+            // MusicBrainz id, as Jellyfin finds artists.
+            found ??= await AudioDbArtistIdAsync(work, cancellationToken);
             if (found == null) return new Outcome.NotMatched(work, issue, note);
             mbid = found;
         }
@@ -688,6 +741,47 @@ public sealed class MusicMatcher
         if (fanart?.Logos.FirstOrDefault() is { } fanartLogo)
             logo = await TryImageAsync(() => _sources.GetFanartImageAsync(fanartLogo.Url, cancellationToken), () => partial = true, cancellationToken,
                                        FanartSource(fanartLogo.Url));
+        MusicCredit? backdropCredit = backdrop == null ? null : new MusicCredit("fanart.tv", fanartPage);
+        MusicCredit? logoCredit = logo == null ? null : new MusicCredit("fanart.tv", fanartPage);
+
+        // TheAudioDB for what fanart.tv does not have.
+        if (photo == null || backdrop == null || logo == null)
+        {
+            AudioDbArtist? audioDb = null;
+            try
+            {
+                audioDb = await AudioDbAsync(info.Id, cancellationToken);
+            }
+            catch (MetadataProviderException ex)
+            {
+                partial |= ex.IsTransient;
+            }
+            if (audioDb != null)
+            {
+                var audioDbCredit = new MusicCredit("TheAudioDB", $"https://www.theaudiodb.com/artist/{Uri.EscapeDataString(audioDb.Id)}");
+                if (photo == null && audioDb.Thumb is { } audioDbThumb
+                    && await TryImageAsync(() => _sources.GetAudioDbImageAsync(audioDbThumb, cancellationToken), () => partial = true, cancellationToken,
+                                           AudioDbSource(audioDbThumb)) is { } audioDbPhoto)
+                {
+                    photo = audioDbPhoto;
+                    photoCredit = audioDbCredit;
+                }
+                if (backdrop == null && audioDb.Fanart.FirstOrDefault() is { } audioDbFanart
+                    && await TryImageAsync(() => _sources.GetAudioDbImageAsync(audioDbFanart, cancellationToken), () => partial = true, cancellationToken,
+                                           AudioDbSource(audioDbFanart)) is { } audioDbBackdrop)
+                {
+                    backdrop = audioDbBackdrop;
+                    backdropCredit = audioDbCredit;
+                }
+                if (logo == null && audioDb.Logo is { } audioDbLogo
+                    && await TryImageAsync(() => _sources.GetAudioDbImageAsync(audioDbLogo, cancellationToken), () => partial = true, cancellationToken,
+                                           AudioDbSource(audioDbLogo)) is { } audioDbLogoImage)
+                {
+                    logo = audioDbLogoImage;
+                    logoCredit = audioDbCredit;
+                }
+            }
+        }
 
         WikiSummary? biography = null;
         if (info.WikidataId is { } qid)
@@ -717,7 +811,7 @@ public sealed class MusicMatcher
                 Log.Debug("Media server: Wikipedia/Wikimedia did not answer for artist {ItemId} ({Reason})", work.ItemId, ex.Message);
             }
         }
-        return new Outcome.Artist(work, info, photo, photoCredit, backdrop, logo, biography, partial);
+        return new Outcome.Artist(work, info, photo, photoCredit, backdrop, logo, biography, partial, backdropCredit, logoCredit);
     }
 
     /// <summary> The MBID of an artist without one: a unique exact name (or alias) match, else why not. </summary>
@@ -762,6 +856,50 @@ public sealed class MusicMatcher
                 Log.Warning("Media server: fanart.tv refused the key; check the personal key under Settings → Connections → fanart.tv");
             return null;
         }
+    }
+
+    /// <summary> TheAudioDB's artist for a MusicBrainz id, or <see langword="null"/> (no key, none there, or the key refused: logged once). </summary>
+    private async Task<AudioDbArtist?> AudioDbAsync(string artistMbid, CancellationToken cancellationToken)
+    {
+        var key = _integrations.TheAudioDb.ApiKey;
+        if (!_sources.HasAudioDb(key)) return null;
+        try
+        {
+            return await _sources.GetAudioDbArtistAsync(artistMbid, key, false, cancellationToken);
+        }
+        catch (MetadataProviderException ex) when (ex.Kind == MetadataErrorKind.Configuration)
+        {
+            WarnAudioDbKey();
+            return null;
+        }
+    }
+
+    /// <summary>
+    ///     The MusicBrainz id TheAudioDB names for its one artist of exactly this name, or <see langword="null"/> (none, several,
+    ///     no id, no key, or TheAudioDB not answering: the artist stays unmatched and is tried again later).
+    /// </summary>
+    private async Task<string?> AudioDbArtistIdAsync(Work work, CancellationToken cancellationToken)
+    {
+        var key = _integrations.TheAudioDb.ApiKey;
+        if (work.NormalizedTitle.Length == 0 || !_sources.HasAudioDb(key)) return null;
+        try
+        {
+            var hits = await _sources.SearchAudioDbArtistsAsync(work.Title, key, false, cancellationToken);
+            var ids = hits.Where(h => h.MusicBrainzId != null && TitleNormalizer.Normalize(h.Name) == work.NormalizedTitle).Select(h => h.MusicBrainzId!).Distinct().ToList();
+            return ids.Count == 1 ? ids[0] : null;
+        }
+        catch (MetadataProviderException ex)
+        {
+            if (ex.Kind == MetadataErrorKind.Configuration) WarnAudioDbKey();
+            else Log.Debug("Media server: TheAudioDB did not answer a name search for artist {ItemId} ({Reason})", work.ItemId, ex.Message);
+            return null;
+        }
+    }
+
+    private void WarnAudioDbKey()
+    {
+        if (Interlocked.Exchange(ref _audioDbWarned, 1) == 0)
+            Log.Warning("Media server: TheAudioDB refused the key; check the key under Settings → Connections → TheAudioDB");
     }
 
     /// <summary>
@@ -815,6 +953,9 @@ public sealed class MusicMatcher
 
     /// <summary> The memo name of a fanart.tv image (its file name is unique to that content). </summary>
     private static string FanartSource(Uri url) => "v1|music|fanart|" + url.AbsolutePath;
+
+    /// <summary> The memo name of a TheAudioDB image (its file name is unique to that content). </summary>
+    private static string AudioDbSource(Uri url) => "v1|music|theaudiodb|" + url.AbsolutePath;
 
     /// <summary> Stores downloaded bytes; a refused picture is <see langword="null"/>, an unwritable store a transient failure. </summary>
     private async Task<ArtworkIngestResult?> IngestAsync(byte[] bytes, CancellationToken cancellationToken)
@@ -893,6 +1034,7 @@ public sealed class MusicMatcher
                         row.MatchNote = missed.Note.Length > 1000 ? missed.Note[..1000] : missed.Note;
                         row.NextMatchAttemptAt = session.Now + CatalogMatchingOptions.BackoffFor(row.MatchAttempts);
                         if (missed.Issue == MatchIssue.Gone) row.MusicBrainzMatchId = null;
+                        if (row.Type == CatalogItemType.Artist) row.ArtworkMetaJson = (ArtworkMeta.Parse(row.ArtworkMetaJson) with { PhotoSources = PhotoSources }).ToJson();
                         if (!keepsFix)
                         {
                             row.MatchState = MatchState.Unmatched;
@@ -1032,15 +1174,15 @@ public sealed class MusicMatcher
         {
             row.BackdropKey = backdrop.Key;
             meta = meta with { Backdrop = ArtworkSize.Of(backdrop.Width, backdrop.Height) };
-            credits["backdrop"] = new MusicCredit("fanart.tv", $"https://fanart.tv/artist/{info.Id}");
+            credits["backdrop"] = artist.BackdropCredit ?? new MusicCredit("fanart.tv", $"https://fanart.tv/artist/{info.Id}");
         }
         if (artist.Logo is { } logo)
         {
             row.LogoKey = logo.Key;
             meta = meta with { Logo = ArtworkSize.Of(logo.Width, logo.Height), LogoTone = logo.Tone };
-            credits["logo"] = new MusicCredit("fanart.tv", $"https://fanart.tv/artist/{info.Id}");
+            credits["logo"] = artist.LogoCredit ?? new MusicCredit("fanart.tv", $"https://fanart.tv/artist/{info.Id}");
         }
-        row.ArtworkMetaJson = meta.ToJson();
+        row.ArtworkMetaJson = (meta with { PhotoSources = PhotoSources }).ToJson();
         row.CreditsJson = MusicCredits.ToJson(credits);
         return photoRemoved && artist.Photo == null;
     }

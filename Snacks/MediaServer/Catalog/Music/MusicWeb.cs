@@ -32,6 +32,15 @@ public sealed record MusicBucket(string Key, TimeSpan Interval, int Concurrency,
 
     /// <summary> fanart.tv image downloads. </summary>
     public static MusicBucket FanartImages { get; } = new("fanarttv-images", TimeSpan.FromMilliseconds(250), 2, "fanart.tv");
+
+    /// <summary> TheAudioDB's v1 API with its free key: 30 requests a minute are allowed, so one every 2.1 s, one at a time. </summary>
+    public static MusicBucket AudioDb { get; } = new("theaudiodb", TimeSpan.FromMilliseconds(2100), 1, "TheAudioDB", KeyProtected: true);
+
+    /// <summary> TheAudioDB's v2 API with the user's own (premium) key: 100 requests a minute are allowed, so one every 0.65 s. </summary>
+    public static MusicBucket AudioDbPremium { get; } = new("theaudiodb-v2", TimeSpan.FromMilliseconds(650), 1, "TheAudioDB", KeyProtected: true);
+
+    /// <summary> TheAudioDB image downloads. </summary>
+    public static MusicBucket AudioDbImages { get; } = new("theaudiodb-images", TimeSpan.FromMilliseconds(250), 2, "TheAudioDB");
 }
 
 /// <summary>

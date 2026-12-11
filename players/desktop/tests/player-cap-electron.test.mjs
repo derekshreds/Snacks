@@ -122,6 +122,36 @@ test('busy answers while the picture still plays from its buffer bring no card, 
 // the link, asked only once the waits add up to a stall, then the capped stream plays on from the position · a cap PATCH
 // that meets a 410 (the session ended and its event was lost) spends nothing: the replacement is capped.
 
+test('the audio track playing stays through the cap\'s new stream: French, switched in the player over the file\'s default English, is named in the PATCH and plays on in the capped stream', { skip, timeout: 60_000 }, async () => {
+  const link = 1_000_000;
+  api.setAudioRendition(137, true); // its capped stream's audio as renditions of their own, one per track
+  try {
+    api.setLink({ bps: link, freeBytes: 400_000 });
+    await player.play(137, 0);
+    const a = await untilPlaying(player, 137, 0);
+    assert.equal(a.method, 'directPlay', 'the file itself (the precondition)');
+    // French: the file's own second track, switched in the player (no PATCH: the server still sends English).
+    await player.pickTrack('Audio', 'French');
+    await untilState(player, (s) => s.audioLanguage === 'fre', { timeout: 5000, label: 'French chosen' });
+    assert.deepEqual(api.rows('patch', a.sessionId), [], 'switched in the player, nothing asked (the precondition)');
+    const patch = await until(() => api.rows('patch', a.sessionId)[0], { timeout: 30_000, interval: 100, label: 'the cap\'s PATCH' });
+    assert.ok(patch.body.maxBitrate > 0, `the cap (${JSON.stringify(patch.body)})`);
+    assert.equal(patch.body.audioIndex, 2, `the PATCH names the track playing, French (${JSON.stringify(patch.body)})`);
+    const switched = await until(async () => {
+      const s = await player.state();
+      return s.sessionId === a.sessionId && s.method === 'transcode' && s.elementPlaying ? s : null;
+    }, { timeout: 15_000, interval: 100, label: 'the capped stream playing' });
+    assert.equal(switched.audioLanguage, 'fre', 'French plays on');
+    assert.equal(api.session(a.sessionId).audioIndex, 2, 'the server\'s new stream carries French');
+    const renditions = api.rows('hls', a.sessionId).map((row) => row.path).filter((path) => path.startsWith('/audio/'));
+    assert.ok(renditions.length && renditions.every((path) => path.startsWith('/audio/2/')), `only the French rendition was loaded (${renditions})`);
+  } finally {
+    await player.close();
+    api.setAudioRendition(137, false);
+    fastLink();
+  }
+});
+
 test('Direct Play over a 1 Mb/s link: one maxBitrate cap at 0.6–0.95 × the link, asked once the waits make a stall; the capped stream plays on from there', { skip, timeout: 60_000 }, async (t) => {
   const link = 1_000_000;
   try {

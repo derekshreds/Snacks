@@ -143,6 +143,12 @@ public sealed record ArtworkMeta
     /// </summary>
     public bool PosterOnline { get; init; }
 
+    /// <summary>
+    ///     Music artists: which photo sources the last lookup asked (<c>MusicMatcher.PhotoSources</c>). An artist without a
+    ///     photo whose stamp is older is looked up again once, when new sources arrive. 0: never stamped.
+    /// </summary>
+    public int PhotoSources { get; init; }
+
     /// <summary> Parses a stored value; malformed or missing input is <see cref="Empty"/> (never throws). </summary>
     /// <param name="json"> <c>CatalogItem.ArtworkMetaJson</c>. </param>
     public static ArtworkMeta Parse(string? json)
@@ -161,6 +167,7 @@ public sealed record ArtworkMeta
                 Thumb    = Size(root, "thumb"),
                 LogoTone = root.TryGetProperty("logoTone", out var tone) && tone.ValueKind == JsonValueKind.String ? ArtworkToneMeter.Parse(tone.GetString()) : null,
                 PosterOnline = root.TryGetProperty("posterOnline", out var online) && online.ValueKind == JsonValueKind.True,
+                PhotoSources = root.TryGetProperty("photoSources", out var sources) && sources.ValueKind == JsonValueKind.Number && sources.TryGetInt32(out var version) && version > 0 ? version : 0,
             };
         }
         catch (JsonException)
@@ -172,7 +179,7 @@ public sealed record ArtworkMeta
     /// <summary> The stored form, or <see langword="null"/> when nothing is known. </summary>
     public string? ToJson()
     {
-        if (Poster == null && Backdrop == null && Logo == null && Thumb == null && LogoTone == null && !PosterOnline) return null;
+        if (Poster == null && Backdrop == null && Logo == null && Thumb == null && LogoTone == null && !PosterOnline && PhotoSources == 0) return null;
         using var buffer = new MemoryStream();
         using (var writer = new Utf8JsonWriter(buffer))
         {
@@ -183,6 +190,7 @@ public sealed record ArtworkMeta
             Write(writer, "thumb", Thumb);
             if (ArtworkToneMeter.Name(LogoTone) is { } name) writer.WriteString("logoTone", name);
             if (PosterOnline) writer.WriteBoolean("posterOnline", true);
+            if (PhotoSources > 0) writer.WriteNumber("photoSources", PhotoSources);
             writer.WriteEndObject();
         }
         return Encoding.UTF8.GetString(buffer.ToArray());

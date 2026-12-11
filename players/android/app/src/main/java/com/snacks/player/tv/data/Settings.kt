@@ -22,6 +22,8 @@ data class DeviceSettings(
     val homePreviews: Boolean = false,
     /** Navigation sounds (Settings › Interface): the cursor's tick (NavSound). On until turned off. */
     val navigationSounds: Boolean = true,
+    /** Now Playing's visualizer (its Visualizer button): a style of [SettingsOptions.MUSIC_VISUAL], Fluid until changed. */
+    val musicVisual: String = "fluid",
 )
 
 /** One choice of a settings row. */
@@ -36,6 +38,9 @@ object SettingsOptions {
     val SUBTITLE_SIZE = listOf(Choice("small", "Small"), Choice("medium", "Medium"), Choice("large", "Large"), Choice("xlarge", "Extra large"))
     val SUBTITLE_BACKGROUND = listOf(Choice("none", "None"), Choice("shadow", "Shadow"), Choice("box", "Box"))
     val SUBTITLE_COLOR = listOf(Choice("white", "White"), Choice("yellow", "Yellow"))
+
+    /** Now Playing's visualizer (the desktop's music/visuals/model.js): the four styles, then Off (the blurred cover). */
+    val MUSIC_VISUAL = listOf(Choice("fluid", "Fluid"), Choice("dust", "Cover dust"), Choice("silk", "Silk"), Choice("ambient", "Ambient cover"), Choice("off", "Off"))
 
     /** The app's text size: Small (the sizes as designed), Medium (the default, an eighth larger), Large (a quarter). */
     val TEXT_SIZE = listOf(Choice("small", "Small"), Choice("medium", "Medium"), Choice("large", "Large"))
@@ -85,6 +90,7 @@ object SettingsOptions {
             subtitleBackground = pick(SUBTITLE_BACKGROUND, settings.subtitleBackground, defaults.subtitleBackground),
             subtitleColor = pick(SUBTITLE_COLOR, settings.subtitleColor, defaults.subtitleColor),
             textSize = pick(TEXT_SIZE, settings.textSize, defaults.textSize),
+            musicVisual = pick(MUSIC_VISUAL, settings.musicVisual, defaults.musicVisual),
         )
     }
 
@@ -177,6 +183,7 @@ class SettingsStore(private val store: KeyValueStore) {
             textSize = store.get(TEXT) ?: "medium",
             homePreviews = store.get(PREVIEWS) == "true",
             navigationSounds = store.get(SOUNDS) != "false",
+            musicVisual = store.get(VISUAL) ?: "fluid",
         ),
     )
 
@@ -189,6 +196,7 @@ class SettingsStore(private val store: KeyValueStore) {
         store.set(TEXT, settings.textSize)
         store.set(PREVIEWS, settings.homePreviews.toString())
         store.set(SOUNDS, settings.navigationSounds.toString())
+        store.set(VISUAL, settings.musicVisual)
     }
 
     private companion object {
@@ -200,5 +208,6 @@ class SettingsStore(private val store: KeyValueStore) {
         const val TEXT = "settings.textSize"
         const val PREVIEWS = "settings.homePreviews"
         const val SOUNDS = "settings.navigationSounds"
+        const val VISUAL = "settings.musicVisual"
     }
 }

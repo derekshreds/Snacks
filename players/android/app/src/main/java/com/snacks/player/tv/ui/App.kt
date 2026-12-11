@@ -60,6 +60,17 @@ fun SnacksTvApp(graph: AppGraph) {
     LaunchedEffect(auth.signedIn) {
         if (auth.signedIn) runCatching { graph.auth.resume() }
     }
+    // Music playing keeps the TV's screen on, as a film does (the TV sleeps after its timeout without a press, 15 min on
+    // the owner's); stopped or paused, the TV's timeout again, 10 s on (a track's start is no stop: it buffers a moment).
+    val music by graph.music.state.collectAsState()
+    val root = androidx.compose.ui.platform.LocalView.current
+    LaunchedEffect(music.playing) {
+        if (music.playing) root.keepScreenOn = true
+        else {
+            kotlinx.coroutines.delay(MUSIC_SCREEN_GRACE_MS)
+            root.keepScreenOn = false
+        }
+    }
     val settings by graph.settings.collectAsState()
     // Settings › Interface › Navigation sounds: the cursor's tick follows it at once.
     LaunchedEffect(settings.navigationSounds) { NavSound.enabled = settings.navigationSounds }
@@ -501,6 +512,9 @@ private fun markTop(context: android.content.Context, text: String) {
     Log.i(SCREEN_TAG, text)
     runCatching { java.io.File(context.filesDir, "top-screen.txt").writeText(text) }
 }
+
+/** How long the screen stays on after the music stops (SnacksTvApp). */
+internal const val MUSIC_SCREEN_GRACE_MS = 10_000L
 
 /** Whether the screen on top has finished coming in (no screen-to-screen fade running). */
 val LocalScreenSettled = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.runtime.State<Boolean>> { androidx.compose.runtime.mutableStateOf(true) }

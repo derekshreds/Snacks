@@ -224,6 +224,33 @@ test('the audio and subtitles chosen carry into the next episode — subtitles O
   }
 });
 
+test('the profile\'s preferred audio language on a title played directly whose default track is another: the element itself plays the French track, the session\'s; with no preference, the file\'s default English', { skip, timeout: 60_000 }, async () => {
+  // The element's own enabled tracks (AudioVideoTracks, which the shell turns on), by their place in the file.
+  const enabled = () => app.page.evaluate(() => {
+    const tracks = document.querySelector('video.player-video')?.audioTracks;
+    return tracks?.length ? Array.from({ length: tracks.length }, (_, i) => i).filter((i) => tracks[i].enabled) : null;
+  });
+  const playing = async (itemId) => {
+    const st = await untilPlaying(player, itemId, 0.3);
+    assert.equal(st.method, 'directPlay', `item ${itemId}: the file itself (the precondition)`);
+    return { language: st.audioLanguage, enabled: await until(enabled, { timeout: 5000, label: `item ${itemId}: the element's audio tracks` }) };
+  };
+  api.setPreferences({ audioLanguage: 'fre' });
+  try {
+    await player.play(104, 0);
+    assert.deepEqual(await playing(104), { language: 'fre', enabled: [1] }, 'the French track (the file\'s second), not its default');
+  } finally {
+    api.setPreferences({ audioLanguage: null });
+    await player.close();
+  }
+  try {
+    await player.play(106, 0);
+    assert.deepEqual(await playing(106), { language: 'eng', enabled: [0] }, 'the file\'s default English');
+  } finally {
+    await player.close();
+  }
+});
+
 test('a release asked while a server restart is bridged lets nothing go: the waiting replacement session stays', { skip, timeout: 60_000 }, async () => {
   try {
     await player.play(107, 0);

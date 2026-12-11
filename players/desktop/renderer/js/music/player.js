@@ -101,6 +101,37 @@ function saveVolume({ volume, muted }) {
 
 const elements = audioElements();
 
+// ---- The music's analyser (Now Playing's visuals) --------------------------------------------------
+// Web Audio over both <audio> elements, made on first use and kept for the page's life: an element routed through Web
+// Audio never leaves it. Each element still applies its own volume and mute before the graph (measured on Electron 43),
+// so the sound and the volume control are unchanged; the visuals shift the analyser by the volume (visuals/model.js).
+let tap = null;
+
+/** The analyser of the music playing, or null when Web Audio is unavailable. */
+export function musicAnalyser() {
+  if (tap !== null) return tap.analyser;
+  try {
+    const context = new AudioContext();
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 2048;
+    analyser.smoothingTimeConstant = 0.7;
+    for (const element of elements) {
+      const source = context.createMediaElementSource(element);
+      source.connect(context.destination);
+      source.connect(analyser);
+    }
+    // The music now sounds only through this context: never left suspended (a device change, waking from sleep).
+    const resume = () => { if (context.state === 'suspended') context.resume().catch(() => {}); };
+    context.addEventListener('statechange', resume);
+    resume();
+    tap = { context, analyser };
+  } catch (error) {
+    console.warn('Music visuals: no Web Audio analyser', error);
+    tap = { context: null, analyser: null };
+  }
+  return tap.analyser;
+}
+
 export const music = createMusicEngine({
   elements,
   api,

@@ -887,7 +887,14 @@ class AwkwardLibrary(
     }
 
     private fun carrySession(n: Int, itemId: Int, body: String): MockResponse {
+        // The server's choice (PlaybackSessionService.CreateAsync): the track the create asks for, else the first in the
+        // profile's preferred audio language (the default first), else the file's default — English (1).
+        val preferred = runCatching {
+            kotlinx.serialization.json.Json.parseToJsonElement(preferences).jsonObject["audioLanguage"]
+                ?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { p -> p !is kotlinx.serialization.json.JsonNull }?.content }
+        }.getOrNull()?.let { mapOf("en" to "eng", "ja" to "jpn")[it] ?: it }
         val audio = Regex("\"audioIndex\":(\\d+)").find(body)?.groupValues?.get(1)?.toIntOrNull()
+            ?: when (preferred) { "eng" -> 1; "jpn" -> 2; else -> null }
         val subtitle = Regex("\"subtitleId\":\"([^\"]*)\"").find(body)?.groupValues?.get(1)
         // ([directFile] set: played Direct Play from it, the file's own tracks as the player reads them.)
         val direct = directFile != null
@@ -955,6 +962,14 @@ class AwkwardLibrary(
      */
     private fun patched(seen: FakeSnacks.Seen, id: String): MockResponse {
         patches += seen.body
+        // An episode of [carryVersions] made again from the PATCH, as the server decides it: the track the PATCH names, else
+        // the server's own choice (carrySession), at a new URL.
+        sessionItems[id]?.takeIf { carryVersions > 0 && it in 24..29 }?.let { itemId ->
+            sessionsEnded += id
+            val n = sessions.incrementAndGet()
+            sessionItems["fuzzsession$n"] = itemId
+            return carrySession(n, itemId, seen.body)
+        }
         val subtitle = Regex("\"subtitleId\":\"([^\"]*)\"").find(seen.body)?.groupValues?.get(1)
         if (patchLeavesDirect) {
             val quality = Regex("\"quality\":\"([^\"]*)\"").find(seen.body)?.groupValues?.get(1)

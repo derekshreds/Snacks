@@ -158,7 +158,10 @@ class PlayerViewModel(
     private var tracksKnown = false
     /** An image track inside the file, not matched to the player's, was sent to be burned in (once a title). */
     private var imageFallbackTried = false
-    /** The carried audio track to switch to once the player's tracks are known (several versions: matchOnSession). */
+    /**
+     * The audio track to switch to once the player's tracks are known: a carried choice (several versions: matchOnSession),
+     * else in Direct Play the session's own (load).
+     */
     private var pendingAudio: com.snacks.player.tv.api.SessionAudioTrack? = null
     /** Auto or a held quality, what the session was asked for, and a slow-link cap (QualityMenu). */
     private var choice = QualityChoice()
@@ -239,6 +242,8 @@ class PlayerViewModel(
                 val all = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.flatMap { group -> (0 until group.length).map { group to it } }
                 if (all.isEmpty()) return@let
                 pendingAudio = null
+                // A choice made on these very tracks stands: the viewer's, kept through a reload of the same file.
+                if (all.any { (group, _) -> player.trackSelectionParameters.overrides.containsKey(group.mediaTrackGroup) }) return@let
                 val listed = listedAudio()
                 val candidates = all.map { (group, index) -> candidateOf(group.getTrackFormat(index)) }
                 val at = com.snacks.player.tv.playback.AudioTrackMatch.pick(listed, wanted.index, candidates, directPlay = session?.method == "directPlay") ?: return@let
@@ -374,10 +379,9 @@ class PlayerViewModel(
             } else {
                 null
             }
-            // A track the create named (a carried choice): in Direct Play the player reads the file's own tracks and plays it
-            // only once told which, by its place in the file (AudioTrackMatch). Without one, the player keeps its own choice.
+            // A carried choice switched onto this session's lists (several versions). Otherwise a Direct Play load plays the
+            // session's own track (load).
             pendingAudio = switches?.audioIndex?.let { index -> created.audioTracks.firstOrNull { it.index == index } }
-                ?: body.audioIndex?.takeIf { created.method == "directPlay" }?.let { index -> created.audioTracks.firstOrNull { it.index == index } }
             if (stopped) {
                 graph.appScope.launch { runCatching { graph.media.endSession(created.sessionId, null) } }
                 return
@@ -504,6 +508,10 @@ class PlayerViewModel(
         lastSeekAt = System.currentTimeMillis()
         stalls.excuse()
         player.setMediaItem(mediaItem(current), positionMs.coerceAtLeast(0))
+        // Direct Play reads the file itself, whose default audio track may not be the session's: the session's track (one
+        // the create named, else the profile's preferred language, else the file's default, as the server chose) is
+        // switched to once the file's tracks are known.
+        if (current.method == "directPlay") pendingAudio = pendingAudio ?: current.audioTracks.firstOrNull { it.selected }
         // The new media's text tracks start off; the chosen one is switched on once its tracks are known (Direct Play).
         tracksKnown = false
         embeddedShown = null
@@ -783,7 +791,7 @@ class PlayerViewModel(
         val show = next.grandparent?.title ?: request.title
         val code = Catalog.episodeCode(next.parentIndex, next.index)
         // The viewer's track choice goes with it (track-carry.js), and the language this one played in.
-        val playing = playingAudio()?.language
+        val playing = (playingAudio() ?: session?.audioTracks?.firstOrNull())?.language
         _state.update { it.copy(playNext = PlayRequest(next.id, show, listOfNotNull(code, next.title).joinToString(" · "), startSeconds = 0.0, carry = carry, playingLanguage = playing)) }
         stop()
     }
@@ -794,17 +802,25 @@ class PlayerViewModel(
      */
     private var carry: com.snacks.player.tv.playback.TrackCarry.Choice? = request.carry
 
-    /** The session's audio track playing now: the one matching the player's own audio selection, else the session's. */
+    /**
+     * The session's audio track the player plays now, or is switching to (a track chosen but not yet switched: its override,
+     * or one still waiting for the tracks), else the session's own selected track. The player's track is matched as
+     * AudioTrackMatch.listedFor does (its place in Direct Play), a tie between renditions that look the same going to the
+     * session's own.
+     */
     private fun playingAudio(): com.snacks.player.tv.api.SessionAudioTrack? {
-        val tracks = session?.audioTracks.orEmpty()
-        val format = player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
-            ?.let { group -> (0 until group.length).firstOrNull { group.isTrackSelected(it) }?.let(group::getTrackFormat) }
-        val byPlayer = format?.let { chosen ->
-            val language = chosen.language
-            tracks.firstOrNull { languageOf(it.language) == language && (chosen.channelCount <= 0 || it.channels == chosen.channelCount) }
-                ?: tracks.firstOrNull { languageOf(it.language) == language }
-        }
-        return byPlayer ?: tracks.firstOrNull { it.selected } ?: tracks.firstOrNull()
+        pendingAudio?.let { return it }
+        val current = session ?: return null
+        val selected = current.audioTracks.firstOrNull { it.selected }
+        val all = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.flatMap { g -> (0 until g.length).map { g to it } }
+        val overrides = player.trackSelectionParameters.overrides
+        val position = all.indexOfFirst { (g, i) -> overrides[g.mediaTrackGroup]?.trackIndices?.contains(i) == true }
+            .takeIf { it >= 0 } ?: all.indexOfFirst { (g, i) -> g.isTrackSelected(i) }
+        val match = if (position < 0) null else com.snacks.player.tv.playback.AudioTrackMatch.listedFor(
+            listedAudio(), all.map { (g, i) -> candidateOf(g.getTrackFormat(i)) }, position,
+            directPlay = current.method == "directPlay", current = selected?.index,
+        )
+        return match?.let { m -> current.audioTracks.firstOrNull { it.index == m.index } } ?: selected
     }
 
     /** The session's audio tracks as AudioTrackMatch reads them (languages as the player writes them). */
@@ -1085,7 +1101,11 @@ class PlayerViewModel(
         // The viewer's subtitle through a switch between Direct Play and a repackaged stream (subtitleThrough).
         val through = if (subtitle == null) subtitleThrough(before, quality, maxBitrate, uncap) else null
         val asked = subtitle ?: through?.ask
+        // The audio track playing stays through the change: named, so the server's new stream carries it (a choice made in
+        // the player's own menu is the player's alone until then).
+        val playing = playingAudio()
         val body = buildJsonObject {
+            if (playing != null) put("audioIndex", playing.index)
             if (quality != null) put("quality", quality)
             if (uncap) put("maxBitrate", JsonNull) else if (maxBitrate != null) put("maxBitrate", maxBitrate)
             if (asked != null) put("subtitleId", asked)

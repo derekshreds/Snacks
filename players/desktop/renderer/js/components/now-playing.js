@@ -2,7 +2,8 @@
 //
 //   html`<snacks-now-playing .queueOpen=${bool} .onClose=${fn} .onToggleQueue=${fn}></snacks-now-playing>`
 //
-// The cover at its exact width (views/music-model.js) over a blurred, ambient-tinted copy of the artwork;
+// The cover at its exact width (views/music-model.js) over the visualizer (music/visuals: Fluid by default, chosen with the
+// Visualizer button, remembered per device; Off, or no WebGL 2, shows the blurred, ambient-tinted copy of the artwork);
 // title, artist and album links; scrubber with elapsed/remaining; shuffle · previous · play · next · repeat
 // (the player's icon language: glyphs white over the scrim, the white platter when current, a 4 px accent dot
 // under a toggle that is on); volume; and the queue panel. Time updates patch the scrubber and two labels only.
@@ -14,8 +15,11 @@
 
 import { Component, defineComponent, html, keyed, nothing, vars } from '../core/render.js';
 import { formatClock } from '../core/format.js';
-import { ambientVars, pickArtwork } from '../core/images.js';
-import { music } from '../music/player.js';
+import { ambientVars, artUrl, pickArtwork, safeColor } from '../core/images.js';
+import { music, musicAnalyser } from '../music/player.js';
+import { mountVisuals } from '../music/visuals/engine.js';
+import { levelDb, rememberedVisual, rememberVisual, visualMenu, VISUAL_OFF } from '../music/visuals/model.js';
+import { openMenu } from './menu.js';
 import '../music/slider.js';
 import { nowPlayingCoverWidth } from '../views/music-model.js';
 import { artwork } from './artwork.js';
@@ -25,6 +29,27 @@ import { coverImage } from './album-card.js';
 import './queue-panel.js';
 
 const REPEAT_LABEL = { off: 'Repeat off', all: 'Repeat all', one: 'Repeat one' };
+
+/**
+ * The visualizer's picture for a track without a cover (or whose cover won't load): a soft gradient in the album's own
+ * colours (artwork.colors), else Snacks' own, so the visuals keep their colour and Ambient cover is never a dark field.
+ */
+function placeholderCover(colors) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 256;
+  const context = canvas.getContext('2d');
+  const gradient = context.createLinearGradient(0, 0, 256, 256);
+  gradient.addColorStop(0, safeColor(colors?.background, '#20263a'));
+  gradient.addColorStop(1, safeColor(colors?.accent, '#6a2bd9'));
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, 256, 256);
+  const glow = context.createRadialGradient(170, 90, 8, 170, 90, 210);
+  glow.addColorStop(0, 'rgb(255 255 255 / 0.35)');
+  glow.addColorStop(1, 'rgb(255 255 255 / 0)');
+  context.fillStyle = glow;
+  context.fillRect(0, 0, 256, 256);
+  return canvas;
+}
 
 function contextLink(context) {
   if (!context?.id || !context.title) return nothing;
@@ -39,6 +64,11 @@ class SnacksNowPlaying extends Component {
 
   #scrubbing = null; // value while dragging the scrubber
   #resizeFrame = 0;
+  #visual = rememberedVisual(); // the visualizer's style, or 'off'
+  #visuals = null; // the engine drawing on the backdrop's canvas
+  #visualCanvas = null;
+  #visualCover = null; // the cover URL the engine was given
+  #visualFailed = false; // no WebGL 2 here (or its context was lost): the blurred cover stays
 
   connected() {
     this.classList.add('now-playing');
@@ -55,6 +85,71 @@ class SnacksNowPlaying extends Component {
       });
     }, { passive: true });
     this.onCleanup(() => cancelAnimationFrame(this.#resizeFrame));
+    this.onCleanup(() => this.#stopVisuals());
+  }
+
+  /** The engine on the backdrop's canvas while a style is shown, with this track's cover; stopped otherwise. */
+  #syncVisuals() {
+    const canvas = this.querySelector('.np-visual');
+    if (!canvas || !music.track) {
+      this.#stopVisuals();
+      return;
+    }
+    if (this.#visualCanvas !== canvas) this.#stopVisuals();
+    if (!this.#visuals) {
+      try {
+        this.#visuals = mountVisuals(canvas, { style: this.#visual, analyser: musicAnalyser, levelDb: () => levelDb(music.volume, music.muted) });
+      } catch (error) {
+        console.warn('Music visuals unavailable', error);
+        this.#visualFailed = true;
+        this.requestUpdate();
+        return;
+      }
+      this.#visualCanvas = canvas;
+      canvas.addEventListener('webglcontextlost', (event) => {
+        event.preventDefault();
+        this.#visualFailed = true;
+        this.#stopVisuals();
+        this.requestUpdate();
+      }, { once: true, signal: this.signal });
+    }
+    this.#visuals.setStyle(this.#visual);
+    // This track's cover (the last one stays until it has loaded); without one, or when it fails, a gradient in the
+    // album's colours, so an earlier album's art never stays.
+    const track = music.track;
+    const colors = track.artwork?.colors ?? track.parent?.artwork?.colors ?? null;
+    const cover = artUrl(pickArtwork(track, 'square'), 500);
+    const key = cover ?? `colors:${colors?.background ?? ''}:${colors?.accent ?? ''}`;
+    if (key !== this.#visualCover) {
+      this.#visualCover = key;
+      if (!cover) this.#visuals.setCover(placeholderCover(colors));
+      else {
+        const image = new Image();
+        image.src = cover;
+        image.decode()
+          .then(() => { if (this.#visualCover === key) this.#visuals?.setCover(image); })
+          .catch(() => { if (this.#visualCover === key) this.#visuals?.setCover(placeholderCover(colors)); });
+      }
+    }
+  }
+
+  #stopVisuals() {
+    this.#visuals?.stop();
+    this.#visuals = null;
+    this.#visualCanvas = null;
+    this.#visualCover = null;
+  }
+
+  #openVisualMenu(anchor) {
+    openMenu({
+      anchor,
+      label: 'Visualizer',
+      items: visualMenu(this.#visual, (id) => {
+        this.#visual = id;
+        rememberVisual(id);
+        this.requestUpdate();
+      }),
+    });
   }
 
   /** Time-only change: scrubber value + labels. */
@@ -77,6 +172,7 @@ class SnacksNowPlaying extends Component {
 
   updated() {
     this.#labels(this.#scrubbing ?? music.position);
+    this.#syncVisuals();
   }
 
   render() {
@@ -111,14 +207,19 @@ class SnacksNowPlaying extends Component {
     const right = this.queueOpen ? 'np-queue' : nothing;
     const coverWidth = nowPlayingCoverWidth({ viewportWidth: window.innerWidth, viewportHeight: window.innerHeight, queueOpen: Boolean(this.queueOpen) });
 
+    const visual = this.#visual !== VISUAL_OFF && !this.#visualFailed;
+
     return html`<div class="np" ?data-queue-open=${this.queueOpen} ${vars(ambientVars(colors))}>
-      <div class="np-backdrop" aria-hidden="true">
+      <div class="np-backdrop" aria-hidden="true" ?data-visual=${visual}>
         ${keyed(cover ?? 'none', html`${artwork(cover, 'tiny', { eager: true })}`)}
+        ${visual ? html`<canvas class="np-visual"></canvas>` : nothing}
       </div>
       <header class="np-header" data-focus-zone="row" data-focus-zone-key="np-header" data-focus-down=${hasByline ? 'np-byline' : 'np-scrubber'}>
         <button class="btn btn-secondary btn-icon np-close" data-look="platter" data-focus-key="np:close" aria-label="Close Now Playing"
             @click=${() => this.onClose?.()}>${icon('chevron-down')}</button>
         <div class="np-context">${contextLink(queue.context)}</div>
+        <button class="btn btn-secondary np-visual-toggle" data-look="platter" data-focus-key="np:visual" aria-haspopup="menu"
+            @click=${(event) => this.#openVisualMenu(event.currentTarget)}>${icon('sparkles')}<span>Visualizer</span></button>
         <button class="btn btn-secondary np-queue-toggle" data-look="platter" data-focus-key="np:queue-toggle" aria-pressed=${this.queueOpen ? 'true' : 'false'}
             @click=${() => this.onToggleQueue?.()}>${icon('queue')}<span>Queue</span></button>
       </header>

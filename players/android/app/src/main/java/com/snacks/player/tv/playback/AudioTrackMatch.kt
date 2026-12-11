@@ -47,16 +47,18 @@ object AudioTrackMatch {
 
     /**
      * The server's track for the player's audio track at [position] in [candidates] (the viewer's choice in the player's
-     * menu, described for the next title), or null when none fits. [directPlay]: the candidates are the file's own tracks.
+     * menu, described for the next title; the track playing, named in a PATCH), or null when none fits. [directPlay]: the
+     * candidates are the file's own tracks. [current]: the session's own selected track, which wins a tie (two renditions
+     * that look the same: the one the server sends is the one playing).
      */
-    fun listedFor(listed: List<Listed>, candidates: List<Candidate>, position: Int, directPlay: Boolean): Listed? {
+    fun listedFor(listed: List<Listed>, candidates: List<Candidate>, position: Int, directPlay: Boolean, current: Int? = null): Listed? {
         val chosen = candidates.getOrNull(position) ?: return null
         if (directPlay && listed.size == candidates.size) {
             val there = listed.sortedBy { it.index }[position]
             if (agrees(there.language, chosen.language)) return there
         }
         return listed.filter { it.language == chosen.language }
-            .minWithOrNull(compareBy({ codecRank(it.codec, chosen.codec) }, { kotlin.math.abs(it.channels - chosen.channels) }))
+            .minWithOrNull(compareBy({ codecRank(it.codec, chosen.codec) }, { kotlin.math.abs(it.channels - chosen.channels) }, { if (it.index == current) 0 else 1 }))
     }
 
     private fun agrees(a: String?, b: String?): Boolean = a == null || b == null || a == b

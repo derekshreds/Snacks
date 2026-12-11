@@ -31,6 +31,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -2744,6 +2745,107 @@ class NavigationFuzzTest {
         repeat(80) { if (!japanese()) { network(); settle(100) } }
         assertTrue("the player switched to the Japanese 5.1 track (${playerModel()?.player?.trackSelectionParameters?.overrides})", japanese())
         leave()
+    }
+
+    /**
+     * The profile's preferred audio language (Japanese) on a title opened from the app, nothing carried in, played Direct
+     * Play from a file whose default track is another (English stereo, then Japanese 5.1): the create names no track, the
+     * server chooses the Japanese one, and the player, which reads the file's own tracks, plays it.
+     */
+    @Test
+    fun thePreferredAudioLanguagePlaysInDirectPlayWhereTheFilesDefaultTrackIsAnother() {
+        val (create, japanese) = playTwoAudio("""{"audioLanguage":"jpn"}""")
+        assertTrue("no audio asked for: the server applies the preference ($create)", create.isNotEmpty() && !Regex("\"audioIndex\":\\d").containsMatchIn(create))
+        assertTrue("the player switched to the Japanese 5.1 track, the session's", japanese)
+    }
+
+    /** A preferred language that is the file's default track's (English), or none: the player stays on the default. */
+    @Test
+    fun aPreferenceForTheDefaultTracksLanguageOrNoneKeepsTheFilesDefaultTrackInDirectPlay() {
+        for (preferences in listOf("""{"audioLanguage":"eng"}""", "{}")) {
+            assertFalse("$preferences: no switch to the Japanese track", playTwoAudio(preferences).second)
+        }
+    }
+
+    /**
+     * A quality asked of the server while the viewer's own pick plays (Japanese, chosen in the player's Audio menu over the
+     * file's default English, Direct Play): the PATCH names that track, so the stream the server makes again carries it,
+     * and the Japanese track still plays after the reload.
+     */
+    @Test
+    fun aQualityChangeKeepsTheAudioTrackPlaying() {
+        val library = AwkwardLibrary().apply {
+            busyEveryThird = false
+            carryVersions = 1
+            directFile = NavigationFuzzTest::class.java.getResourceAsStream("/media/two-audio.mkv")!!.readBytes()
+            directSeconds = 3.0
+        }
+        val (_, fake) = launch(Start.HOME, library)
+        fun filesServed() = fake.seen.map { it.path.substringBefore('?') }.filter { it.startsWith("/files/") }.distinct()
+        compose.runOnUiThread {
+            com.snacks.player.tv.ui.NavigatorProbe.current!!.push(com.snacks.player.tv.ui.Screen.Player(com.snacks.player.tv.ui.PlayRequest(25, "Severance", null, 0.0)))
+        }
+        repeat(80) { if (playerModel()?.state?.value?.method.isNullOrEmpty()) { network(); settle(100) } }
+        val audio = androidx.media3.common.C.TRACK_TYPE_AUDIO
+        fun japaneseAt(): String? = playerModel()?.player?.currentTracks?.groups?.withIndex()?.firstNotNullOfOrNull { (g, group) ->
+            if (group.type != audio) null else (0 until group.length).firstOrNull { group.getTrackFormat(it).language == "ja" }?.let { "$g:$it" }
+        }
+        fun japanese(): Boolean = playerModel()?.player?.trackSelectionParameters?.overrides?.values?.any { override ->
+            override.mediaTrackGroup.type == audio && override.trackIndices.any { override.mediaTrackGroup.getFormat(it).language == "ja" }
+        } == true
+        val model = playerModel()!!
+        // (Paused, as the viewer may be in the menus: the 3 s file never reaches its end and the next episode meanwhile.)
+        compose.runOnUiThread { model.player.playWhenReady = false }
+        // (This test device decodes nothing: the player drops Direct Play once and makes the session again, which the fake
+        // answers Direct Play all the same. The viewer acts on that session, once its tracks are known.)
+        repeat(80) { if (library.creates.size < 2) { network(); settle(100) } }
+        repeat(80) { if (japaneseAt() == null) { network(); settle(100) } }
+        assertFalse("English plays first: the file's default (the precondition)", japanese())
+        compose.runOnUiThread { model.selectAudio(japaneseAt()) }
+        assertTrue("the viewer's pick: Japanese", japanese())
+        val served = filesServed().size
+        compose.runOnUiThread { model.chooseQuality(com.snacks.player.tv.playback.QualityAction.Patch("720")) }
+        repeat(80) { if (library.patches.isEmpty()) { network(); settle(50) } }
+        val patch = library.patches.firstOrNull().orEmpty()
+        assertTrue("the PATCH names the track playing, Japanese ($patch)", patch.contains("\"quality\":\"720\"") && patch.contains("\"audioIndex\":2"))
+        // The stream made again (a new session, its file at a new URL): once its tracks are known, the Japanese one plays on.
+        repeat(80) { if (filesServed().size <= served) { network(); settle(50) } }
+        assertEquals("the file reloaded from the new session (${filesServed()})", served + 1, filesServed().size)
+        repeat(80) { if (japaneseAt() == null) { network(); settle(50) } }
+        assertTrue("the Japanese track still plays after the reload (${playerModel()?.player?.trackSelectionParameters?.overrides})", japanese())
+        leave()
+    }
+
+    /**
+     * Episode 25 opened from the app with the profile's [preferences] (no carried choice), played Direct Play from
+     * two-audio.mkv (English stereo AAC, the default, then Japanese 5.1 AC-3): its create's body, and whether the player
+     * switched to the Japanese track once the file's tracks were known.
+     */
+    private fun playTwoAudio(preferences: String): Pair<String, Boolean> {
+        val library = AwkwardLibrary().apply {
+            busyEveryThird = false
+            carryVersions = 1
+            this.preferences = preferences
+            directFile = NavigationFuzzTest::class.java.getResourceAsStream("/media/two-audio.mkv")!!.readBytes()
+            directSeconds = 3.0
+        }
+        launch(Start.HOME, library)
+        compose.runOnUiThread {
+            com.snacks.player.tv.ui.NavigatorProbe.current!!.push(com.snacks.player.tv.ui.Screen.Player(com.snacks.player.tv.ui.PlayRequest(25, "Severance", null, 0.0)))
+        }
+        repeat(80) { if (playerModel()?.state?.value?.method.isNullOrEmpty()) { network(); settle(100) } }
+        assertEquals("Direct Play", "directPlay", playerModel()?.state?.value?.method)
+        fun tracksKnown(): Boolean = playerModel()?.player?.currentTracks?.groups?.any { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO } == true
+        fun japanese(): Boolean = playerModel()?.player?.trackSelectionParameters?.overrides?.values?.any { override ->
+            override.mediaTrackGroup.type == androidx.media3.common.C.TRACK_TYPE_AUDIO &&
+                override.trackIndices.any { override.mediaTrackGroup.getFormat(it).language == "ja" && override.mediaTrackGroup.getFormat(it).channelCount == 6 }
+        } == true
+        // (Only until the tracks are known: the switch is made as they are, and the 3 s file soon ends.)
+        repeat(80) { if (!tracksKnown()) { network(); settle(100) } }
+        assertTrue("the player read the file's audio tracks", tracksKnown())
+        val result = library.creates.firstOrNull { it.contains("\"itemId\":25") }.orEmpty() to japanese()
+        leave()
+        return result
     }
 
     @Test
@@ -6068,12 +6170,76 @@ class NavigationFuzzTest {
         compose.runOnUiThread { graph.music.skipTo(1) }
         loaded()
         assertEquals("the controls stay with a two-line title", play, compose.onAllNodes(isFocused()).fetchSemanticsNodes().last().boundsInRoot)
-        // Right along the controls to Repeat, then Right: the playing track's row.
-        repeat(2) { key(AndroidKeyEvent.KEYCODE_DPAD_RIGHT) }
+        // Right along the controls to the Visualizer (the row's last), then Right: the playing track's row.
+        repeat(3) { key(AndroidKeyEvent.KEYCODE_DPAD_RIGHT) }
         key(AndroidKeyEvent.KEYCODE_DPAD_RIGHT)
         val wholeTitle = compose.onAllNodes(isFocused()).fetchSemanticsNodes().lastOrNull()?.config?.getOrNull(com.snacks.player.tv.ui.CutFrom)
         assertTrue("on the playing track (${focusedText()}, its title cut from \"$wholeTitle\")", focusedText().contains(tracks[1].title) || wholeTitle == tracks[1].title)
         compose.runOnUiThread { graph.music.stop() }
+    }
+
+    /**
+     * Now Playing's Visualizer, the controls' last button (the desktop's): its menu opens on the style in use (Fluid at
+     * first) and lists the styles, then Off; a pick is kept on the TV, and focus comes back to the button.
+     */
+    @Test
+    fun nowPlayingsVisualizerPicksAStyleKeptOnTheTv() {
+        val (graph, _) = launch(Start.HOME)
+        val tracks = (1..2).map { com.snacks.player.tv.api.Item(id = 950 + it, type = "track", title = "Song $it", durationSeconds = 30.0) }
+        compose.runOnUiThread {
+            graph.music.play(null, tracks, 0)
+            com.snacks.player.tv.ui.NavigatorProbe.current!!.push(com.snacks.player.tv.ui.Screen.NowPlaying)
+        }
+        loaded()
+        assertEquals("Fluid at first", "fluid", graph.settings.value.musicVisual)
+        // Right along the controls: Next, Repeat, then the Visualizer.
+        repeat(3) { key(AndroidKeyEvent.KEYCODE_DPAD_RIGHT) }
+        assertEquals("on the Visualizer", "visualizer", focusedText())
+        key(AndroidKeyEvent.KEYCODE_DPAD_CENTER, 600)
+        assertEquals("its menu opens on the style in use", "menu Fluid", focusLabel())
+        for (label in listOf("Fluid", "Cover dust", "Silk", "Ambient cover", "Off")) {
+            assertTrue("$label in the menu", compose.onAllNodes(hasText(label)).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty())
+        }
+        repeat(2) { key(AndroidKeyEvent.KEYCODE_DPAD_DOWN) }
+        assertEquals("menu Silk", focusLabel())
+        key(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
+        loaded()
+        assertEquals("Silk chosen", "silk", graph.settings.value.musicVisual)
+        assertEquals("kept on the TV", "silk", com.snacks.player.tv.data.SettingsStore(graph.local).load().musicVisual)
+        assertEquals("focus back on the Visualizer", "visualizer", focusedText())
+        key(AndroidKeyEvent.KEYCODE_DPAD_CENTER, 600)
+        assertEquals("the menu opens on Silk now", "menu Silk", focusLabel())
+        repeat(4) { if (focusLabel() != "menu Off") key(AndroidKeyEvent.KEYCODE_DPAD_DOWN) }
+        key(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
+        loaded()
+        assertEquals("Off chosen", "off", graph.settings.value.musicVisual)
+        assertEquals("Off kept", "off", com.snacks.player.tv.data.SettingsStore(graph.local).load().musicVisual)
+        compose.runOnUiThread { graph.music.stop() }
+    }
+
+    /**
+     * Music playing keeps the TV's screen on, as a film does (the TV sleeps after its own timeout without a press); stopped,
+     * the screen is the TV's again, after a few seconds' grace (a track's start buffers a moment).
+     */
+    @Test
+    fun musicPlayingKeepsTheScreenOnAndStoppedGivesItBack() {
+        val (graph, _) = launch(Start.HOME)
+        fun held(view: android.view.View): Boolean =
+            view.keepScreenOn || (view is android.view.ViewGroup && (0 until view.childCount).any { held(view.getChildAt(it)) })
+        val window = compose.activity.window.decorView
+        assertFalse("nothing playing: the TV's own timeout", held(window))
+        val tracks = (1..2).map { com.snacks.player.tv.api.Item(id = 960 + it, type = "track", title = "Song $it", durationSeconds = 30.0) }
+        compose.runOnUiThread {
+            graph.music.play(null, tracks, 0)
+            com.snacks.player.tv.ui.NavigatorProbe.current!!.push(com.snacks.player.tv.ui.Screen.NowPlaying)
+        }
+        settle(500)
+        assertTrue("playing: the screen stays on", held(window))
+        compose.runOnUiThread { graph.music.stop() }
+        settle(1_000)
+        assertTrue("just stopped: still on for the grace", held(window))
+        settle(com.snacks.player.tv.ui.MUSIC_SCREEN_GRACE_MS + 1_000)
+        assertFalse("stopped: the TV's own timeout again", held(window))
     }
 
     /**
@@ -6092,8 +6258,8 @@ class NavigationFuzzTest {
         compose.runOnUiThread { graph.music.pause() }
         settle(200)
         assertTrue("paused", !graph.music.playRequested)
-        // Right along the controls to Repeat, then Right: the playing track's row; Down twice: the third.
-        repeat(3) { key(AndroidKeyEvent.KEYCODE_DPAD_RIGHT) }
+        // Right along the controls to the Visualizer, then Right: the playing track's row; Down twice: the third.
+        repeat(4) { key(AndroidKeyEvent.KEYCODE_DPAD_RIGHT) }
         repeat(2) { key(AndroidKeyEvent.KEYCODE_DPAD_DOWN) }
         assertTrue("on Song 3 (${focusedText()})", focusedText().contains("Song 3"))
         key(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
