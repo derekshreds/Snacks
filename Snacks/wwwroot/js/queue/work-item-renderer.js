@@ -131,7 +131,7 @@ function meterHtml(job) {
     if (!TRANSFER_STATUSES.includes(job.status)) return '';
     const pct = jobProgress(job);
     return `<div class="progress">
-        <div class="progress-bar progress-bar-striped progress-bar-animated" role="progressbar"
+        <div class="progress-bar" role="progressbar"
              aria-label="${getStatusLabel(job.status)}" style="width:${pct}%"
              aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"></div>
     </div><span class="progress-label">${pct}%</span>`;

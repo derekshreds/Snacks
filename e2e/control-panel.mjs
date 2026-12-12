@@ -169,6 +169,18 @@ try {
     const transfer = $('#work-item-ui-active');
     assert.equal(await transfer.locator('.progress-label').textContent(), '37%');
     assert.equal(await transfer.getByRole('progressbar').getAttribute('aria-valuenow'), '37');
+
+    // Reduced motion masks Bootstrap's backwards stripe animation. Only
+    // the highlight should move while the reported percentage is steady.
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await $('#work-item-ui-active[data-in-view]').waitFor();
+    const motion = await transfer.getByRole('progressbar').evaluate(bar => ({
+        fill: getComputedStyle(bar).animationName,
+        highlight: getComputedStyle(bar, '::after').animationName,
+    }));
+    assert.deepEqual(motion, { fill: 'none', highlight: 'loading-shine' });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+
     assert.equal(await $('#processingCount').textContent(), '1');
     assert.equal(await $('#pendingCount').textContent(), '1');
     assert(await transfer.locator('.work-summary [data-action="log"]').isVisible());
@@ -241,6 +253,44 @@ try {
     await $('#queueFilterTabs [data-filter="Active"]').tap();
     await $('#activeFilter').fill('node-119');
     assert.equal(await $('#processingContainer .work-item:visible').count(), 1);
+
+    // Full queue pages fill both grid widths. An expanded cluster scrolls
+    // away with the page while the main navigation stays in reach.
+    const pending = Array.from({ length: 87 }, (_, n) => ({ ...sample, id: 'mf-' + n }));
+    await page.route('**/api/queue/stats', route =>
+        route.fulfill({ json: { pending: pending.length, processing: 2, total: pending.length + 2 } }));
+    await page.route('**/api/queue/items?*', route => {
+        const params = new URL(route.request().url()).searchParams;
+        const skip = Number(params.get('skip'));
+        const items = pending.slice(skip, skip + Number(params.get('limit')));
+        return route.fulfill({ json: { items, total: pending.length, processing: jobs.slice(0, 2) } });
+    });
+    await page.setViewportSize(desktop);
+    await page.reload();
+    await $('#work-item-mf-0').waitFor();
+    const queued = $('#workItemsContainer .work-item');
+    assert.equal(await queued.count(), 24);
+    const checkPagerGap = async () => assert(await page.evaluate(() => {
+        const grid = document.getElementById('workItemsContainer');
+        const pager = document.querySelector('#queuePagination nav');
+        return pager.getBoundingClientRect().top - grid.getBoundingClientRect().bottom
+            >= parseFloat(getComputedStyle(grid).rowGap) - 0.1;
+    }), 'the paginator clears the last row by at least one card gap');
+    await checkPagerGap();
+    await $('#clusterToggle').click();
+    await $('#clusterPanelBody.show').waitFor();
+    await $('#queuePagination').scrollIntoViewIfNeeded();
+    assert(await $('.queue-overview').evaluate(el => el.getBoundingClientRect().bottom <= 0));
+    await $('[data-page-action="next"]').click();
+    await $('#work-item-mf-24').waitFor();
+    assert.equal(await queued.count(), 24);
+    await $('[data-page-action="last"]').click();
+    await $('#work-item-mf-72').waitFor();
+    assert.equal(await queued.count(), 15);
+    assert.equal(await $('#processingContainer .work-item').count(), 2);
+    await page.setViewportSize(phone);
+    await checkPagerGap();
+
     // Abbreviations must not replace the accessible totals. A diagnostic
     // with no line breaks must not force the job, dialog or page wider.
     const failure = {

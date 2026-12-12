@@ -27,8 +27,8 @@ import {
 // Constants
 // ---------------------------------------------------------------------------
 
-/** How many completed/pending items show per page. */
-const PAGE_SIZE = 25;
+/** A full page fills both two- and three-column queue layouts. */
+const PAGE_SIZE = 24;
 
 // Keep exact numbers in accessible names, hover text and filter results.
 const shortCount = new Intl.NumberFormat(undefined, {
@@ -739,7 +739,7 @@ export class QueueManager {
 
         const page = this._page;
         el.innerHTML = `
-            <nav class="d-flex justify-content-between align-items-center mt-3">
+            <nav class="d-flex justify-content-between align-items-center">
                 <small class="text-muted">${this._total.toLocaleString()} items</small>
                 <div class="btn-group btn-group-sm">
                     <button class="btn btn-outline-secondary" ${page === 0 ? 'disabled' : ''} data-page-action="first" title="First page"><i class="fas fa-angle-double-left"></i></button>

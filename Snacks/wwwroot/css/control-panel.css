@@ -217,9 +217,12 @@ html { scroll-padding-block: calc(var(--bar-height) + 1rem) calc(var(--tab-heigh
     #openLibraryBtn { min-height: 36px; font-size: 14px; }
     #openLibraryBtn .panel-icon { height: 16px; width: 16px; }
     #appNav {
+        --tab-surface: #15151a;
         position: fixed;
         inset: auto 0 0;
-        background: #15151a;
+        background: var(--tab-surface);
+        /* Paint past the edge when the mobile visual viewport shifts on scroll. */
+        box-shadow: 0 1rem 0 var(--tab-surface);
         border-top: 1px solid var(--hairline);
         padding-bottom: env(safe-area-inset-bottom);
     }
@@ -330,6 +333,7 @@ html { scroll-padding-block: calc(var(--bar-height) + 1rem) calc(var(--tab-heigh
 
 /* Queue overview. The four live counters are also filters. The last
    control opens the cluster, without pushing jobs beneath a wall of nodes. */
+.queue-panel { --job-gap: .75rem; }
 .queue-overview {
     background: var(--bg-surface);
     border: 1px solid var(--border-color);
@@ -631,8 +635,8 @@ html { scroll-padding-block: calc(var(--bar-height) + 1rem) calc(var(--tab-heigh
     display: flex;
     flex-wrap: wrap;
     gap: .62rem;
-    padding: .7rem var(--inset);
-    margin: 0 !important;
+    margin-top: var(--job-gap);
+    padding-top: .5rem;
     background: #ffffff02;
     color: var(--text-secondary);
     border-top: 1px solid var(--hairline);
@@ -680,7 +684,7 @@ html { scroll-padding-block: calc(var(--bar-height) + 1rem) calc(var(--tab-heigh
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(28rem,100%),1fr));
     align-items: start;
-    gap: .75rem;
+    gap: var(--job-gap);
 }
 @media (min-width: 1180px) {
     #processingContainer { grid-template-columns: repeat(auto-fit,minmax(21rem,1fr)); }
@@ -809,10 +813,8 @@ html { scroll-padding-block: calc(var(--bar-height) + 1rem) calc(var(--tab-heigh
 }
 .work-meter:empty { display: none; }
 .work-meter .progress { flex: 1; height: .64rem; background: #ffffff16; }
-.work-meter .progress-bar {
-    background: linear-gradient(90deg, var(--tone), color-mix(in srgb,var(--tone) 75%,white));
-    transition: width .58s var(--settle);
-}
+/* Keep the fill stationary. The shared ::after highlight sweeps across it. */
+.work-meter .progress-bar { background: var(--tone); }
 .work-meter .progress-label {
     position: static;
     width: 2.6rem;
@@ -838,14 +840,6 @@ html { scroll-padding-block: calc(var(--bar-height) + 1rem) calc(var(--tab-heigh
     .file-label { font-size: .92rem; }
     .work-node:not(:empty) + .work-meta .work-duration,
     .work-item:is(.completed,.nosavings) .work-duration { display: none; }
-}
-@media (min-height: 690px) {
-    .queue-overview {
-        position: sticky;
-        top: calc(var(--bar-height) + 1px);
-        z-index: 12;
-    }
-    .work-summary :is(button, input) { scroll-margin-top: calc(var(--bar-height) + 10.5rem); }
 }
 .work-facts { background: #07070bb3; backdrop-filter: blur(5px); }
 .work-facts .snacks-modal-dialog { max-width: 39rem; border-radius: 1rem; }
@@ -922,7 +916,7 @@ html { scroll-padding-block: calc(var(--bar-height) + 1rem) calc(var(--tab-heigh
     .work-heading h1, #waitingSection > h2 { font-size: 1.14rem; }
     .work-heading .list-search { width: 100%; }
     .work-heading .list-search input { padding-block: .55rem; }
-    .job-grid { gap: .6rem; }
+    .queue-panel { --job-gap: .6rem; }
     .work-summary { padding: .46rem .74rem .8rem .86rem; column-gap: .38rem; border-left-width: 3px; }
     .work-file { gap: .46rem; min-height: 40px; }
     .file-label { font-size: 1rem; }
