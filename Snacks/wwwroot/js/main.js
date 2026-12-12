@@ -51,7 +51,7 @@ import { initAllChipInputs }    from './settings/chip-input.js';
 import { initFolderPicker }     from './settings/folder-picker.js';
 import { initSettingsTabs, applySettingsRoleVisibility } from './settings/settings-tabs.js';
 import { restoreEncoderOptions, getEncoderOptions, retryRestoreEncoderOptionsIfNeeded } from './settings/encoder-form.js';
-import { initPresets } from './settings/presets.js';
+import { initPresets, describeVideoDefaults } from './settings/presets.js';
 import { initAdvancedVideoEditor } from './settings/advanced-video.js';
 
 import { AutoScanPanel }                                  from './settings/panels/auto-scan-panel.js';
@@ -96,7 +96,7 @@ if (typeof window !== 'undefined') {
 
 document.addEventListener('DOMContentLoaded', () => {
 
-    // The login page reuses the layout (so the navbar still renders), but
+    // The login page reuses the layout, but
     // the user isn't authenticated yet — no point connecting SignalR or
     // hitting the protected APIs. Bail out early so the login screen stays
     // quiet.
@@ -128,7 +128,10 @@ document.addEventListener('DOMContentLoaded', () => {
         onFolderSaved:         () => autoScanPanelRef.current?.reload(),
     });
 
-    const autoScan = new AutoScanPanel({ nodeOverrideDialog: nodeOverride });
+    const autoScan = new AutoScanPanel({
+        nodeOverrideDialog: nodeOverride,
+        onConfig: config => queueManager.setScanSummary(config),
+    });
     autoScanPanelRef.current = autoScan;
 
     const clusterDashboard = new ClusterDashboard({
@@ -178,6 +181,13 @@ document.addEventListener('DOMContentLoaded', () => {
     initUpdatesPanel();
     initMediaServerLoader();
     initPresets();
+    const refreshDefaults = () => queueManager.setPresetSummary(describeVideoDefaults());
+    for (const event of ['snacks:settings-restored', 'snacks:settings-saved']) {
+        document.addEventListener(event, e => {
+            if (e.detail?.prefix === 'settings') refreshDefaults();
+        });
+    }
+    document.addEventListener('snacks:advanced-video-profiles-changed', refreshDefaults);
     initAdvancedVideoEditor({
         readEncoderOptions: () => getEncoderOptions('settings', false),
     });
@@ -249,7 +259,8 @@ document.addEventListener('DOMContentLoaded', () => {
         'mediaServer', 'updates',
     ];
     const isMainSettingsField = (e) =>
-        !NON_ENCODER_ID_PREFIXES.some((p) => e.target.id.startsWith(p))
+        e.target.closest('.tab-pane')
+        && !NON_ENCODER_ID_PREFIXES.some((p) => e.target.id.startsWith(p))
         && !e.target.closest('#overrideDialog')
         && !e.target.closest('#advancedVideoWorkspace');
 
@@ -286,7 +297,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const ok = await showConfirmModal(
             'Replace original files?',
-            'After each successful encode, Snacks will permanently delete the '
+            'After each successful encode, snacks will permanently delete the '
             + 'original file and move the encoded file into its place. '
             + 'Deleted originals cannot be recovered. Continue?',
             'Replace originals',
@@ -363,11 +374,10 @@ document.addEventListener('DOMContentLoaded', () => {
     // 6. Page lifecycle registration.
     //    The queue page binds its DOM the first time it mounts and idempotently
     //    rebinds on every subsequent mount — its DOM is fresh after each SPA
-    //    swap. The unmount hook is intentionally empty: queue state should
-    //    survive navigation so SignalR-driven changes still update if the user
-    //    pops back, and re-rendering on mount picks up anything missed.
+    //    swap. Live job state survives page changes.
     registerPage('queue', {
         mount: () => {
+            applySettingsRoleVisibility(clusterDashboard.role);
             queueManager.init();
             queueManager.loadItems();
             // The cluster panel and node-mode banner DOM only exist on the
@@ -376,6 +386,7 @@ document.addEventListener('DOMContentLoaded', () => {
             // it into the freshly-mounted markup — no extra network call.
             clusterDashboard.redraw();
         },
+        unmount: () => queueManager.unmount(),
     });
 
 

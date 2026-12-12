@@ -80,7 +80,7 @@ check('empty conditions warn instead of lying',
 
 // --- actionPhrase / fmtBytes -------------------------------------------------
 check('mux phrase', actionPhrase('MuxOnly', null), 'remux only — video is copied');
-check('simple phrase', actionPhrase('UseSimpleSettings', null), 'use the Simple settings above');
+check('simple phrase', actionPhrase('UseSimpleSettings', null), 'use the Simple settings');
 check('fmtBytes GB', fmtBytes(1_500_000_000), '1.5 GB');
 check('fmtBytes TB', fmtBytes(2_000_000_000_000), '2.0 TB');
 check('fmtBytes zero is null', fmtBytes(0), null);

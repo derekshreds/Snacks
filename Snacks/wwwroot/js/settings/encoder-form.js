@@ -412,7 +412,10 @@ export function getEncoderOptions(prefix = 'settings', persist = true) {
     // are NOT being persisted, and they need to know.
     if (persist && restoredPrefixes.has(prefix)) {
         settingsApi.save(options)
-            .then(() => reportAutoSaveStatus(true))
+            .then(() => {
+                reportAutoSaveStatus(true);
+                document.dispatchEvent(new CustomEvent('snacks:settings-saved', { detail: { prefix } }));
+            })
             .catch(() => reportAutoSaveStatus(false));
     } else if (persist) {
         reportAutoSaveStatus(false,

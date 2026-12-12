@@ -10,6 +10,7 @@
  */
 
 import { clusterApi } from '../api.js';
+import { getStatusString } from '../queue/work-item-renderer.js';
 import { escapeHtml } from '../utils/dom.js';
 import { deviceDetail, deviceLabels, deviceList, vendorOf } from './hardware-cards.js';
 
@@ -57,6 +58,25 @@ const STATUS_COLORS = Object.freeze({
 // ClusterDashboard
 // ---------------------------------------------------------------------------
 
+// Slot counts come from the cluster, including per-device limits. The bar
+// represents occupied slots, never CPU or GPU utilization.
+function slotMeter(label, used, capacity, state, title) {
+    const max = Math.max(0, Number(capacity) || 0);
+    const count = Math.max(0, Number(used) || 0);
+    const percent = max ? Math.min(100, count / max * 100) : 0;
+    return `<div class="slot-meter state-${state}" title="${escapeHtml(title)}">
+        <div><span>${escapeHtml(label)}</span><b>${state === 'off' ? 'Off' : count + '/' + max}</b></div>
+        <div class="slot-track" aria-hidden="true"><div style="width:${percent}%"></div></div>
+    </div>`;
+}
+
+function nodeTotals(done, failed) {
+    return `<div class="node-totals">
+        <span><i class="fas fa-circle-check"></i>${Number(done || 0).toLocaleString()} done</span>
+        <span><i class="fas fa-circle-exclamation"></i>${Number(failed || 0).toLocaleString()} failed</span>
+    </div>`;
+}
+
 export class ClusterDashboard {
 
     /**
@@ -68,6 +88,8 @@ export class ClusterDashboard {
         /** @type {Map<string, object>} node id → worker payload */
         this._workers       = new Map();
 
+        this._collapsed     = true;
+        this._stateFilter   = '';
         this._enabled       = false;
         this._role          = 'standalone';
         this._nodeId        = null;
@@ -142,7 +164,7 @@ export class ClusterDashboard {
     onWorkerUpdated(node) {
         const before = this._workers.get(node.nodeId);
         this._workers.set(node.nodeId, node);
-        this.render();
+        this.render(before && before.role === node.role ? node : null);
         const keys = ['version', 'updateState', 'updateVersion', 'updateEncodes', 'selfUpdates'];
         if (before && keys.some(k => before[k] !== node[k])) this._refreshVersionReport();
     }
@@ -185,14 +207,16 @@ export class ClusterDashboard {
      */
     onWorkItemUpdated(workItem) {
         if (!workItem || workItem.assignedNodeId) return;   // remote item — nodes update via WorkerUpdated
-        if (!this._enabled || this._role === 'standalone' && !this._nodeId) return;
+        if (!this._nodeId) return;
 
         // Local progress updates fire every couple of seconds; cheap render.
         const local = this._selfActive.find(j => j.jobId === workItem.id);
         if (local) {
             local.progress = workItem.progress ?? local.progress;
             local.fileName = workItem.fileName ?? local.fileName;
-            this.render();
+            // The summary shows occupied slots. A progress tick on an
+            // already-counted job doesn't change the slots or their state.
+            if (getStatusString(workItem.status) === 'Processing') return;
         }
 
         // Status transitions (started, completed, failed) need a fresh
@@ -287,6 +311,11 @@ export class ClusterDashboard {
 
             if (status.nodeId)   this._nodeId   = status.nodeId;
             if (status.nodeName) this._nodeName = status.nodeName;
+            const server = document.getElementById('serverName');
+            if (server && this._nodeName) {
+                server.textContent = this._nodeName;
+                server.title = this._nodeName;
+            }
 
             this._workers.clear();
             for (const node of (status.nodes || [])) {
@@ -335,7 +364,7 @@ export class ClusterDashboard {
                 ? new Map(status.playbackSlots.map(u => [u.nodeId, u]))
                 : null;
             const after = this._playbackSlots ? [...this._playbackSlots.keys()].sort().join(',') : null;
-            if (before !== after || !this._patchPlaybackSlots()) {
+            if (before !== after || (!this._collapsed && !this._patchPlaybackSlots())) {
                 await this.loadStatus();
                 this.render();
                 return;                                   // loadStatus scheduled the next poll
@@ -379,7 +408,7 @@ export class ClusterDashboard {
      * Repaints the dashboard panel. No-op when the panel is not currently
      * visible (standalone mode or missing DOM).
      */
-    render() {
+    render(changedWorker = null) {
         const panel      = document.getElementById('clusterPanel');
         const container  = document.getElementById('clusterNodesContainer');
         const countBadge = document.getElementById('clusterNodeCount');
@@ -391,6 +420,7 @@ export class ClusterDashboard {
         // per-device slot usage and the cog for tuning concurrency.
         const showPanel = this._nodeId != null;
         panel.style.display = showPanel ? '' : 'none';
+        document.getElementById('clusterToggle').hidden = !showPanel;
         if (!showPanel) return;
 
         // Master sorts first; the self-card is rendered separately below.
@@ -401,18 +431,72 @@ export class ClusterDashboard {
         const totalNodes = nodes.length + (this._nodeId ? 1 : 0);
         if (countBadge) countBadge.textContent = `${totalNodes} node${totalNodes !== 1 ? 's' : ''}`;
 
-        if (nodes.length === 0 && !this._nodeId) {
-            container.innerHTML = '<div class="text-muted"><i class="fas fa-search me-1"></i>Discovering nodes...</div>';
-            return;
+        const localPaused = this._role === 'master' && !this._localEncoding;
+        const summary = document.getElementById('clusterSummary');
+        if (summary) {
+            const states = [this._localStatus(localPaused), ...nodes.map(n => STATUS_NAMES[n.status] || 'Unknown')];
+            const counts = new Map();
+            for (const state of states) counts.set(state, (counts.get(state) || 0) + 1);
+            const filters = document.getElementById('nodeStates');
+            const all = states.length;
+            if (!counts.has(this._stateFilter)) this._stateFilter = '';
+            const stateButton = (state, count) => `<button type="button" data-state="${state}" aria-pressed="${state === this._stateFilter}">
+                ${state || 'All'} <span>${count}</span></button>`;
+            let filterHtml = stateButton('', all);
+            summary.replaceChildren();
+            // On a narrow screen, keep the most urgent state in view.
+            const priority = ['Offline', 'Unreachable', 'Paused', 'Unknown', 'Busy', 'Uploading', 'Downloading', 'Online'];
+            for (const state of priority) {
+                const count = counts.get(state);
+                if (!count) continue;
+                const part = document.createElement('span');
+                part.style.setProperty('--state', STATUS_COLORS[state] || 'var(--text-secondary)');
+                part.textContent = states.length === 1 ? state : `${count} ${state.toLowerCase()}`;
+                filterHtml += stateButton(state, count);
+                if (!summary.childElementCount) summary.append(part);
+            }
+            if (!this._collapsed) {
+                if (filters.innerHTML !== filterHtml) filters.innerHTML = filterHtml;
+                filters.parentElement.hidden = totalNodes < 2;
+            }
         }
 
-        const localPaused = this._role === 'master' && !this._localEncoding;
-        container.innerHTML =
-            this._selfCard(localPaused)
-            + nodes.map(node => this._remoteCard(node)).join('')
-            + this._renderVersionReport();
+        // A worker heartbeat updates the compact summary everywhere. Build
+        // hardware rows only while the user is inspecting the cluster.
+        if (this._collapsed) return;
+        const filter = document.getElementById('nodeFilter');
+        filter.closest('label').hidden = totalNodes < 6 && !filter.value;
+        const previous = changedWorker && document.getElementById('cluster-worker-' + changedWorker.nodeId);
+        if (previous) {
+            // One heartbeat should not discard the other workers' controls.
+            const focus = previous.contains(document.activeElement) ? document.activeElement : null;
+            const action = focus?.closest('.cluster-node-settings') ? '.cluster-node-settings'
+                : focus?.closest('.cluster-node-pause') ? '.cluster-node-pause' : '.cluster-node-link';
+            const id = previous.id;
+            previous.outerHTML = this._remoteCard(changedWorker);
+            if (focus) document.getElementById(id)?.querySelector(action)?.focus({preventScroll: true});
+        } else {
+            container.innerHTML = this._selfCard(localPaused)
+                + nodes.map(node => this._remoteCard(node)).join('')
+                + this._renderVersionReport();
+        }
+        this._filterNodes(filter);
+    }
 
-        this._wireCardEvents(localPaused);
+    _filterNodes(filter) {
+        const query = filter.value.trim().toLowerCase();
+        const rows = document.querySelectorAll('#clusterNodesContainer .cluster-card');
+        let visible = 0;
+        for (const row of rows) {
+            row.hidden = (!!this._stateFilter && row.dataset.state !== this._stateFilter)
+                || (!!query && !row.querySelector('.cluster-card-title').textContent.toLowerCase().includes(query));
+            if (!row.hidden) visible++;
+        }
+        document.getElementById('noMatchingNodes').hidden = visible > 0;
+    }
+
+    _localStatus(localPaused) {
+        return localPaused ? 'Paused' : this._selfActive.length > 0 ? 'Busy' : 'Online';
     }
 
     /**
@@ -428,7 +512,7 @@ export class ClusterDashboard {
 
         // Role and OS only: the device chips show the GPUs.
         const selfOs     = this._selfCaps?.osPlatform || '';
-        const selfStatus = localPaused ? 'Paused' : (this._selfActive.length > 0 ? 'Busy' : 'Online');
+        const selfStatus = this._localStatus(localPaused);
         const selfColor  = STATUS_COLORS[selfStatus] || 'gray';
         const devicesHtml = this._renderDeviceSummary(this._nodeId, this._selfCaps, this._selfActive);
         const offScheduleBadge = this._selfOffSchedule
@@ -436,29 +520,28 @@ export class ClusterDashboard {
             : '';
 
         return `
-            <div class="card hover-lift cluster-card" style="min-width: 240px; max-width: 300px; flex: 1 1 260px;">
+            <div class="card cluster-card local-node" data-state="${selfStatus}">
                 <div class="card-body p-2 cluster-card-body">
-                    ${devicesHtml}
-                    <div class="d-flex align-items-center mb-1 cluster-card-title" style="min-width:0;">
+                    <div class="d-flex align-items-center cluster-card-title" style="min-width:0;">
                         <span class="flex-shrink-0" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${selfColor};margin-right:6px;"></span>
                         <strong style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(this._nodeName || 'This Machine')}</strong>
                     </div>
-                    <div class="text-muted small">
-                        <div>${escapeHtml(this._role)}${selfOs ? ` &bull; ${escapeHtml(selfOs)}` : ''}</div>
-                        <div style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(selfStatus)}${this._selfVersion ? ` &bull; v${escapeHtml(this._selfVersion)}` : ''}${this._versionBadge(this._selfVersion)}${offScheduleBadge}</div>
-                        <div class="mt-1">Jobs: ${this._localDone} done, ${this._localFailed} failed</div>
-                        ${this._renderPlaybackSlots(this._nodeId)}
+                    <div class="node-identity">${escapeHtml(this._role)}${selfOs ? ' · ' + escapeHtml(selfOs) : ''}${this._selfVersion ? ' · v' + escapeHtml(this._selfVersion) : ''}</div>
+                    <div class="node-state">${escapeHtml(selfStatus)}${this._versionBadge(this._selfVersion)}${offScheduleBadge}</div>
+                    <div class="node-slots" role="group" aria-label="Encoder slots in use">${devicesHtml}${this._renderPlaybackSlots(this._nodeId)}</div>
+                    ${nodeTotals(this._localDone, this._localFailed)}
+                    <div class="node-controls">
                         ${this._role === 'master' ? `
-                        <div class="d-flex gap-1 mt-1">
+                        <div class="d-flex gap-1">
                             <button class="btn btn-sm ${localPaused ? 'btn-outline-success' : 'btn-outline-warning'} flex-grow-1" id="masterLocalPause">
                                 <i class="fas fa-${localPaused ? 'play' : 'pause'} me-1"></i>${localPaused ? 'Resume' : 'Pause'}
                             </button>
-                            <button class="btn btn-sm btn-outline-secondary cluster-node-settings" data-node-id="${this._nodeId}" data-hostname="${escapeHtml(this._nodeName || 'This Machine')}">
+                            <button class="btn btn-sm btn-outline-secondary cluster-node-settings" title="Node settings" data-node-id="${this._nodeId}" data-hostname="${escapeHtml(this._nodeName || 'This Machine')}">
                                 <i class="fas fa-cog"></i>
                             </button>
                         </div>` : ''}
                         ${this._role === 'standalone' ? `
-                        <div class="d-flex gap-1 mt-1">
+                        <div class="d-flex gap-1">
                             <button class="btn btn-sm btn-outline-secondary cluster-node-settings flex-grow-1" data-node-id="${this._nodeId}" data-hostname="${escapeHtml(this._nodeName || 'This Machine')}" title="Hardware devices">
                                 <i class="fas fa-microchip me-1"></i>Hardware
                             </button>
@@ -469,8 +552,8 @@ export class ClusterDashboard {
     }
 
     /**
-     * Renders the per-device slot summary as a vertical stack of chips
-     * pinned to the top-right of a node card. Each chip shows
+     * Renders the per-device slot summary as a set of meters
+     * on a node card. Each meter shows
      * "DEVICE used/cap" — capacity is the user's per-device override (from
      * NodeSettings) when present, otherwise the worker-reported default.
      * Returns an empty string when no devices have been reported yet.
@@ -502,7 +585,7 @@ export class ClusterDashboard {
 
         // "INTEL", or "NVIDIA #1" / "NVIDIA #2" when the node has several cards of a vendor.
         const labels = deviceLabels(hwDevices);
-        const chips = hwDevices.map(d => {
+        return hwDevices.map(d => {
             // A setting saved per vendor (before cards) still covers each of its cards.
             const cur = overrides[d.deviceId] || overrides[vendorOf(d.deviceId)] || {};
             const enabled = cur.enabled !== false;
@@ -517,17 +600,13 @@ export class ClusterDashboard {
             const detail = deviceDetail(d);
             const title = (d.displayName || d.deviceId) + (detail ? ` · ${detail}` : '');
 
-            return `<span class="device-chip-mini state-${state}" title="${escapeHtml(title)}${enabled ? '' : ' (disabled)'}">${escapeHtml(label)} ${u}/${cap}</span>`;
+            return slotMeter(label, u, cap, state, title + (enabled ? '' : ' (disabled)'));
         }).join('');
-
-        return `<div class="cluster-card-chips">${chips}</div>`;
     }
 
     /**
-     * Renders a node's playback-chunk slots (the media server's playback
-     * encodes) as their own line under the batch job counters — never mixed
-     * into the batch device chips, whose numbers stay batch-only. Empty when
-     * the status carries no playback slots for this node.
+     * Playback has its own slot count and can be refreshed independently of
+     * batch slots. It is absent when the server doesn't report playback.
      *
      * @param {string} nodeId
      * @returns {string}
@@ -555,11 +634,12 @@ export class ClusterDashboard {
             + (ready ? '' : ` — ${usage.state}`)
             + (encoders ? ` — ${encoders}` : '')
             + (detail ? ` — ${detail}` : '');
-        const suffix = (ready ? '' : ` &middot; ${escapeHtml(usage.state || '')}`)
-            + (encoders ? `<span class="small text-muted"> &middot; ${escapeHtml(encoders)}</span>` : '')
-            + (detail ? `<span class="small text-muted"> &middot; ${escapeHtml(detail)}</span>` : '');
+        const suffix = [ready ? '' : usage.state, encoders, detail].filter(Boolean).join(' · ');
 
-        return `<div class="mt-1 cluster-playback-slots" data-node-id="${escapeHtml(nodeId)}"><span class="device-chip-mini state-${state}" title="${escapeHtml(title)}"><i class="fas fa-play me-1"></i>PLAYBACK ${used}/${cap}</span>${suffix}</div>`;
+        return `<div class="cluster-playback-slots" data-node-id="${escapeHtml(nodeId)}">
+            ${slotMeter('Playback', used, cap, state, title)}
+            ${suffix ? `<div class="slot-note">${escapeHtml(suffix)}</div>` : ''}
+        </div>`;
     }
 
     /**
@@ -586,20 +666,19 @@ export class ClusterDashboard {
             : '';
 
         return `
-            <div class="card hover-lift cluster-card" style="min-width: 240px; max-width: 300px; flex: 1 1 260px;">
+            <div class="card cluster-card" data-state="${statusName}" id="cluster-worker-${escapeHtml(node.nodeId)}">
                 <div class="card-body p-2 cluster-card-body">
-                    ${devicesHtml}
-                    <div class="d-flex align-items-center mb-1 cluster-card-title" style="min-width:0;">
+                    <div class="d-flex align-items-center cluster-card-title" style="min-width:0;">
                         <span class="flex-shrink-0" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${statusColor};margin-right:6px;"></span>
                         <strong style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${this._nodeTitle(node)}</strong>
                     </div>
-                    <div class="text-muted small">
-                        <div>${escapeHtml(node.role)}${osInfo ? ` &bull; ${escapeHtml(osInfo)}` : ''}</div>
-                        <div style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(statusName)}${node.version ? ` &bull; v${escapeHtml(node.version)}` : ''}${node.role === 'master' ? '' : this._versionBadge(node.version)}${offScheduleBadge}${updatingBadge}</div>
-                        <div class="mt-1">Jobs: ${node.completedJobs || 0} done, ${node.failedJobs || 0} failed</div>
-                        ${this._renderPlaybackSlots(node.nodeId)}
+                    <div class="node-identity">${escapeHtml(node.role)}${osInfo ? ' · ' + escapeHtml(osInfo) : ''}${node.version ? ' · v' + escapeHtml(node.version) : ''}</div>
+                    <div class="node-state">${escapeHtml(statusName)}${node.role === 'master' ? '' : this._versionBadge(node.version)}${offScheduleBadge}${updatingBadge}</div>
+                    <div class="node-slots" role="group" aria-label="Encoder slots in use">${devicesHtml}${this._renderPlaybackSlots(node.nodeId)}</div>
+                    ${nodeTotals(node.completedJobs, node.failedJobs)}
+                    <div class="node-controls">
                         ${canControl ? `
-                            <div class="d-flex gap-1 mt-1">
+                            <div class="d-flex gap-1">
                                 <button class="btn btn-sm ${node.isPaused ? 'btn-outline-success' : 'btn-outline-warning'} flex-grow-1 cluster-node-pause" data-node-id="${escapeHtml(node.nodeId)}" data-paused="${node.isPaused}">
                                     <i class="fas fa-${node.isPaused ? 'play' : 'pause'} me-1"></i>${node.isPaused ? 'Resume' : 'Pause'}
                                 </button>
@@ -624,7 +703,7 @@ export class ClusterDashboard {
         const url  = this._nodeLinks?.[node.nodeId];
         if (!url || node.nodeId === this._nodeId) return name;
         return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="cluster-node-link link-body-emphasis link-underline link-underline-opacity-0 link-underline-opacity-75-hover"`
-             + ` title="Open ${name}'s Snacks in a new tab">${name}</a>`;
+             + ` title="Open ${name}'s snacks in a new tab">${name}</a>`;
     }
 
     /**
@@ -703,42 +782,27 @@ export class ClusterDashboard {
             </div>`;
     }
 
-    /**
-     * Wires per-card button handlers after a render. Must be called after
-     * any innerHTML rewrite of the container.
-     *
-     * @param {boolean} localPaused
-     */
-    _wireCardEvents(localPaused) {
-        const container = document.getElementById('clusterNodesContainer');
-
-        container.querySelectorAll('.cluster-node-pause').forEach(btn => {
-            btn.addEventListener('click', async () => {
-                try {
-                    await clusterApi.setNodePaused(btn.dataset.nodeId, btn.dataset.paused !== 'true');
-                } catch (err) {
-                    showToast('Error: ' + err.message, 'danger');
-                }
-            });
-        });
-
-        container.querySelectorAll('.cluster-node-settings').forEach(btn => {
-            btn.addEventListener('click', () => {
-                const isSelf = btn.dataset.nodeId === this._nodeId;
-                const standalone = isSelf && this._role === 'standalone';
-                this._nodeOverride?.openNode(btn.dataset.nodeId, btn.dataset.hostname, { standalone });
-            });
-        });
-
-        document.getElementById('masterLocalPause')?.addEventListener('click', async () => {
-            try {
-                await clusterApi.setLocalEncodingPaused(!localPaused);
-                this._localEncoding = localPaused;     // flip state to match the server
+    // Delegate on the mounted list so heartbeats can replace a worker
+    // without rebinding handlers on every other node.
+    async _onNodeAction(event) {
+        const button = event.target.closest('button');
+        if (!button) return;
+        const { nodeId, hostname, paused } = button.dataset;
+        try {
+            if (button.classList.contains('cluster-node-settings')) {
+                const standalone = nodeId === this._nodeId && this._role === 'standalone';
+                this._nodeOverride?.openNode(nodeId, hostname, { standalone });
+            } else if (button.classList.contains('cluster-node-pause')) {
+                await clusterApi.setNodePaused(nodeId, paused !== 'true');
+            } else if (button.id === 'masterLocalPause') {
+                const pause = this._localEncoding;
+                await clusterApi.setLocalEncodingPaused(pause);
+                this._localEncoding = !pause;
                 this.render();
-            } catch (err) {
-                showToast('Error: ' + err.message, 'danger');
             }
-        });
+        } catch (err) {
+            showToast('Error: ' + err.message, 'danger');
+        }
     }
 
     /**
@@ -749,6 +813,31 @@ export class ClusterDashboard {
      * is still here, so we just need to draw it into the fresh DOM.
      */
     redraw() {
+        // Keep the user's choice when the SPA remounts the queue. Bootstrap
+        // owns subsequent toggles, including the disclosure's ARIA state.
+        document.getElementById('clusterNodesContainer')?.addEventListener('click', event => this._onNodeAction(event));
+        const filter = document.getElementById('nodeFilter');
+        filter?.addEventListener('input', () => this._filterNodes(filter));
+        document.getElementById('nodeStates')?.addEventListener('click', event => {
+            const button = event.target.closest('button[data-state]');
+            if (!button) return;
+            this._stateFilter = button.dataset.state;
+            for (const choice of button.parentElement.children)
+                choice.setAttribute('aria-pressed', String(choice === button));
+            this._filterNodes(filter);
+        });
+        const body = document.getElementById('clusterPanelBody');
+        const toggle = document.querySelector('[aria-controls="clusterPanelBody"]');
+        if (body && toggle) {
+            body.classList.toggle('show', !this._collapsed);
+            toggle.classList.toggle('collapsed', this._collapsed);
+            toggle.setAttribute('aria-expanded', String(!this._collapsed));
+            body.addEventListener('hide.bs.collapse', () => { this._collapsed = true; });
+            body.addEventListener('show.bs.collapse', () => {
+                this._collapsed = false;
+                this.render();
+            });
+        }
         this.render();
         this._updateBanner();
         // The WorkItemUpdated debounce skips its status fetch while the panel

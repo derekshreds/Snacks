@@ -521,8 +521,8 @@ async function setLocked(item, locked) {
 
 async function refreshAll() {
     const ok = await showConfirmModal('Refresh all titles?',
-        `<p>Snacks retries every unmatched title now and refreshes every matched one from ${status?.matcher?.demoMode ? 'the demo fixtures' : 'TMDB'}${status?.music?.on ? ', and artists and albums from MusicBrainz,' : ''} in the background, ignoring cached answers.</p>
-         <p class="mb-0 small text-muted">Locked titles are left alone, and images already downloaded are reused (use Refresh on one title to download its images again). Requests are paced, so a large library takes a while; you can keep using Snacks meanwhile.</p>`,
+        `<p>snacks retries every unmatched title now and refreshes every matched one from ${status?.matcher?.demoMode ? 'the demo fixtures' : 'TMDB'}${status?.music?.on ? ', and artists and albums from MusicBrainz,' : ''} in the background, ignoring cached answers.</p>
+         <p class="mb-0 small text-muted">Locked titles are left alone, and images already downloaded are reused (use Refresh on one title to download its images again). Requests are paced, so a large library takes a while; you can keep using snacks meanwhile.</p>`,
         'Refresh all');
     if (!ok) return;
     try {

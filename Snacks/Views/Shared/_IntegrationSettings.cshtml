@@ -1,248 +1,246 @@
-<div class="row g-4">
-    <div class="col-12">
-        <div class="encoder-panel rounded">
-            <h6 class="fw-bold mb-3"><i class="fas fa-bell me-2 text-primary"></i>Notifications</h6>
+<details class="encoder-panel settings-disclosure rounded mb-2">
+    <summary><i class="fas fa-bell"></i><span>Notifications<small>Destinations, webhooks and events</small></span></summary>
+    <div id="notificationDestinations" class="mb-3">
+        <div class="text-muted text-center py-2"><small>No destinations configured</small></div>
+    </div>
 
-            <div id="notificationDestinations" class="mb-3">
-                <div class="text-muted text-center py-2"><small>No destinations configured</small></div>
-            </div>
-
-            <div class="row g-2 mb-3">
-                <div class="col-md-3">
-                    <input type="text" class="form-control form-control-sm" id="newNotifName" placeholder="Name">
-                </div>
-                <div class="col-md-3">
-                    <select class="form-select form-select-sm" id="newNotifType">
-                        <option value="webhook">Webhook</option>
-                        <option value="ntfy">ntfy</option>
-                        <option value="apprise">Apprise</option>
-                    </select>
-                </div>
-                <div class="col-md-4">
-                    <input type="text" class="form-control form-control-sm" id="newNotifUrl" placeholder="https://…">
-                </div>
-                <div class="col-md-2">
-                    <button class="btn btn-sm btn-outline-primary w-100" id="addNotifDestination">
-                        <i class="fas fa-plus"></i> Add
-                    </button>
-                </div>
-                <div class="col-md-6">
-                    <input type="password" class="form-control form-control-sm" id="newNotifSecret" placeholder="Secret (optional — signs webhook POSTs with HMAC-SHA256)">
-                </div>
-            </div>
-
-            <h6 class="fw-semibold mt-3">Events</h6>
-            <div class="row g-2">
-                <div class="col-md-3 form-check"><input type="checkbox" class="form-check-input" id="notifEventEncodeStarted"><label class="form-check-label" for="notifEventEncodeStarted">Encode Started</label></div>
-                <div class="col-md-3 form-check"><input type="checkbox" class="form-check-input" id="notifEventEncodeCompleted" checked><label class="form-check-label" for="notifEventEncodeCompleted">Encode Completed</label></div>
-                <div class="col-md-3 form-check"><input type="checkbox" class="form-check-input" id="notifEventEncodeFailed" checked><label class="form-check-label" for="notifEventEncodeFailed">Encode Failed</label></div>
-                <div class="col-md-3 form-check"><input type="checkbox" class="form-check-input" id="notifEventScanCompleted"><label class="form-check-label" for="notifEventScanCompleted">Scan Completed</label></div>
-                <div class="col-md-3 form-check"><input type="checkbox" class="form-check-input" id="notifEventNodeOffline" checked><label class="form-check-label" for="notifEventNodeOffline">Node Offline</label></div>
-                <div class="col-md-3 form-check"><input type="checkbox" class="form-check-input" id="notifEventNodeOnline" checked><label class="form-check-label" for="notifEventNodeOnline">Node Online</label></div>
-                <div class="col-md-3 form-check"><input type="checkbox" class="form-check-input" id="notifEventFileReplaced"><label class="form-check-label" for="notifEventFileReplaced">File Replaced</label></div>
-            </div>
-            <div class="form-text">File Replaced fires after an output replaces its original or is written beside it. Webhooks get the job id, source and output paths, action, sizes, durations and codec; a failed delivery is retried twice and never holds up the job.</div>
-
-            <button class="btn btn-primary btn-sm mt-3" id="saveNotificationConfig"><i class="fas fa-save me-1"></i> Save Notifications</button>
+    <div class="row g-2 mb-3">
+        <div class="col-md-3">
+            <input type="text" class="form-control form-control-sm" id="newNotifName" placeholder="Name">
+        </div>
+        <div class="col-md-3">
+            <select class="form-select form-select-sm" id="newNotifType">
+                <option value="webhook">Webhook</option>
+                <option value="ntfy">ntfy</option>
+                <option value="apprise">Apprise</option>
+            </select>
+        </div>
+        <div class="col-md-4">
+            <input type="text" class="form-control form-control-sm" id="newNotifUrl" placeholder="https://…">
+        </div>
+        <div class="col-md-2">
+            <button class="btn btn-sm btn-outline-primary w-100" id="addNotifDestination">
+                <i class="fas fa-plus"></i> Add
+            </button>
+        </div>
+        <div class="col-md-6">
+            <input type="password" class="form-control form-control-sm" id="newNotifSecret" placeholder="Secret (optional — signs webhook POSTs with HMAC-SHA256)">
         </div>
     </div>
 
-    <div class="col-12">
-        <div class="encoder-panel rounded">
-            <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
-                <div>
-                    <h6 class="fw-bold mb-1"><i class="fas fa-moon me-2 text-primary"></i>Luna</h6>
-                    <div class="small text-muted">Official VeryLuna integration — outbound only, with no inbound ports required.</div>
+    <h6 class="fw-semibold mt-3">Events</h6>
+    <div class="row g-2">
+        <div class="col-md-3 form-check"><input type="checkbox" class="form-check-input" id="notifEventEncodeStarted"><label class="form-check-label" for="notifEventEncodeStarted">Encode Started</label></div>
+        <div class="col-md-3 form-check"><input type="checkbox" class="form-check-input" id="notifEventEncodeCompleted" checked><label class="form-check-label" for="notifEventEncodeCompleted">Encode Completed</label></div>
+        <div class="col-md-3 form-check"><input type="checkbox" class="form-check-input" id="notifEventEncodeFailed" checked><label class="form-check-label" for="notifEventEncodeFailed">Encode Failed</label></div>
+        <div class="col-md-3 form-check"><input type="checkbox" class="form-check-input" id="notifEventScanCompleted"><label class="form-check-label" for="notifEventScanCompleted">Scan Completed</label></div>
+        <div class="col-md-3 form-check"><input type="checkbox" class="form-check-input" id="notifEventNodeOffline" checked><label class="form-check-label" for="notifEventNodeOffline">Node Offline</label></div>
+        <div class="col-md-3 form-check"><input type="checkbox" class="form-check-input" id="notifEventNodeOnline" checked><label class="form-check-label" for="notifEventNodeOnline">Node Online</label></div>
+        <div class="col-md-3 form-check"><input type="checkbox" class="form-check-input" id="notifEventFileReplaced"><label class="form-check-label" for="notifEventFileReplaced">File Replaced</label></div>
+    </div>
+    <div class="form-text">File Replaced fires after an output replaces its original or is written beside it. Webhooks get the job id, source and output paths, action, sizes, durations and codec; a failed delivery is retried twice and never holds up the job.</div>
+
+    <button class="btn btn-primary btn-sm mt-3" id="saveNotificationConfig"><i class="fas fa-save me-1"></i> Save Notifications</button>
+</details>
+
+<details class="encoder-panel settings-disclosure rounded mb-2">
+    <summary><i class="fas fa-moon"></i><span>Luna<small>VeryLuna account, task polling and library permissions</small></span></summary>
+    <div class="d-flex align-items-center gap-2 flex-wrap mb-2">
+        <span class="badge text-bg-secondary" id="lunaConnectionStatus">Not connected</span>
+        <span class="small text-muted">Outbound only. No inbound ports required.</span>
+    </div>
+    <div class="form-check form-switch mb-3">
+        <input class="form-check-input" type="checkbox" id="lunaEnabled">
+        <label class="form-check-label" for="lunaEnabled">Enable Luna task polling</label>
+    </div>
+
+    <div class="row g-2">
+        <div class="col-lg-5">
+            <label class="form-label">Official VeryLuna integration</label>
+            <div class="form-control-plaintext py-1">
+                <a class="luna-service-link" id="lunaServiceEndpoint" href="https://veryluna.com" target="_blank" rel="noopener noreferrer">https://veryluna.com</a>
+            </div>
+            <div class="form-text" id="lunaBaseUrlHelp">Sign in below to connect snacks with your VeryLuna account.</div>
+        </div>
+        <div class="col-lg-3">
+            <label class="form-label" for="lunaEmail">Email</label>
+            <input type="email" autocomplete="username" class="form-control form-control-sm" id="lunaEmail">
+        </div>
+        <div class="col-lg-4">
+            <label class="form-label" for="lunaPassword">Password</label>
+            <input type="password" autocomplete="current-password" class="form-control form-control-sm" id="lunaPassword">
+        </div>
+    </div>
+
+    <div class="row g-2 mt-2">
+        <div class="col-md-6 form-check">
+            <input class="form-check-input" type="checkbox" id="lunaAllowLibraryReads">
+            <label class="form-check-label" for="lunaAllowLibraryReads">Share privacy-filtered library metadata</label>
+            <div class="form-text">Titles, years, genres, and public IDs may be sent to Luna and its AI provider when needed. Paths, file names, sizes, URLs, and API keys stay local.</div>
+        </div>
+        <div class="col-md-6 form-check">
+            <input class="form-check-input" type="checkbox" id="lunaAllowLibraryChanges">
+            <label class="form-check-label" for="lunaAllowLibraryChanges">Allow Luna to add movies and series</label>
+            <div class="form-text">Only typed, idempotent Sonarr/Radarr add actions are accepted; arbitrary HTTP and commands are never allowed.</div>
+        </div>
+    </div>
+
+    <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
+        <button class="btn btn-sm btn-primary" id="connectLuna"><i class="fas fa-link me-1"></i>Connect Luna</button>
+        <button class="btn btn-sm btn-outline-danger" id="disconnectLuna"><i class="fas fa-unlink me-1"></i>Disconnect</button>
+        <span class="small text-muted" id="lunaConnectionDetail"></span>
+    </div>
+</details>
+
+<details class="encoder-panel settings-disclosure rounded mb-2">
+    <summary><i class="fas fa-server"></i><span>External media servers<small>Plex and Jellyfin</small></span></summary>
+    <p class="form-text mb-3">Ask Plex or Jellyfin to rescan after an encode. Configure snacks’ own server under Settings → Media server.</p>
+    <div class="row g-4">
+        <div class="col-md-6">
+            <div class="encoder-panel rounded">
+                <h6 class="fw-bold mb-3"><i class="fas fa-play-circle me-2" style="color:#e5a00d"></i>Plex <small class="text-muted fw-normal">(external media server)</small></h6>
+                <div class="form-check form-switch mb-3">
+                    <input class="form-check-input" type="checkbox" id="plexEnabled">
+                    <label class="form-check-label" for="plexEnabled">Enable Plex integration</label>
                 </div>
-                <span class="badge text-bg-secondary" id="lunaConnectionStatus">Not connected</span>
+                <div class="mb-2"><label class="form-label" for="plexBaseUrl">Base URL</label><input type="text" class="form-control form-control-sm" id="plexBaseUrl" placeholder="http://192.168.1.10:32400"></div>
+                <div class="mb-2"><label class="form-label" for="plexToken">X-Plex-Token</label><input type="password" class="form-control form-control-sm" id="plexToken"></div>
+                <div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="plexRescan"><label class="form-check-label" for="plexRescan">Trigger library rescan on encode complete</label></div>
+                <div class="d-flex gap-2"><button class="btn btn-sm btn-outline-primary" id="testPlex"><i class="fas fa-vial me-1"></i>Test</button><span class="small align-self-center" id="plexTestResult"></span></div>
             </div>
+        </div>
 
-            <div class="form-check form-switch mb-3">
-                <input class="form-check-input" type="checkbox" id="lunaEnabled">
-                <label class="form-check-label" for="lunaEnabled">Enable Luna task polling</label>
+        <div class="col-md-6">
+            <div class="encoder-panel rounded">
+                <h6 class="fw-bold mb-3"><i class="fas fa-circle-play me-2" style="color:#aa5cc3"></i>Jellyfin <small class="text-muted fw-normal">(external media server)</small></h6>
+                <div class="form-check form-switch mb-3">
+                    <input class="form-check-input" type="checkbox" id="jellyfinEnabled">
+                    <label class="form-check-label" for="jellyfinEnabled">Enable Jellyfin integration</label>
+                </div>
+                <div class="mb-2"><label class="form-label" for="jellyfinBaseUrl">Base URL</label><input type="text" class="form-control form-control-sm" id="jellyfinBaseUrl" placeholder="http://192.168.1.10:8096"></div>
+                <div class="mb-2"><label class="form-label" for="jellyfinToken">API Key</label><input type="password" class="form-control form-control-sm" id="jellyfinToken"></div>
+                <div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="jellyfinRescan"><label class="form-check-label" for="jellyfinRescan">Trigger library rescan on encode complete</label></div>
+                <div class="d-flex gap-2"><button class="btn btn-sm btn-outline-primary" id="testJellyfin"><i class="fas fa-vial me-1"></i>Test</button><span class="small align-self-center" id="jellyfinTestResult"></span></div>
             </div>
+        </div>
+    </div>
+</details>
 
-            <div class="row g-2">
-                <div class="col-lg-5">
-                    <label class="form-label">Luna service</label>
-                    <div class="form-control-plaintext py-1">
-                        <a class="luna-service-link" id="lunaServiceEndpoint" href="https://veryluna.com" target="_blank" rel="noopener noreferrer">https://veryluna.com</a>
+<details class="encoder-panel settings-disclosure rounded mb-2">
+    <summary><i class="fas fa-folder-tree"></i><span>Library managers<small>Sonarr, Radarr and Lidarr</small></span></summary>
+    <div class="row g-4">
+        <div class="col-md-6">
+            <div class="encoder-panel rounded">
+                <h6 class="fw-bold mb-3"><i class="fas fa-tv me-2 text-info"></i>Sonarr</h6>
+                <div class="form-check form-switch mb-3">
+                    <input class="form-check-input" type="checkbox" id="sonarrEnabled">
+                    <label class="form-check-label" for="sonarrEnabled">Enable Sonarr integration</label>
+                </div>
+                <div class="mb-2"><label class="form-label" for="sonarrBaseUrl">Base URL</label><input type="text" class="form-control form-control-sm" id="sonarrBaseUrl" placeholder="http://192.168.1.10:8989"></div>
+                <div class="mb-2"><label class="form-label" for="sonarrApiKey">API Key</label><input type="password" class="form-control form-control-sm" id="sonarrApiKey"></div>
+                <div class="form-check mb-1"><input class="form-check-input" type="checkbox" id="sonarrRenameAfterRescan"><label class="form-check-label" for="sonarrRenameAfterRescan">Rename replaced episodes after the rescan</label></div>
+                <div class="form-text mt-0 mb-2">Once Sonarr has rescanned a file snacks replaced, it renames that file with its own naming format, so a codec in the name matches the new file. Needs <strong>Analyse video files</strong> and <strong>Rename Episodes</strong> on in Sonarr.</div>
+                <div class="d-flex gap-2"><button class="btn btn-sm btn-outline-primary" id="testSonarr"><i class="fas fa-vial me-1"></i>Test</button><span class="small align-self-center" id="sonarrTestResult"></span></div>
+            </div>
+        </div>
+
+        <div class="col-md-6">
+            <div class="encoder-panel rounded">
+                <h6 class="fw-bold mb-3"><i class="fas fa-film me-2 text-warning"></i>Radarr</h6>
+                <div class="form-check form-switch mb-3">
+                    <input class="form-check-input" type="checkbox" id="radarrEnabled">
+                    <label class="form-check-label" for="radarrEnabled">Enable Radarr integration</label>
+                </div>
+                <div class="mb-2"><label class="form-label" for="radarrBaseUrl">Base URL</label><input type="text" class="form-control form-control-sm" id="radarrBaseUrl" placeholder="http://192.168.1.10:7878"></div>
+                <div class="mb-2"><label class="form-label" for="radarrApiKey">API Key</label><input type="password" class="form-control form-control-sm" id="radarrApiKey"></div>
+                <div class="form-check mb-1"><input class="form-check-input" type="checkbox" id="radarrRenameAfterRescan"><label class="form-check-label" for="radarrRenameAfterRescan">Rename replaced movies after the rescan</label></div>
+                <div class="form-text mt-0 mb-2">Once Radarr has rescanned a file snacks replaced, it renames that file with its own naming format, so a codec in the name matches the new file. Needs <strong>Analyse video files</strong> and <strong>Rename Movies</strong> on in Radarr.</div>
+                <div class="d-flex gap-2"><button class="btn btn-sm btn-outline-primary" id="testRadarr"><i class="fas fa-vial me-1"></i>Test</button><span class="small align-self-center" id="radarrTestResult"></span></div>
+            </div>
+        </div>
+
+        <div class="col-12">
+            <div class="encoder-panel rounded">
+                <h6 class="fw-bold mb-3"><i class="fas fa-music me-2 text-success"></i>Lidarr</h6>
+                <div class="form-check form-switch mb-3">
+                    <input class="form-check-input" type="checkbox" id="lidarrEnabled">
+                    <label class="form-check-label" for="lidarrEnabled">Enable Lidarr integration</label>
+                </div>
+                <div class="row g-3 mb-2">
+                    <div class="col-md-6"><label class="form-label" for="lidarrBaseUrl">Base URL</label><input type="text" class="form-control form-control-sm" id="lidarrBaseUrl" placeholder="http://192.168.1.10:8686"></div>
+                    <div class="col-md-6"><label class="form-label" for="lidarrApiKey">API Key</label><input type="password" class="form-control form-control-sm" id="lidarrApiKey"></div>
+                </div>
+                <div class="d-flex gap-2"><button class="btn btn-sm btn-outline-primary" id="testLidarr"><i class="fas fa-vial me-1"></i>Test</button><span class="small align-self-center" id="lidarrTestResult"></span></div>
+            </div>
+        </div>
+    </div>
+</details>
+
+<details class="encoder-panel settings-disclosure rounded mb-2">
+    <summary><i class="fas fa-database"></i><span>Metadata providers<small>TheTVDB, TMDb, fanart.tv and TheAudioDB</small></span></summary>
+    <div class="row g-4">
+        <div class="col-md-6">
+            <div class="encoder-panel rounded">
+                <h6 class="fw-bold mb-3"><i class="fas fa-database me-2 text-success"></i>TheTVDB</h6>
+                <div class="form-check form-switch mb-3">
+                    <input class="form-check-input" type="checkbox" id="tvdbEnabled">
+                    <label class="form-check-label" for="tvdbEnabled">Enable TVDB original-language lookup</label>
+                </div>
+                <div class="mb-2"><label class="form-label" for="tvdbApiKey">Project API Key</label><input type="password" class="form-control form-control-sm" id="tvdbApiKey"></div>
+                <div class="mb-2"><label class="form-label" for="tvdbPin">Subscriber PIN (optional)</label><input type="password" class="form-control form-control-sm" id="tvdbPin"></div>
+                <div class="d-flex gap-2"><button class="btn btn-sm btn-outline-primary" id="testTvdb"><i class="fas fa-vial me-1"></i>Test</button><span class="small align-self-center" id="tvdbTestResult"></span></div>
+            </div>
+        </div>
+
+        <div class="col-md-6">
+            <div class="encoder-panel rounded">
+                <h6 class="fw-bold mb-3"><i class="fas fa-clapperboard me-2 text-primary"></i>TMDb</h6>
+                <div class="form-check form-switch mb-3">
+                    <input class="form-check-input" type="checkbox" id="tmdbEnabled">
+                    <label class="form-check-label" for="tmdbEnabled">Enable TMDb original-language lookup</label>
+                </div>
+                <details id="tmdbOwnKey">
+                    <summary class="form-label fw-semibold" id="tmdbOwnKeyToggle">Use your own TMDB key (optional)</summary>
+                    <div class="mt-2">
+                        <div class="mb-2"><label class="form-label" for="tmdbApiKey">API Key (v3)</label><input type="password" class="form-control form-control-sm" id="tmdbApiKey"></div>
+                        <div class="form-text mb-2">Leave empty to use snacks' built-in TMDB key.</div>
+                        <div class="d-flex gap-2"><button class="btn btn-sm btn-outline-primary" id="testTmdb"><i class="fas fa-vial me-1"></i>Test</button><span class="small align-self-center" id="tmdbTestResult"></span></div>
                     </div>
-                    <div class="form-text" id="lunaBaseUrlHelp">Sign in below to connect Snacks with your VeryLuna account.</div>
-                </div>
-                <div class="col-lg-3">
-                    <label class="form-label" for="lunaEmail">Email</label>
-                    <input type="email" autocomplete="username" class="form-control form-control-sm" id="lunaEmail">
-                </div>
-                <div class="col-lg-4">
-                    <label class="form-label" for="lunaPassword">Password</label>
-                    <input type="password" autocomplete="current-password" class="form-control form-control-sm" id="lunaPassword">
-                </div>
-            </div>
-
-            <div class="row g-2 mt-2">
-                <div class="col-md-6 form-check">
-                    <input class="form-check-input" type="checkbox" id="lunaAllowLibraryReads">
-                    <label class="form-check-label" for="lunaAllowLibraryReads">Share privacy-filtered library metadata</label>
-                    <div class="form-text">Titles, years, genres, and public IDs may be sent to Luna and its AI provider when needed. Paths, file names, sizes, URLs, and API keys stay local.</div>
-                </div>
-                <div class="col-md-6 form-check">
-                    <input class="form-check-input" type="checkbox" id="lunaAllowLibraryChanges">
-                    <label class="form-check-label" for="lunaAllowLibraryChanges">Allow Luna to add movies and series</label>
-                    <div class="form-text">Only typed, idempotent Sonarr/Radarr add actions are accepted; arbitrary HTTP and commands are never allowed.</div>
-                </div>
-            </div>
-
-            <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
-                <button class="btn btn-sm btn-primary" id="connectLuna"><i class="fas fa-link me-1"></i>Connect Luna</button>
-                <button class="btn btn-sm btn-outline-danger" id="disconnectLuna"><i class="fas fa-unlink me-1"></i>Disconnect</button>
-                <span class="small text-muted" id="lunaConnectionDetail"></span>
+                </details>
             </div>
         </div>
-    </div>
 
-    @* Plex/Jellyfin are servers the user already runs; Snacks only asks them to rescan. Labelled
-       "External media servers" so they are not confused with Snacks' own optional Media Server
-       (Settings → Media Server). Copy only — behaviour and element IDs are unchanged. *@
-    <div class="col-12">
-        <div class="settings-section-title mb-1"><i class="fas fa-server me-2"></i>External media servers</div>
-        <div class="form-text mt-0">
-            Plex or Jellyfin servers you already run elsewhere. Snacks can ask them to rescan after an encode so
-            they pick up the new file. This is separate from Snacks' own optional media server (Settings &rarr; Media Server).
-        </div>
-    </div>
-
-    <div class="col-md-6">
-        <div class="encoder-panel rounded">
-            <h6 class="fw-bold mb-3"><i class="fas fa-play-circle me-2" style="color:#e5a00d"></i>Plex <small class="text-muted fw-normal">(external media server)</small></h6>
-            <div class="form-check form-switch mb-3">
-                <input class="form-check-input" type="checkbox" id="plexEnabled">
-                <label class="form-check-label" for="plexEnabled">Enable Plex integration</label>
+        <div class="col-md-6">
+            <div class="encoder-panel rounded">
+                <h6 class="fw-bold mb-3"><i class="fas fa-image me-2 text-primary"></i>fanart.tv</h6>
+                <div class="form-text mb-3">Artist photos, backgrounds and logos for the media server's music, while its "Fetch music info and artwork online" setting is on.</div>
+                <details id="fanartOwnKey">
+                    <summary class="form-label fw-semibold" id="fanartOwnKeyToggle">Use your own fanart.tv key (optional)</summary>
+                    <div class="mt-2">
+                        <div class="mb-2"><label class="form-label" for="fanartPersonalKey">Personal API key</label><input type="password" class="form-control form-control-sm" id="fanartPersonalKey" autocomplete="off"></div>
+                        <div class="form-text">Leave empty to use snacks' built-in fanart.tv key. A personal key shows newly added artwork sooner.</div>
+                    </div>
+                </details>
             </div>
-            <div class="mb-2"><label class="form-label">Base URL</label><input type="text" class="form-control form-control-sm" id="plexBaseUrl" placeholder="http://192.168.1.10:32400"></div>
-            <div class="mb-2"><label class="form-label">X-Plex-Token</label><input type="password" class="form-control form-control-sm" id="plexToken"></div>
-            <div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="plexRescan"><label class="form-check-label" for="plexRescan">Trigger library rescan on encode complete</label></div>
-            <div class="d-flex gap-2"><button class="btn btn-sm btn-outline-primary" id="testPlex"><i class="fas fa-vial me-1"></i>Test</button><span class="small align-self-center" id="plexTestResult"></span></div>
         </div>
-    </div>
 
-    <div class="col-md-6">
-        <div class="encoder-panel rounded">
-            <h6 class="fw-bold mb-3"><i class="fas fa-circle-play me-2" style="color:#aa5cc3"></i>Jellyfin <small class="text-muted fw-normal">(external media server)</small></h6>
-            <div class="form-check form-switch mb-3">
-                <input class="form-check-input" type="checkbox" id="jellyfinEnabled">
-                <label class="form-check-label" for="jellyfinEnabled">Enable Jellyfin integration</label>
+        <div class="col-md-6">
+            <div class="encoder-panel rounded">
+                <h6 class="fw-bold mb-3"><i class="fas fa-image me-2 text-primary"></i>TheAudioDB</h6>
+                <div class="form-text mb-3">Artist photos, backgrounds and logos that fanart.tv doesn't have, while the media server's "Fetch music info and artwork online" setting is on. snacks uses TheAudioDB's free key, which allows 30 lookups a minute.</div>
+                <details id="audioDbOwnKey">
+                    <summary class="form-label fw-semibold" id="audioDbOwnKeyToggle">Use your own TheAudioDB key (optional)</summary>
+                    <div class="mt-2">
+                        <div class="mb-2"><label class="form-label" for="audioDbApiKey">Premium API key</label><input type="password" class="form-control form-control-sm" id="audioDbApiKey" autocomplete="off"></div>
+                        <div class="form-text">Leave empty to use the free key. A premium key replaces it: snacks then uses TheAudioDB's v2 API, at up to 100 lookups a minute.</div>
+                    </div>
+                </details>
             </div>
-            <div class="mb-2"><label class="form-label">Base URL</label><input type="text" class="form-control form-control-sm" id="jellyfinBaseUrl" placeholder="http://192.168.1.10:8096"></div>
-            <div class="mb-2"><label class="form-label">API Key</label><input type="password" class="form-control form-control-sm" id="jellyfinToken"></div>
-            <div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="jellyfinRescan"><label class="form-check-label" for="jellyfinRescan">Trigger library rescan on encode complete</label></div>
-            <div class="d-flex gap-2"><button class="btn btn-sm btn-outline-primary" id="testJellyfin"><i class="fas fa-vial me-1"></i>Test</button><span class="small align-self-center" id="jellyfinTestResult"></span></div>
         </div>
     </div>
+</details>
 
-    <div class="col-md-6">
-        <div class="encoder-panel rounded">
-            <h6 class="fw-bold mb-3"><i class="fas fa-tv me-2 text-info"></i>Sonarr</h6>
-            <div class="form-check form-switch mb-3">
-                <input class="form-check-input" type="checkbox" id="sonarrEnabled">
-                <label class="form-check-label" for="sonarrEnabled">Enable Sonarr integration</label>
-            </div>
-            <div class="mb-2"><label class="form-label">Base URL</label><input type="text" class="form-control form-control-sm" id="sonarrBaseUrl" placeholder="http://192.168.1.10:8989"></div>
-            <div class="mb-2"><label class="form-label">API Key</label><input type="password" class="form-control form-control-sm" id="sonarrApiKey"></div>
-            <div class="form-check mb-1"><input class="form-check-input" type="checkbox" id="sonarrRenameAfterRescan"><label class="form-check-label" for="sonarrRenameAfterRescan">Rename replaced episodes after the rescan</label></div>
-            <div class="form-text mt-0 mb-2">Once Sonarr has rescanned a file Snacks replaced, it renames that file with its own naming format, so a codec in the name matches the new file. Needs <strong>Analyse video files</strong> and <strong>Rename Episodes</strong> on in Sonarr.</div>
-            <div class="d-flex gap-2"><button class="btn btn-sm btn-outline-primary" id="testSonarr"><i class="fas fa-vial me-1"></i>Test</button><span class="small align-self-center" id="sonarrTestResult"></span></div>
-        </div>
-    </div>
-
-    <div class="col-md-6">
-        <div class="encoder-panel rounded">
-            <h6 class="fw-bold mb-3"><i class="fas fa-film me-2 text-warning"></i>Radarr</h6>
-            <div class="form-check form-switch mb-3">
-                <input class="form-check-input" type="checkbox" id="radarrEnabled">
-                <label class="form-check-label" for="radarrEnabled">Enable Radarr integration</label>
-            </div>
-            <div class="mb-2"><label class="form-label">Base URL</label><input type="text" class="form-control form-control-sm" id="radarrBaseUrl" placeholder="http://192.168.1.10:7878"></div>
-            <div class="mb-2"><label class="form-label">API Key</label><input type="password" class="form-control form-control-sm" id="radarrApiKey"></div>
-            <div class="form-check mb-1"><input class="form-check-input" type="checkbox" id="radarrRenameAfterRescan"><label class="form-check-label" for="radarrRenameAfterRescan">Rename replaced movies after the rescan</label></div>
-            <div class="form-text mt-0 mb-2">Once Radarr has rescanned a file Snacks replaced, it renames that file with its own naming format, so a codec in the name matches the new file. Needs <strong>Analyse video files</strong> and <strong>Rename Movies</strong> on in Radarr.</div>
-            <div class="d-flex gap-2"><button class="btn btn-sm btn-outline-primary" id="testRadarr"><i class="fas fa-vial me-1"></i>Test</button><span class="small align-self-center" id="radarrTestResult"></span></div>
-        </div>
-    </div>
-
-    <div class="col-md-6">
-        <div class="encoder-panel rounded">
-            <h6 class="fw-bold mb-3"><i class="fas fa-music me-2 text-success"></i>Lidarr</h6>
-            <div class="form-check form-switch mb-3">
-                <input class="form-check-input" type="checkbox" id="lidarrEnabled">
-                <label class="form-check-label" for="lidarrEnabled">Enable Lidarr integration</label>
-            </div>
-            <div class="mb-2"><label class="form-label">Base URL</label><input type="text" class="form-control form-control-sm" id="lidarrBaseUrl" placeholder="http://192.168.1.10:8686"></div>
-            <div class="mb-2"><label class="form-label">API Key</label><input type="password" class="form-control form-control-sm" id="lidarrApiKey"></div>
-            <div class="d-flex gap-2"><button class="btn btn-sm btn-outline-primary" id="testLidarr"><i class="fas fa-vial me-1"></i>Test</button><span class="small align-self-center" id="lidarrTestResult"></span></div>
-        </div>
-    </div>
-
-    <div class="col-md-6">
-        <div class="encoder-panel rounded">
-            <h6 class="fw-bold mb-3"><i class="fas fa-database me-2 text-success"></i>TheTVDB</h6>
-            <div class="form-check form-switch mb-3">
-                <input class="form-check-input" type="checkbox" id="tvdbEnabled">
-                <label class="form-check-label" for="tvdbEnabled">Enable TVDB original-language lookup</label>
-            </div>
-            <div class="mb-2"><label class="form-label">Project API Key</label><input type="password" class="form-control form-control-sm" id="tvdbApiKey"></div>
-            <div class="mb-2"><label class="form-label">Subscriber PIN (optional)</label><input type="password" class="form-control form-control-sm" id="tvdbPin"></div>
-            <div class="d-flex gap-2"><button class="btn btn-sm btn-outline-primary" id="testTvdb"><i class="fas fa-vial me-1"></i>Test</button><span class="small align-self-center" id="tvdbTestResult"></span></div>
-        </div>
-    </div>
-
-    <div class="col-md-6">
-        <div class="encoder-panel rounded">
-            <h6 class="fw-bold mb-3"><i class="fas fa-clapperboard me-2 text-primary"></i>TMDb</h6>
-            <div class="form-check form-switch mb-3">
-                <input class="form-check-input" type="checkbox" id="tmdbEnabled">
-                <label class="form-check-label" for="tmdbEnabled">Enable TMDb original-language lookup</label>
-            </div>
-            <details id="tmdbOwnKey">
-                <summary class="form-label fw-semibold" id="tmdbOwnKeyToggle">Use your own TMDB key (optional)</summary>
-                <div class="mt-2">
-                    <div class="mb-2"><label class="form-label">API Key (v3)</label><input type="password" class="form-control form-control-sm" id="tmdbApiKey"></div>
-                    <div class="form-text mb-2">Leave empty to use Snacks' built-in TMDB key.</div>
-                    <div class="d-flex gap-2"><button class="btn btn-sm btn-outline-primary" id="testTmdb"><i class="fas fa-vial me-1"></i>Test</button><span class="small align-self-center" id="tmdbTestResult"></span></div>
-                </div>
-            </details>
-        </div>
-    </div>
-
-    <div class="col-md-6">
-        <div class="encoder-panel rounded">
-            <h6 class="fw-bold mb-3"><i class="fas fa-image me-2 text-primary"></i>fanart.tv</h6>
-            <div class="form-text mb-3">Artist photos, backgrounds and logos for the media server's music, while its "Fetch music info and artwork online" setting is on.</div>
-            <details id="fanartOwnKey">
-                <summary class="form-label fw-semibold" id="fanartOwnKeyToggle">Use your own fanart.tv key (optional)</summary>
-                <div class="mt-2">
-                    <div class="mb-2"><label class="form-label" for="fanartPersonalKey">Personal API key</label><input type="password" class="form-control form-control-sm" id="fanartPersonalKey" autocomplete="off"></div>
-                    <div class="form-text">Leave empty to use Snacks' built-in fanart.tv key. A personal key shows newly added artwork sooner.</div>
-                </div>
-            </details>
-        </div>
-    </div>
-
-    <div class="col-md-6">
-        <div class="encoder-panel rounded">
-            <h6 class="fw-bold mb-3"><i class="fas fa-image me-2 text-primary"></i>TheAudioDB</h6>
-            <div class="form-text mb-3">Artist photos, backgrounds and logos that fanart.tv doesn't have, while the media server's "Fetch music info and artwork online" setting is on. Snacks uses TheAudioDB's free key, which allows 30 lookups a minute.</div>
-            <details id="audioDbOwnKey">
-                <summary class="form-label fw-semibold" id="audioDbOwnKeyToggle">Use your own TheAudioDB key (optional)</summary>
-                <div class="mt-2">
-                    <div class="mb-2"><label class="form-label" for="audioDbApiKey">Premium API key</label><input type="password" class="form-control form-control-sm" id="audioDbApiKey" autocomplete="off"></div>
-                    <div class="form-text">Leave empty to use the free key. A premium key replaces it: Snacks then uses TheAudioDB's v2 API, at up to 100 lookups a minute.</div>
-                </div>
-            </details>
-        </div>
-    </div>
-
-    <div class="col-12">
-        <button class="btn btn-primary" id="saveIntegrationConfig"><i class="fas fa-save me-1"></i> Save Integrations</button>
-    </div>
+<div class="settings-save-bar">
+    <button class="btn btn-sm btn-primary" id="saveIntegrationConfig"><i class="fas fa-save me-1"></i> Save Integrations</button>
+    <small class="text-muted">Notifications save separately.</small>
 </div>

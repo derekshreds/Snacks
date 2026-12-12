@@ -108,12 +108,37 @@ export function initModalController() {
         closeModal(btn.getAttribute(DISMISS_ATTR));
     });
 
-    // Escape closes the top-most open modal (by z-index).
+    // A dialog may be opened via a toolbar button, a page shortcut, or
+    // another dialog. Keep keyboard navigation inside the topmost dialog.
+    for (const dialog of document.querySelectorAll('.snacks-modal-backdrop')) {
+        let previous;
+        new MutationObserver(() => {
+            if (dialog.classList.contains('open')) {
+                if (dialog.contains(document.activeElement)) return;
+                previous = document.activeElement;
+                const first = dialog.querySelector('.btn-close') || dialog;
+                if (first === dialog) dialog.tabIndex = -1;
+                first.focus({ preventScroll: true });
+            } else if (previous?.isConnected && previous.getClientRects().length) {
+                previous.focus({ preventScroll: true });
+                previous = null;
+            }
+        }).observe(dialog, { attributes: true, attributeFilter: ['class'] });
+    }
     document.addEventListener('keydown', (e) => {
-        if (e.key !== 'Escape') return;
+        if (e.key !== 'Escape' && e.key !== 'Tab') return;
+        const id = openModalIdsByZ().at(-1);
+        if (!id) return;
+        if (e.key === 'Escape') return closeModal(id);
 
-        const open = openModalIdsByZ();
-        if (open.length > 0) closeModal(open[open.length - 1]);
+        const modal = document.getElementById(id);
+        const controls = [...modal.querySelectorAll('button, input, select, textarea, a[href], summary, [tabindex]')]
+            .filter(el => el.tabIndex >= 0 && !el.disabled && el.getClientRects().length);
+        const first = controls[0], last = controls.at(-1);
+        if (!modal.contains(e.target) || e.target === (e.shiftKey ? first : last)) {
+            e.preventDefault();
+            (e.shiftKey ? last : first)?.focus();
+        }
     });
 }
 

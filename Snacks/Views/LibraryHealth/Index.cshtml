@@ -6,10 +6,10 @@
 
 <div class="library-health-page">
 
-    <div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
+    <div class="page-heading">
         <div>
-            <h3 class="mb-0"><i class="fas fa-heart-pulse me-2 text-primary"></i>Library Health</h3>
-            <small class="text-muted">File-level problems found during scans — missing audio, broken video, truncated files, failed encodes.</small>
+            <h1><i class="fas fa-heart-pulse"></i>Library Health</h1>
+            <p>Find missing tracks, damaged files and failed encodes.</p>
         </div>
         <button id="healthRefreshBtn" class="btn btn-sm btn-outline-secondary">
             <i class="fas fa-arrows-rotate me-1"></i>Refresh
@@ -23,7 +23,8 @@
             <small class="text-muted" id="insightsTotals"></small>
         </div>
         <div class="card-body">
-            <div class="row g-3">
+            <div id="insightsEmpty" class="text-muted small" hidden>Run a library scan to see codecs, resolutions and processing status.</div>
+            <div class="row g-3" id="insightsBreakdown">
                 <div class="col-12 col-lg-4">
                     <div class="small text-muted text-uppercase mb-2" style="letter-spacing:0.5px; font-size:0.7rem;">Codecs</div>
                     <div id="insightsCodecs"></div>
@@ -40,56 +41,13 @@
         </div>
     </div>
 
-    <!-- Summary cards double as filters -->
-    <div class="row g-2 mb-3" id="healthSummary">
-        <div class="col-6 col-md">
-            <button type="button" class="card w-100 text-start health-filter-card active" data-health-filter="all">
-                <div class="card-body p-2">
-                    <div class="small text-muted text-uppercase" style="letter-spacing:0.5px; font-size:0.7rem;">All Issues</div>
-                    <div class="h4 mb-0 mt-1" id="healthCountAll">—</div>
-                </div>
-            </button>
-        </div>
-        <div class="col-6 col-md">
-            <button type="button" class="card w-100 text-start health-filter-card" data-health-filter="no-audio" style="border-left:3px solid var(--bs-warning);">
-                <div class="card-body p-2">
-                    <div class="small text-muted text-uppercase" style="letter-spacing:0.5px; font-size:0.7rem;">No Audio</div>
-                    <div class="h4 mb-0 mt-1" id="healthCountNoAudio">—</div>
-                </div>
-            </button>
-        </div>
-        <div class="col-6 col-md">
-            <button type="button" class="card w-100 text-start health-filter-card" data-health-filter="no-video" style="border-left:3px solid var(--bs-danger);">
-                <div class="card-body p-2">
-                    <div class="small text-muted text-uppercase" style="letter-spacing:0.5px; font-size:0.7rem;">No Video</div>
-                    <div class="h4 mb-0 mt-1" id="healthCountNoVideo">—</div>
-                </div>
-            </button>
-        </div>
-        <div class="col-6 col-md">
-            <button type="button" class="card w-100 text-start health-filter-card" data-health-filter="no-duration" style="border-left:3px solid var(--bs-danger);">
-                <div class="card-body p-2">
-                    <div class="small text-muted text-uppercase" style="letter-spacing:0.5px; font-size:0.7rem;">No Duration</div>
-                    <div class="h4 mb-0 mt-1" id="healthCountNoDuration">—</div>
-                </div>
-            </button>
-        </div>
-        <div class="col-6 col-md">
-            <button type="button" class="card w-100 text-start health-filter-card" data-health-filter="failed" style="border-left:3px solid var(--bs-danger);">
-                <div class="card-body p-2">
-                    <div class="small text-muted text-uppercase" style="letter-spacing:0.5px; font-size:0.7rem;">Failed Encodes</div>
-                    <div class="h4 mb-0 mt-1" id="healthCountFailed">—</div>
-                </div>
-            </button>
-        </div>
-        <div class="col-6 col-md">
-            <button type="button" class="card w-100 text-start health-filter-card" data-health-filter="verify-failed" style="border-left:3px solid var(--bs-danger);">
-                <div class="card-body p-2">
-                    <div class="small text-muted text-uppercase" style="letter-spacing:0.5px; font-size:0.7rem;">Failed Verification</div>
-                    <div class="h4 mb-0 mt-1" id="healthCountVerifyFailed">—</div>
-                </div>
-            </button>
-        </div>
+    <div class="list-filters" id="healthSummary" role="group" aria-label="Filter flagged files">
+        <button type="button" class="health-filter-card" data-health-filter="all" aria-pressed="true">All issues <span id="healthCountAll">—</span></button>
+        <button type="button" class="health-filter-card" data-health-filter="no-audio" aria-pressed="false">No audio <span id="healthCountNoAudio">—</span></button>
+        <button type="button" class="health-filter-card" data-health-filter="no-video" aria-pressed="false">No video <span id="healthCountNoVideo">—</span></button>
+        <button type="button" class="health-filter-card" data-health-filter="no-duration" aria-pressed="false">No duration <span id="healthCountNoDuration">—</span></button>
+        <button type="button" class="health-filter-card" data-health-filter="failed" aria-pressed="false">Failed encodes <span id="healthCountFailed">—</span></button>
+        <button type="button" class="health-filter-card" data-health-filter="verify-failed" aria-pressed="false">Failed verification <span id="healthCountVerifyFailed">—</span></button>
     </div>
 
     <div class="card">
@@ -98,8 +56,8 @@
            (or their count labels changing) never shifts the search box. *@
         <div class="card-header d-flex align-items-center flex-wrap gap-2">
             <h6 class="mb-0"><i class="fas fa-stethoscope me-2"></i>Flagged Files <small class="text-muted ms-1" id="healthShownCount"></small></h6>
-            <small class="text-muted" id="healthVerifyCoverage" title="Rolling deep-verification coverage — enable in Settings → System → Rolling Verification"></small>
-            <input type="text" class="form-control form-control-sm" id="healthFilterText" placeholder="Search by name or path..." style="max-width: 280px;">
+            <small class="text-muted" id="healthVerifyCoverage" title="Rolling deep-verification coverage — enable in Settings → System → Advanced → Rolling Verification"></small>
+            <input type="text" class="form-control form-control-sm" id="healthFilterText" aria-label="Search flagged files" placeholder="Search by name or path..." style="max-width: 280px;">
             <div class="d-flex align-items-center gap-2 ms-auto">
                 <button type="button" class="btn btn-sm btn-outline-warning" id="healthResetVerifyBtn" style="display:none;" title="Clear the failed-verification flag on all deep-verify failures (no deletion) so rolling verification re-checks them — use for stale or false failures">
                     <i class="fas fa-rotate-left me-1"></i>Reset Verify Failures

@@ -1,80 +1,90 @@
 @inject Snacks.Services.ClusterService ClusterService
+@{
+    var login = ViewData["Page"] as string == "login";
+}
 <!DOCTYPE html>
 <html lang="en" data-bs-theme="dark">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Snacks - Automated Media Library Transcoder</title>
+    <title>@ViewData["Title"] · snacks</title>
     <link rel="icon" type="image/x-icon" href="~/favicon.ico">
     <link href="~/lib/bootstrap.min.css" rel="stylesheet">
     <link href="~/lib/fontawesome.min.css" rel="stylesheet">
     <link href="~/css/site.css" rel="stylesheet" />
+    <link href="~/css/control-panel.css" rel="stylesheet" />
+    <link href="~/css/settings.css" rel="stylesheet" />
 </head>
-<body class="d-flex flex-column">
-    <nav class="navbar navbar-expand-sm navbar-dark border-bottom fixed-top">
-        <div class="container">
-            <a href="https://snacksvideo.com" target="_blank" class="navbar-brand d-flex align-items-center text-decoration-none">
-                <img src="~/images/snacks.ico" alt="Snacks" style="height: 24px; width: 24px;" class="me-2">
-                <span class="fw-bold">Snacks</span>
-            </a>
-            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target=".navbar-collapse">
-                <span class="navbar-toggler-icon"></span>
-            </button>
-            <div class="navbar-collapse collapse">
-                <ul class="navbar-nav ms-auto align-items-sm-center">
-                    <li class="nav-item d-flex align-items-center py-2 py-sm-0">
-                        <a class="btn btn-outline-secondary btn-sm me-2" href="/" data-spa-link title="Queue"><i class="fas fa-list-ul"></i><span class="d-none d-md-inline ms-1">Queue</span></a>
-                        <a class="btn btn-outline-secondary btn-sm me-2" href="/dashboard" data-spa-link title="Dashboard"><i class="fas fa-chart-line"></i><span class="d-none d-md-inline ms-1">Dashboard</span></a>
-                        @* Library Health tracks the master's catalog; a worker only has its own
-                           (near-empty) DB, so the page would be misleading there. Hide it on workers. *@
+<body class="@(login ? "login-page" : "control-panel")">
+    @if (!login)
+    {
+        <a class="visually-hidden-focusable skip-link" href="#page-content">Skip to content</a>
+        @await Html.PartialAsync("_PanelIcons")
+        <header class="app-bar">
+            <div class="app-width">
+                <div class="server-identity">
+                    <a class="app-brand" href="https://snacksvideo.com" target="_blank" rel="noopener" aria-label="snacks website">
+                        <img src="~/images/snacks-mark.png" alt="" width="34" height="34"><span>snacks</span>
+                    </a>
+                    <span id="connectionStatus" role="status">
+                        <i aria-hidden="true" class="text-warning" id="connectionDot"></i>
+                        <span id="connectionText">Connecting…</span>
+                        <span id="serverName"></span>
+                    </span>
+                </div>
+                <nav id="appNav" aria-label="Main">
+                    <div class="nav-pages">
+                        <a href="/" data-spa-link><svg class="panel-icon" aria-hidden="true"><use href="#sn-queue"/></svg>Queue</a>
+                        <a href="/dashboard" data-spa-link><svg class="panel-icon" aria-hidden="true"><use href="#sn-activity"/></svg>Dashboard</a>
                         @if (!ClusterService.IsNodeMode)
                         {
-                            <a class="btn btn-outline-secondary btn-sm me-2" href="/library-health" data-spa-link title="Library Health"><i class="fas fa-heart-pulse"></i><span class="d-none d-md-inline ms-1">Health</span></a>
-                            @* Optional media server menu; hidden until it is enabled. Workers never run it. *@
                             @await Html.PartialAsync("~/Views/MediaServer/_MediaServerNav.cshtml")
+                            <a href="/library-health" data-spa-link data-role-visible="master standalone" title="Library health"><svg class="panel-icon" aria-hidden="true"><use href="#sn-health"/></svg>Health</a>
                         }
-                        <a class="btn btn-outline-secondary btn-sm me-2" href="/cluster-logs" data-spa-link title="Cluster Logs"><i class="fas fa-file-lines"></i><span class="d-none d-md-inline ms-1">Logs</span></a>
-                        <button class="btn btn-outline-secondary btn-sm me-2" id="pauseResumeBtn" title="Pause/Resume Queue"><i class="fas fa-pause" id="pauseResumeIcon"></i></button>
-                        <button class="btn btn-outline-secondary btn-sm me-2" id="openSettingsBtn"><i class="fas fa-cog"></i></button>
-                        <button class="btn btn-primary btn-sm" id="openLibraryBtn"><i class="fas fa-folder-plus me-1"></i><span class="d-none d-sm-inline">Browse Library</span><span class="d-sm-none">Library</span></button>
-                    </li>
-                    <li class="nav-item d-flex align-items-center py-1 py-sm-0 ms-sm-3">
-                        <span class="nav-link d-flex align-items-center py-0" id="connectionStatus">
-                            <i class="fas fa-circle text-warning me-1" id="connectionDot" style="font-size: 0.5rem;"></i>
-                            <small id="connectionText"></small>
-                        </span>
-                    </li>
-                </ul>
+                        <a href="/cluster-logs" data-spa-link title="Cluster logs"><svg class="panel-icon" aria-hidden="true"><use href="#sn-logs"/></svg>Logs</a>
+                    </div>
+                </nav>
+                <div class="bar-tools">
+                    <button type="button" id="pauseResumeBtn" title="Pause queue" aria-label="Pause queue">
+                        <svg class="panel-icon pause-symbol" aria-hidden="true"><use href="#sn-pause"/></svg><svg class="panel-icon resume-symbol" aria-hidden="true"><use href="#sn-play"/></svg>
+                    </button>
+                    <div class="bar-settings">
+                        <button type="button" id="openSettingsBtn" title="Settings" aria-label="Settings" aria-haspopup="dialog">
+                            <svg class="panel-icon" aria-hidden="true"><use href="#sn-settings"/></svg><span>Settings</span>
+                        </button>
+                        <button type="button" id="findSettingsBtn" aria-keyshortcuts="Control+k Meta+k" title="Search settings" aria-label="Search settings">
+                            <kbd></kbd>
+                        </button>
+                    </div>
+                    <button type="button" id="openLibraryBtn" title="Browse Library" aria-label="Browse Library" aria-haspopup="dialog">
+                        <svg class="panel-icon" aria-hidden="true"><use href="#sn-folder"/></svg><span><span>Browse </span>Library</span>
+                    </button>
+                </div>
             </div>
-        </div>
-    </nav>
+        </header>
+    }
+    else
+    {
+        <a class="login-brand" href="https://snacksvideo.com" target="_blank" rel="noopener"><img src="~/images/snacks-mark.png" alt="" width="36" height="36">snacks</a>
+    }
 
-    <main class="container main-content">
-        @* "Snacks vX.Y.Z is available" (js/core/update-notice.js). Outside page-content so it survives SPA navigation. *@
+    <main class="app-width main-content">
         <div id="updateNotice" class="update-notice" role="status" hidden></div>
-        @*
-            Page-specific content. The SPA shell in main.js swaps this element's
-            innerHTML on navigation, leaving the navbar, modals, and SignalR
-            connection alive across pages.
-        *@
-        <div id="page-content" data-page="@(ViewData["Page"] as string ?? "")">
+        @* Only the page body changes during SPA navigation. *@
+        <div id="page-content" tabindex="-1" data-page="@(ViewData["Page"] as string ?? "")">
             @RenderBody()
         </div>
     </main>
 
-    <footer class="footer mt-auto py-3 border-top">
-        <div class="container text-center">
-            <span class="text-muted">
-                <img src="~/images/snacks.ico" alt="Snacks" style="height: 18px; width: 18px;" class="me-2">
-                <a href="https://snacksvideo.com" target="_blank" class="text-muted text-decoration-none"><strong>Snacks</strong></a> - &copy; @DateTime.Now.Year
-                <a href="https://derekshreds.dev" target="_blank" class="text-muted text-decoration-none">Derek Morris</a> -
-                <a href="/docs/index.html" class="text-muted text-decoration-none">View Documentation</a>
-            </span>
-        </div>
+    <footer class="app-footer">
+        <a href="https://snacksvideo.com" target="_blank" rel="noopener"><strong>snacks</strong> v@(AppVersion.Current)</a>
+        <a href="https://derekshreds.dev" target="_blank" rel="noopener">&copy; @DateTime.Now.Year Derek Morris</a>
+        <a href="/docs/index.html">Documentation</a>
     </footer>
-
-    @await Html.PartialAsync("_AppModals")
-
+    @if (!login)
+    {
+        @await Html.PartialAsync("_AppModals")
+    }
     <script src="~/lib/bootstrap.bundle.min.js"></script>
     <script src="~/lib/signalr.min.js"></script>
     <script src="~/js/site.js"></script>

@@ -217,7 +217,7 @@ function renderRun() {
         }
         const c = r.counts;
         const watched = `${fmtNumber(c.newlyWatched)} newly watched<br><small class="text-muted">${fmtNumber(c.watched)} watched there · ${fmtNumber(c.alreadyWatched)} already watched${c.keptUnwatched ? ` · ${fmtNumber(c.keptUnwatched)} kept un-watched` : ''}${c.keptInProgress ? ` · ${fmtNumber(c.keptInProgress)} kept in progress` : ''}</small>`;
-        const resume = `${fmtNumber(c.resumeImported)} resume points<br><small class="text-muted">${fmtNumber(c.inProgress)} in progress there${c.resumeSkipped ? ` · ${fmtNumber(c.resumeSkipped)} left out (Snacks has its own state)` : ''}</small>`;
+        const resume = `${fmtNumber(c.resumeImported)} resume points<br><small class="text-muted">${fmtNumber(c.inProgress)} in progress there${c.resumeSkipped ? ` · ${fmtNumber(c.resumeSkipped)} left out (snacks has its own state)` : ''}</small>`;
         const missed = `${fmtNumber(c.unmatched)} unmatched${c.notVisible ? `<br><small class="text-muted">${fmtNumber(c.notVisible)} not allowed for this profile</small>` : ''}`;
         const list = (r.unmatched ?? []).length === 0 ? '' : `
             <details class="mt-1"><summary class="small text-muted">Unmatched titles</summary>
@@ -261,7 +261,7 @@ async function start(write) {
         const creating = users.filter(u => u.create).length;
         const ok = await showConfirmModal('Import watch history',
             `<p class="mb-2">Import ${users.length === 1 ? 'one account' : `${users.length} accounts`} from ${escapeHtml(source.name)}${creating ? `, creating ${creating === 1 ? 'one new profile' : `${creating} new profiles`}` : ''}?</p>
-             <p class="mb-0 small text-muted">There is no undo: titles marked watched stay watched (each can still be un-watched in a player). Nothing already watched in Snacks is un-marked.</p>`,
+             <p class="mb-0 small text-muted">There is no undo: titles marked watched stay watched (each can still be un-watched in a player). Nothing already watched in snacks is un-marked.</p>`,
             'Import');
         if (!ok) return;
     }
@@ -355,6 +355,11 @@ function onTabClick(e) {
 function openConnections() {
     document.getElementById('openSettingsBtn')?.click();
     document.querySelector('[data-bs-target="#integrationsTab"]')?.click();
+    const servers = document.getElementById('plexEnabled')?.closest('details');
+    if (servers) {
+        servers.open = true;
+        servers.scrollIntoView({ block: 'start' });
+    }
 }
 
 

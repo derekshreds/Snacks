@@ -251,7 +251,7 @@ export class ClusterSettingsForm {
             if (serverWasCluster !== isCluster) {
                 const confirmed = await showConfirmModal(
                     'Restart Required',
-                    '<p>Snacks needs to restart to apply network binding changes.</p><p>Any active encoding will be stopped and re-queued after restart.</p>',
+                    '<p>snacks needs to restart to apply network binding changes.</p><p>Any active encoding will be stopped and re-queued after restart.</p>',
                     'Restart Now',
                 );
                 if (confirmed) await appApi.restart();

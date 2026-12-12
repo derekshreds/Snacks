@@ -7,22 +7,34 @@
     --bg-surface: #1a1a1e;
     --bg-surface-hover: #252529;
     --bg-elevated: #202024;
-    --bg-input: #18181c;
+    --bg-input: #17171b;
 
     /* Text */
-    --text-primary: #e4e4e7;
-    --text-secondary: #8b8b94;
-    --text-muted: #5c5c66;
+    --text-primary: #f0f0f5;
+    --text-secondary: #aaaab6;
+    --text-muted: #92929f;
 
     /* Borders */
-    --border-color: #2a2a2e;
-    --border-color-light: #353539;
+    --border-color: #2a2a32;
+    --border-color-light: #393940;
 
     /* Brand / accent */
     --primary: #8b5cf6;
     --primary-hover: #7c3aed;
     --primary-glow: rgba(139, 92, 246, 0.15);
-    --primary-color: #8b5cf6;
+    --accent-text: #b89cff;
+    --selected-bg: #32274c;
+    --positive: #41dca0;
+    --caution: #ffbe52;
+    --critical: #ff747c;
+    --transfer: #56cdfd;
+    --hairline: rgb(255 255 255 / 8%);
+    --panel-radius: .85rem;
+    --bs-body-font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --bs-font-monospace: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+    --bs-border-color: var(--border-color);
+    --bs-link-color-rgb: 184, 156, 255;
+    --primary-color: var(--primary);
 
     /* Status colors */
     --success: #10b981;
@@ -79,17 +91,6 @@ body {
     color: var(--text-primary);
 }
 
-.main-content {
-    margin-top: 64px;
-    margin-bottom: 60px;
-}
-
-@media (min-width: 768px) {
-    .main-content {
-        margin-top: 76px;
-    }
-}
-
 /* ===========================
    Typography
    =========================== */
@@ -102,42 +103,8 @@ h1, h2, h3, h4, h5, h6 {
     color: var(--text-secondary) !important;
 }
 
-/* ===========================
-   Navbar
-   =========================== */
-.navbar {
-    background-color: var(--bg-surface);
-    border-bottom: 1px solid var(--border-color) !important;
-    box-shadow: 0 1px 8px rgba(0, 0, 0, 0.4);
-}
-
-.navbar-brand {
-    font-weight: 700;
-    color: var(--text-primary);
-}
-
-.navbar-brand:hover {
-    color: var(--primary);
-}
-
-/* ===========================
-   Footer
-   =========================== */
-footer {
-    background-color: var(--bg-surface);
-    border-top: 1px solid var(--border-color) !important;
-    margin-top: auto;
-    padding: 1rem 0;
-}
-
-footer a.text-muted {
-    transition: color 0.3s ease, text-shadow 0.3s ease;
-}
-
-footer a.text-muted:hover {
-    color: var(--primary) !important;
-    text-shadow: 0 0 8px var(--primary-glow);
-}
+.text-success { color: #34d399 !important; }
+.text-danger { color: #ff7272 !important; }
 
 .luna-service-link,
 .luna-service-link:visited {
@@ -163,20 +130,15 @@ footer a.text-muted:hover {
    Cards
    =========================== */
 .card {
-    border: 1px solid var(--border-color);
-    border-radius: var(--border-radius);
-    box-shadow: var(--shadow-sm);
+    border: 1px solid var(--hairline);
+    border-radius: var(--panel-radius);
+    box-shadow: none;
     background: var(--bg-surface);
-    transition: box-shadow 0.2s ease, transform 0.2s ease;
     overflow: hidden;
 }
 
-.card:hover {
-    box-shadow: 0 0 15px rgba(139, 92, 246, 0.08);
-}
-
 .card-header {
-    background-color: var(--bg-elevated);
+    background-color: #ffffff03;
     border-bottom: 1px solid var(--border-color);
     font-weight: 600;
     padding: 0.75rem 1rem;
@@ -194,45 +156,21 @@ footer a.text-muted:hover {
 }
 
 /* ===========================
-   Stats Cards
-   =========================== */
-.stats-card {
-    text-align: center;
-    padding: 1.5rem;
-}
-
-.stats-card i {
-    font-size: 2rem;
-    margin-bottom: 0.5rem;
-}
-
-.stats-card h3 {
-    font-size: 1.75rem;
-    margin: 0.5rem 0 0.25rem 0;
-}
-
-.stats-card p {
-    margin: 0;
-    color: var(--text-secondary);
-    font-size: 0.875rem;
-}
-
-/* ===========================
    Buttons
    =========================== */
 .btn {
     border-radius: var(--border-radius);
     font-weight: 500;
-    transition: all 0.2s ease;
+    transition: background-color .15s, color .15s, border-color .15s;
 }
 
-.btn:hover {
-    transform: translateY(-1px);
-    box-shadow: var(--shadow);
-}
-
-.btn:active {
-    transform: translateY(0);
+.btn-outline-secondary {
+    --bs-btn-color: #b9b9c3;
+    --bs-btn-border-color: var(--border-color-light);
+    --bs-btn-bg: #ffffff05;
+    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-bg: #333339;
+    --bs-btn-hover-border-color: #62626d;
 }
 
 .btn-icon {
@@ -271,7 +209,7 @@ footer a.text-muted:hover {
 .btn-outline-primary:focus,
 .btn-outline-primary.show,
 .btn-check:checked + .btn-outline-primary {
-    color: var(--primary) !important;
+    color: var(--accent-text) !important;
     border-color: var(--primary) !important;
 }
 
@@ -287,7 +225,7 @@ footer a.text-muted:hover {
 .btn-outline-info:hover,
 .btn-outline-info:active,
 .btn-outline-info:focus {
-    color: var(--primary) !important;
+    color: var(--accent-text) !important;
     border-color: var(--primary) !important;
 }
 
@@ -373,94 +311,6 @@ footer a.text-muted:hover {
 /* Large progress bar variant (for work items) */
 .progress.progress-lg {
     height: 1.5rem;
-}
-
-/* ===========================
-   Work Items
-   =========================== */
-.work-item {
-    border-left: 4px solid transparent;
-    /* Targeted to the two properties the hover state actually animates.
-     * `transition: all` made every SignalR-driven attribute change (class
-     * flips, style updates from updateWorkItemDom) trigger transitions
-     * over every computed-style delta the browser found. */
-    transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1),
-                box-shadow 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-    margin-bottom: 1rem;
-    padding: 1.25rem;
-    background: var(--bg-surface);
-    border-radius: var(--border-radius);
-    box-shadow: var(--shadow-sm);
-    position: relative;
-    overflow: hidden;
-    /* Skip layout/paint/animation work for rows scrolled out of the
-     * viewport. Onscreen rows render exactly as before; offscreen rows
-     * cost nothing until they scroll into view. The intrinsic size keeps
-     * scrollbar height stable and prevents reflow as rows enter/exit. */
-    content-visibility: auto;
-    contain-intrinsic-size: 0 8rem;
-}
-
-.work-item::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 4px;
-    height: 100%;
-    background: linear-gradient(180deg, currentColor, transparent);
-    opacity: 0.6;
-}
-
-.work-item:hover {
-    box-shadow: var(--shadow-md);
-    transform: translateX(4px);
-}
-
-.work-item.pending {
-    border-left-color: var(--warning-color);
-    background: linear-gradient(135deg, rgba(245, 158, 11, 0.08) 0%, var(--bg-surface) 50%);
-}
-
-.work-item.pending::before {
-    color: var(--warning-color);
-}
-
-.work-item.processing {
-    border-left-color: var(--info-color);
-    background: linear-gradient(135deg, rgba(139, 92, 246, 0.08) 0%, var(--bg-surface) 50%);
-}
-
-.work-item.processing::before {
-    color: var(--info-color);
-}
-
-.work-item.completed {
-    border-left-color: var(--success-color);
-    background: linear-gradient(135deg, rgba(16, 185, 129, 0.08) 0%, var(--bg-surface) 50%);
-}
-
-.work-item.completed::before {
-    color: var(--success-color);
-}
-
-.work-item.failed {
-    border-left-color: var(--danger-color);
-    background: linear-gradient(135deg, rgba(239, 68, 68, 0.08) 0%, var(--bg-surface) 50%);
-}
-
-.work-item.failed::before {
-    color: var(--danger-color);
-}
-
-.work-item.cancelled {
-    border-left-color: var(--gray-500);
-    background: linear-gradient(135deg, rgba(107, 114, 128, 0.08) 0%, var(--bg-surface) 50%);
-    opacity: 0.8;
-}
-
-.work-item.cancelled::before {
-    color: var(--gray-500);
 }
 
 /* ===========================
@@ -564,20 +414,6 @@ footer a.text-muted:hover {
 }
 
 /* ===========================
-   Queue Filter Tabs
-   =========================== */
-.queue-filter-btn.active {
-    background-color: var(--accent-primary) !important;
-    border-color: var(--accent-primary) !important;
-    color: #fff !important;
-}
-
-.queue-filter-btn .badge {
-    font-size: 0.7rem;
-    vertical-align: middle;
-}
-
-/* ===========================
    File and Duration Info
    =========================== */
 .file-size, .duration {
@@ -596,8 +432,8 @@ footer a.text-muted:hover {
 .form-control,
 .form-select {
     background-color: var(--bg-input);
-    border: 1px solid var(--border-color);
-    border-radius: var(--border-radius);
+    border: 1px solid var(--border-color-light);
+    border-radius: 0.5rem;
     color: var(--text-primary);
     transition: border-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
 }
@@ -617,7 +453,7 @@ footer a.text-muted:hover {
 }
 
 .form-text {
-    color: var(--text-muted);
+    color: var(--text-secondary);
 }
 
 .form-check-input {
@@ -648,7 +484,7 @@ footer a.text-muted:hover {
     padding-left: 0;
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
+    align-items: baseline;
     column-gap: 0.5rem;
     row-gap: 0.25rem;
 }
@@ -660,6 +496,7 @@ footer a.text-muted:hover {
 }
 
 .encoder-panel .form-check .form-check-label {
+    flex: 1;
     margin-bottom: 0;
 }
 
@@ -707,8 +544,8 @@ footer a.text-muted:hover {
 }
 
 .list-group-item.active {
-    background-color: var(--primary);
-    border-color: var(--primary);
+    background-color: #7438ed;
+    border-color: #ad77ff;
 }
 
 .file-item,
@@ -802,39 +639,13 @@ footer a.text-muted:hover {
 /* Improved form elements */
 .form-control,
 .form-select {
-    transition: all 0.2s ease;
+    transition: border-color .15s, box-shadow .15s;
 }
 
 .form-control:focus,
 .form-select:focus {
     border-color: var(--primary);
     box-shadow: 0 0 0 0.25rem var(--primary-glow);
-    transform: translateY(-1px);
-}
-
-/* Enhanced button hover effects */
-.btn {
-    transition: all 0.2s ease;
-}
-
-.btn:hover {
-    transform: translateY(-2px);
-    box-shadow: var(--shadow-md);
-}
-
-.btn:active {
-    transform: translateY(0);
-}
-
-/* Enhanced encoder panel hover */
-.encoder-panel {
-    transition: all 0.3s ease;
-    border: 1px solid var(--border-color) !important;
-}
-
-.encoder-panel:hover {
-    border-color: var(--primary);
-    box-shadow: 0 0 0 0.2rem var(--primary-glow);
 }
 
 /* ===========================
@@ -913,12 +724,18 @@ footer a.text-muted:hover {
 /* ===========================
    Toast Notifications
    =========================== */
-.toast-container {
+/* Keep the navigation and library actions reachable as messages arrive. */
+#toast-container {
     position: fixed;
-    top: 1rem;
-    right: 1rem;
-    z-index: 1090;
+    z-index: 9999;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: max(1rem, env(safe-area-inset-bottom));
+    width: min(25rem, calc(100% - 2rem));
 }
+#toast-container .toast { width: 100%; overflow-wrap: anywhere; }
+#toast-container .toast-body { min-width: 0; }
+body:has(.snacks-modal-backdrop.open) #toast-container { bottom: calc(5rem + env(safe-area-inset-bottom)); }
 
 .toast {
     border: none;
@@ -933,17 +750,13 @@ footer a.text-muted:hover {
     background-color: var(--primary) !important;
 }
 
-.bg-info {
-    background-color: var(--primary) !important;
-}
+.bg-info { background-color: var(--info) !important; }
 
 .text-primary {
-    color: var(--primary) !important;
+    color: var(--accent-text) !important;
 }
 
-.text-info {
-    color: var(--primary) !important;
-}
+.text-info { color: var(--accent-text) !important; }
 
 .border-info {
     border-color: var(--primary) !important;
@@ -1072,35 +885,6 @@ footer a.text-muted:hover {
    Responsive Adjustments
    =========================== */
 /* ===========================
-   Mobile Stats Strip
-   =========================== */
-.stats-strip {
-    display: flex;
-    justify-content: space-around;
-    align-items: center;
-    background: var(--bg-surface);
-    border: 1px solid var(--border-color);
-    border-radius: var(--border-radius);
-    padding: 0.5rem 0;
-}
-
-.stats-strip-item {
-    display: flex;
-    align-items: center;
-    gap: 0.35rem;
-}
-
-.stats-strip-item i {
-    font-size: 0.85rem;
-}
-
-.stats-strip-item span {
-    font-size: 1.1rem;
-    font-weight: 700;
-    color: var(--text-primary);
-}
-
-/* ===========================
    Tablet (768px - 1199px)
    =========================== */
 @media (max-width: 1199px) {
@@ -1127,10 +911,6 @@ footer a.text-muted:hover {
     .encoder-panel .mb-3 {
         margin-bottom: 0.5rem !important;
     }
-
-    .encoder-panel .form-text {
-        font-size: 0.75rem;
-    }
 }
 
 /* Library browser: compact directory action items */
@@ -1152,52 +932,9 @@ footer a.text-muted:hover {
         margin-top: 0.5rem;
     }
 
-    /* Settings: stack to single column below lg */
-    #settingsModal .col-md-6 {
-        width: 100%;
-    }
 }
 
 @media (max-width: 768px) {
-    /* Compact header */
-    .display-6 {
-        font-size: 1.1rem;
-    }
-
-    /* Compact cards */
-    .card-header {
-        padding: 0.4rem 0.6rem;
-    }
-
-    .card-header h5 {
-        font-size: 0.85rem;
-    }
-
-    .card-body {
-        padding: 0.5rem;
-    }
-
-    /* Compact work items */
-    .work-item {
-        padding: 0.6rem;
-        margin-bottom: 0.4rem;
-    }
-
-    .work-item strong {
-        font-size: 0.8rem;
-        word-break: break-word;
-        white-space: normal;
-    }
-
-    .work-item small {
-        font-size: 0.7rem;
-    }
-
-    .status-badge {
-        font-size: 0.55rem;
-        padding: 0.15rem 0.4rem;
-    }
-
     /* Progress bar */
     .progress {
         height: 18px;
@@ -1303,8 +1040,9 @@ footer a.text-muted:hover {
     position: fixed;
     top: 0;
     left: 0;
-    width: 100vw;
+    width: 100%;
     height: 100vh;
+    height: 100dvh;
     z-index: var(--snacks-modal-z, 9000);
     background: rgba(0, 0, 0, 0.55);
     overflow: auto;
@@ -1320,7 +1058,7 @@ footer a.text-muted:hover {
     justify-content: center;
     align-items: center;
     min-height: 100%;
-    padding: 1.75rem;
+    padding: min(2.5dvh, 1.75rem);
 }
 
 .snacks-modal-dialog {
@@ -1328,10 +1066,11 @@ footer a.text-muted:hover {
     width: 100%;
     max-width: 900px;
     max-height: 85vh;
+    max-height: 90dvh;
     background: var(--bg-surface, #1a1a1e);
     color: var(--text-primary, #e4e4e7);
     border: 1px solid var(--border-color, #2a2a2e);
-    border-radius: 0.5rem;
+    border-radius: var(--border-radius);
     box-shadow: 0 0.5rem 2rem rgba(0, 0, 0, 0.6);
     display: flex;
     flex-direction: column;
@@ -1396,62 +1135,6 @@ footer a.text-muted:hover {
 
 
 /* ===========================
-   Settings: Horizontal Swipeable Tabs
-   =========================== */
-.settings-tabs-wrapper {
-    position: relative;
-    display: flex;
-    align-items: stretch;
-}
-
-.settings-tabs-wrapper .settings-tabs {
-    flex: 1 1 auto;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scroll-behavior: smooth;
-    scrollbar-width: none;
-    -ms-overflow-style: none;
-    -webkit-overflow-scrolling: touch;
-    border-bottom: 1px solid var(--border-color);
-    margin: 0;
-    padding: 0;
-    scroll-snap-type: x proximity;
-}
-.settings-tabs-wrapper .settings-tabs::-webkit-scrollbar { display: none; }
-
-.settings-tabs-wrapper .settings-tabs .nav-item {
-    flex: 0 0 auto;
-    scroll-snap-align: start;
-}
-.settings-tabs-wrapper .settings-tabs .nav-link {
-    white-space: nowrap;
-    border: 1px solid transparent;
-    border-bottom: none;
-    transition: color 0.15s ease, background 0.15s ease;
-}
-
-.settings-tab-arrow {
-    flex: 0 0 auto;
-    display: none;
-    align-items: center;
-    justify-content: center;
-    width: 34px;
-    background: linear-gradient(90deg, var(--bg-surface, #fff), transparent);
-    border: none;
-    color: var(--text-secondary);
-    cursor: pointer;
-    padding: 0 0.25rem;
-    z-index: 2;
-    transition: opacity 0.2s ease, color 0.15s ease;
-}
-.settings-tab-arrow:hover { color: var(--primary); }
-.settings-tab-arrow.visible { display: inline-flex; }
-.settings-tab-arrow.disabled { opacity: 0.25; pointer-events: none; }
-.settings-tab-arrow-right {
-    background: linear-gradient(270deg, var(--bg-surface, #fff), transparent);
-}
-
-/* ===========================
    Chip input (language / pattern lists)
    =========================== */
 .chip-input {
@@ -1473,13 +1156,15 @@ footer a.text-muted:hover {
     align-items: center;
     gap: 0.35rem;
     padding: 0.15rem 0.55rem;
-    background: rgba(13, 110, 253, 0.12);
-    color: var(--primary, #0d6efd);
+    background: var(--primary-glow);
+    color: var(--accent-text);
     border-radius: 999px;
     font-size: 0.85rem;
     font-weight: 500;
 }
 .chip-input .chip .chip-remove {
+    min-width: 22px;
+    min-height: 22px;
     background: none;
     border: none;
     color: inherit;
@@ -1608,40 +1293,12 @@ footer a.text-muted:hover {
 .notification-dest-row .badge { flex: 0 0 auto; }
 .notification-dest-row .dest-url { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.85rem; }
 
-@media (max-width: 768px) {
-    .settings-tab-arrow { width: 28px; }
-    .settings-tabs-wrapper .settings-tabs .nav-link {
-        padding: 0.5rem 0.75rem;
-        font-size: 0.9rem;
-    }
-}
-
 /* ===========================
    Cluster Card Hardware Chips
    =========================== */
 .cluster-card .cluster-card-body {
     position: relative;
     overflow: hidden;
-}
-
-/* Top-right chip stack — chips don't push card content down because they're
-   absolutely positioned. The title row reserves space via padding-right so
-   hostnames truncate cleanly instead of running under the chips. */
-.cluster-card-chips {
-    position: absolute;
-    top: 0.45rem;
-    right: 0.45rem;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    align-items: flex-end;
-    z-index: 1;
-    pointer-events: none;
-    max-width: 55%;
-}
-
-.cluster-card-title {
-    padding-right: 4.5rem;       /* Room for the chip stack */
 }
 
 .device-chip-mini {
@@ -1699,45 +1356,85 @@ footer a.text-muted:hover {
     color: white;
 }
 
-/* Hero stat cards — gradient corner washes match the work-item palette. */
-.hero-card { position: relative; overflow: hidden; }
-.hero-card .card-body { padding: 1.25rem 1.25rem 1rem; }
-.hero-saved  { background: linear-gradient(135deg, rgba(139, 92, 246, 0.15) 0%, var(--bg-surface) 60%); border-left: 3px solid var(--primary); }
-.hero-files  { background: linear-gradient(135deg, rgba(14, 165, 233, 0.13) 0%, var(--bg-surface) 60%); border-left: 3px solid #0ea5e9; }
-.hero-hours  { background: linear-gradient(135deg, rgba(245, 158, 11, 0.13) 0%, var(--bg-surface) 60%); border-left: 3px solid var(--warning); }
-.hero-ratio  { background: linear-gradient(135deg, rgba(16, 185, 129, 0.13) 0%, var(--bg-surface) 60%); border-left: 3px solid var(--success); }
-
+/* Lifetime totals with full-width trends for the selected period. */
+.dashboard-hero {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1rem;
+    margin-bottom: 1rem;
+}
+.hero-saved { --metric: var(--primary); --figure: #c4b5fd; }
+.hero-files { --metric: #0ea5e9; --figure: #7dd3fc; }
+.hero-hours { --metric: var(--warning); --figure: #fcd34d; }
+.hero-ratio { --metric: var(--success); --figure: #6ee7b7; }
+.hero-card {
+    min-width: 0;
+    padding: 1.06rem 1.2rem .94rem;
+    border-left: 3px solid var(--metric);
+    background: linear-gradient(125deg, color-mix(in srgb, var(--metric) 12%, var(--bg-surface)), var(--bg-surface) 60%);
+    transition: transform .2s var(--settle), box-shadow .2s var(--settle);
+    container-type: inline-size;
+}
+@media (hover: hover) {
+    .hero-card:hover {
+        transform: translateY(-3px);
+        box-shadow: 0 6px 18px #0003, 0 0 0 1px color-mix(in srgb, var(--metric) 28%, transparent);
+    }
+}
 .hero-label {
-    font-size: 0.78rem;
-    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: .52rem;
+    font-size: .75rem;
+    font-weight: 650;
+    line-height: 1.25;
+    letter-spacing: .055em;
     text-transform: uppercase;
-    letter-spacing: 0.04em;
     color: var(--text-secondary);
 }
-.hero-icon { color: var(--text-muted); font-size: 1rem; opacity: 0.7; }
+.hero-label i { color: var(--figure); font-size: 1.02rem; }
 .hero-value {
-    font-size: 2.25rem;
+    margin: .6rem 0 .14rem;
+    --number-size: clamp(1.55rem, 15cqi, 2.25rem);
+    /* Fit long localized counts to the width of their own card. */
+    font-size: min(var(--number-size), 155cqi / var(--digits, 1));
     font-weight: 700;
-    line-height: 1.1;
-    color: var(--text-primary);
-    margin: 0.25rem 0;
+    line-height: 1.12;
+    color: var(--figure);
+    letter-spacing: -.035em;
     font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
 }
-.hero-saved .hero-value { color: #c4b5fd; }
-.hero-files .hero-value { color: #7dd3fc; }
-.hero-hours .hero-value { color: #fcd34d; }
-.hero-ratio .hero-value { color: #6ee7b7; }
 .hero-subtext {
-    font-size: 0.78rem;
-    color: var(--text-muted);
-    min-height: 1.1em;
-    margin-bottom: 0.5rem;
+    font-size: .8125rem;
+    color: var(--text-secondary);
+    line-height: 1.35;
+    overflow-wrap: anywhere;
 }
 .hero-spark {
-    width: 100%;
-    height: 32px;
     display: block;
-    opacity: 0.95;
+    margin-top: auto;
+    padding-top: .6rem;
+    width: 100%;
+    height: 2.82rem;
+}
+@container (max-width: 180px) {
+    .hero-label { gap: .36rem; font-size: .79rem; text-transform: none; letter-spacing: normal; }
+    .hero-label i { font-size: .86rem; }
+    .hero-subtext { font-size: .78rem; }
+}
+@container (max-width: 125px) {
+    .hero-label { gap: .3rem; font-size: .75rem; }
+}
+@media (max-width: 1050px) {
+    .dashboard-hero { gap: .72rem; }
+    .hero-card { padding: .9rem; }
+}
+@media (max-width: 825px) {
+    .dashboard-hero { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    .hero-card { padding: .82rem .88rem .7rem; }
+    .hero-value { margin-top: .42rem; --number-size: clamp(1.55rem, 16cqi, 1.9rem); }
+    .hero-spark { height: 2.35rem; padding-top: .5rem; }
 }
 
 /* Chart card frame */
@@ -1938,7 +1635,6 @@ footer a.text-muted:hover {
 }
 
 @media (max-width: 768px) {
-    .hero-value { font-size: 1.65rem; }
     .savings-chart { height: 220px; }
     .codec-donut { width: 160px; height: 160px; }
     .dash-file { max-width: 220px; }
@@ -2006,26 +1702,6 @@ footer a.text-muted:hover {
 }
 
 .health-filter-card.active {
-    border-color: var(--primary, #8b5cf6);
-    box-shadow: 0 0 0 1px var(--primary, #8b5cf6);
-}
-
-/* ---------------------------------------------------------------------------
-   Quality preset cards (settings → General)
-   --------------------------------------------------------------------------- */
-
-.preset-card {
-    appearance: none;
-    cursor: pointer;
-    transition: border-color 0.15s ease, transform 0.15s ease;
-}
-
-.preset-card:hover {
-    transform: translateY(-1px);
-    border-color: var(--primary, #8b5cf6);
-}
-
-.preset-card.active {
     border-color: var(--primary, #8b5cf6);
     box-shadow: 0 0 0 1px var(--primary, #8b5cf6);
 }
@@ -3090,7 +2766,7 @@ footer a.text-muted:hover {
 .ms-np-facts dt {
     font-weight: normal;
     color: var(--text-secondary);
-    white-space: nowrap;
+    overflow-wrap: anywhere;
 }
 
 .ms-np-facts dd {
@@ -3100,7 +2776,8 @@ footer a.text-muted:hover {
 }
 
 .ms-np-facts-compact {
-    font-size: 0.8rem;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    font-size: 0.86rem;
     row-gap: 0.2rem;
 }
 
@@ -3215,9 +2892,9 @@ footer a.text-muted:hover {
     }
 }
 
-/* Disk per kind: three kinds, three columns. */
+/* Background jobs report the supported asset types. */
 .ms-np-summary.ms-jobs-disk {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
 }
 
 @media (max-width: 992px) {
@@ -3226,10 +2903,13 @@ footer a.text-muted:hover {
     }
 
     .ms-np-summary.ms-jobs-disk {
-        grid-template-columns: minmax(0, 1fr);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
 
+@media (max-width: 520px) {
+    .ms-np-summary.ms-jobs-disk { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 400px) {
     .ms-np-facts:not(.ms-np-facts-compact) {
         grid-template-columns: minmax(0, 1fr);
@@ -3347,10 +3027,4 @@ footer a.text-muted:hover {
 .cluster-version-report code {
     color: #c4b5fd;
     white-space: nowrap;
-}
-
-/* Dropdown menus (the Media Server menu): a pressed or current row in the brand purple, not Bootstrap's blue. */
-.dropdown-menu {
-    --bs-dropdown-link-active-bg: var(--primary);
-    --bs-dropdown-link-active-color: #fff;
 }

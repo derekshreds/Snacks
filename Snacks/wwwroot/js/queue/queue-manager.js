@@ -19,6 +19,7 @@ import {
     getStatusString,
     getWorkItemHtml,
     updateWorkItemDom,
+    toggleWorkFacts,
 } from './work-item-renderer.js';
 
 
@@ -27,7 +28,12 @@ import {
 // ---------------------------------------------------------------------------
 
 /** How many completed/pending items show per page. */
-const PAGE_SIZE = 5;
+const PAGE_SIZE = 25;
+
+// Keep exact numbers in accessible names, hover text and filter results.
+const shortCount = new Intl.NumberFormat(undefined, {
+    notation: 'compact', maximumFractionDigits: 1, maximumSignificantDigits: 3,
+});
 
 /** Minimum delay between "full refresh" requests triggered by item updates. */
 const REFRESH_THROTTLE_MS = 2000;
@@ -49,12 +55,21 @@ export class QueueManager {
 
         /** @type {Map<string, object>} work-item id → latest payload */
         this._workItems      = new Map();
+        // Run the original shimmer and pulse only near the viewport.
+        this._visibleJobs = new IntersectionObserver(entries => {
+            for (const entry of entries) {
+                entry.target.toggleAttribute('data-in-view', entry.isIntersecting);
+                if (!entry.target.isConnected) this._visibleJobs.unobserve(entry.target);
+            }
+        }, {rootMargin: '80px'});
 
         this._page           = 0;
         this._total          = 0;
+        this._counts         = null;
 
         /** Active status filter; null means "show all". */
         this._filter         = null;
+        this._activeQuery    = '';
 
         this._clusterEnabled = false;
 
@@ -70,15 +85,49 @@ export class QueueManager {
     }
 
 
+    // The queue shares Settings' last loaded values. Keep the two captions
+    // across page swaps and avoid extra requests in the queue refresh loop.
+    setPresetSummary(text) {
+        this._presetSummary = text;
+        this._paintSetup();
+    }
+
+    setScanSummary(config) {
+        const count = config.directories?.length ?? 0;
+        const interval = config.intervalMinutes || 60;
+        const schedule = !config.enabled ? 'Off' : interval === 60 ? 'Hourly' : `Every ${interval} min`;
+        const summary = [schedule, `${count} watched folder${count === 1 ? '' : 's'}`];
+        if (config.lastScanTime) {
+            const last = new Date(config.lastScanTime);
+            if (Number.isFinite(last.getTime())) {
+                const at = last.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+                summary.push(`Last scan ${at}`);
+            }
+        }
+        this._scanSummary = summary.join(' · ');
+        this._paintSetup();
+    }
+
+    _paintSetup() {
+        const preset = document.getElementById('queuePreset');
+        const scan = document.getElementById('queueScan');
+        if (preset && this._presetSummary) preset.textContent = this._presetSummary;
+        if (scan && this._scanSummary) scan.textContent = this._scanSummary;
+    }
+
     // ---- Init ----
 
     /**
      * Binds container-level click delegation and pagination/filter handlers.
      * Safe to call once at startup.
      */
-    init() {
+    unmount() { this._visibleJobs.disconnect(); }
 
-        // Delegated action buttons (cancel/log) in both work-item containers.
+    init() {
+        this._paintSetup();
+        this.setClusterMode(this._clusterEnabled);
+
+        // Live updates keep the same delegated handlers in both lists.
         for (const containerId of ['processingContainer', 'workItemsContainer']) {
             document.getElementById(containerId)?.addEventListener('click', (e) => {
                 const btn    = e.target.closest('[data-action]');
@@ -86,6 +135,12 @@ export class QueueManager {
                 const itemId = itemEl?.id?.replace('work-item-', '');
                 if (!btn || !itemId) return;
 
+                if (btn.dataset.action === 'details') {
+                    const item = this._workItems.get(itemId);
+                    if (item) toggleWorkFacts(itemEl, item);
+                    return;
+                }
+                itemEl.querySelector('.work-facts')?.classList.remove('open');
                 if (btn.dataset.action === 'remove') {
                     this._stopCancel.show(itemId);
                 }
@@ -102,9 +157,8 @@ export class QueueManager {
             });
         }
 
-        // First-run onboarding hero buttons (rendered into the empty queue
-        // container — delegated here because the hero comes and goes).
-        document.getElementById('workItemsContainer')?.addEventListener('click', (e) => {
+        // The setup panel and first-run prompts use the existing modal handlers.
+        const openSetup = (e) => {
             const btn = e.target.closest('[data-onboard]');
             if (!btn) return;
             if (btn.dataset.onboard === 'library') {
@@ -116,7 +170,9 @@ export class QueueManager {
                 document.getElementById('openSettingsBtn')?.click();
                 document.querySelector('[data-bs-target="#libraryTab"]')?.click();
             }
-        });
+        };
+        document.querySelector('.encoding-panel')?.addEventListener('click', openSetup);
+        document.getElementById('workItemsContainer')?.addEventListener('click', openSetup);
 
         // Pagination buttons (event-delegated).
         document.getElementById('queuePagination')?.addEventListener('click', (e) => {
@@ -141,23 +197,78 @@ export class QueueManager {
             }
         });
 
+        const activeSearch = document.getElementById('activeFilter');
+        if (activeSearch) {
+            activeSearch.value = this._activeQuery;
+            activeSearch.addEventListener('input', () => {
+                this._activeQuery = activeSearch.value;
+                this._applyView();
+            });
+        }
+        this._applyView();
+
         // Filter tab buttons (event-delegated).
-        document.getElementById('queueFilterTabs')?.addEventListener('click', (e) => {
+        document.querySelector('.queue-panel')?.addEventListener('click', (e) => {
             const btn = e.target.closest('[data-filter]');
             if (!btn) return;
 
-            this._filter = btn.dataset.filter === '' ? null : btn.dataset.filter;
+            this._filter = btn.dataset.filter === this._filter || !btn.dataset.filter ? null : btn.dataset.filter;
+            this._activeQuery = '';
+            if (activeSearch) activeSearch.value = '';
+            if (!this._filter && document.activeElement === btn && !btn.dataset.filter) {
+                document.querySelector('#queueFilterTabs [aria-pressed=true]')?.focus({preventScroll: true});
+            }
             this._page   = 0;
+            this._applyView();
+            window.scrollTo({ top: 0, behavior: 'instant' });
             this.loadItems();
         });
     }
 
-    /**
-     * Called by the composition root when cluster mode changes. Only affects
-     * the rendering of node-badge chips on work-item cards.
-     */
+    // Active jobs arrive in full with every queue response. Filtering
+    // them locally keeps the live DOM and open details across tab changes.
+    _applyView() {
+        const panel = document.querySelector('.queue-panel');
+        if (!panel) return;
+        panel.dataset.view = this._filter ?? '';
+        for (const button of panel.querySelectorAll('#queueFilterTabs [data-filter]')) {
+            button.setAttribute('aria-pressed', button.dataset.filter === panel.dataset.view);
+        }
+        for (const row of document.getElementById('processingContainer').children) {
+            const item = this._workItems.get(row.id.slice('work-item-'.length));
+            if (item) row.hidden = !this._matchesActive(item);
+        }
+        this._updateTitle();
+        document.getElementById('activeEmpty').textContent = this._activeQuery.trim()
+            ? 'No matching active jobs' : 'No active jobs';
+    }
+
+    _updateTitle() {
+        const title = document.getElementById('queueTitle');
+        const processing = document.getElementById('processingContainer');
+        if (!title || !processing) return;
+        const headline = this._serverFilter || (this._filter === 'Active' || processing.childElementCount ? 'Now processing' : 'Queue');
+        if (title.textContent !== headline) title.textContent = headline;
+        const metric = document.querySelector('#queueFilterTabs [aria-pressed=true] .metric-value');
+        if (metric?.classList.contains('long')) title.dataset.count = metric.dataset.value;
+        else delete title.dataset.count;
+    }
+
+    _matchesActive(item) {
+        if (this._serverFilter || !this._activeQuery.trim()) return true;
+        const query = this._activeQuery.trim().toLowerCase();
+        return [item.fileName, item.assignedNodeName || 'Local', item.videoEncoderName, item.videoProfileName]
+            .some(value => value?.toLowerCase().includes(query));
+    }
+
+    // The server handles the other filters before pagination.
+    get _serverFilter() {
+        return this._filter === 'Active' ? undefined : this._filter ?? undefined;
+    }
+
     setClusterMode(enabled, _role) {
         this._clusterEnabled = enabled;
+        document.querySelector('.queue-panel')?.classList.toggle('standalone', !enabled);
     }
 
     /** Called on SignalR `HistoryCleared`. */
@@ -220,6 +331,7 @@ export class QueueManager {
             for (const [existingId, existing] of this._workItems) {
                 if (existingId === workItem.id) continue;
                 if (existing.fileName !== workItem.fileName) continue;
+                if (existing.path && workItem.path && existing.path !== workItem.path) continue;
                 if (getStatusString(existing.status) !== 'Processing') continue;
 
                 this._workItems.delete(existingId);
@@ -286,7 +398,7 @@ export class QueueManager {
             const skip = this._page * PAGE_SIZE;
             const [stats, data] = await Promise.all([
                 queueApi.getStats(),
-                queueApi.getItems(PAGE_SIZE, skip, this._filter ?? undefined),
+                queueApi.getItems(PAGE_SIZE, skip, this._serverFilter),
             ]);
 
             const queueItems = data.items;
@@ -310,7 +422,6 @@ export class QueueManager {
 
             this._updateStatCounters(stats);
             this._renderPagination();
-            this._renderFilterTabs(stats);
         } catch (err) {
             console.error('Error refreshing queue:', err);
         }
@@ -321,7 +432,7 @@ export class QueueManager {
      *  - a status-filter with no matches → plain "no X items" line,
      *  - an established library with nothing queued → plain "no files" line,
      *  - a true first run (nothing known to Snacks at all, no watched folders)
-     *    → a "get started" hero walking through preset → library → auto-scan.
+     *    → a Browse Library shortcut, alongside the setup panel.
      *
      * @param {{ total: number }} stats Aggregate counters from /api/queue/stats.
      */
@@ -329,8 +440,8 @@ export class QueueManager {
         const queueContainer = document.getElementById('workItemsContainer');
         if (!queueContainer) return;
 
-        if (this._filter) {
-            queueContainer.innerHTML = `<div class="text-muted text-center py-4"><i class="fas fa-inbox fa-2x mb-2"></i><br>No ${this._filter.toLowerCase()} items</div>`;
+        if (this._serverFilter) {
+            queueContainer.innerHTML = `<div class="empty-list">No ${this._filter.toLowerCase()} jobs</div>`;
             return;
         }
 
@@ -350,49 +461,24 @@ export class QueueManager {
             if (queueContainer.querySelector('.work-item')) return;
         }
 
-        // Show the onboarding hero ONLY on a genuine first run. A queue can be empty for
+        // Show the setup shortcuts only on a genuine first run. A queue can be empty for
         // mundane reasons (everything already encoded, in-memory counters reset on restart),
         // so `stats.total` alone isn't enough — `knownFiles` reflects every row the DB has
         // ever recorded. If anything has been scanned/processed before, or a folder is being
         // watched, fall back to the plain "No files in queue" message.
         if (stats.total > 0 || watchedDirs > 0 || (stats.knownFiles || 0) > 0) {
-            queueContainer.innerHTML = '<div class="text-muted text-center py-4"><i class="fas fa-inbox fa-2x mb-2"></i><br>No files in queue</div>';
+            queueContainer.innerHTML = '<div class="empty-list">No files in queue</div>';
             return;
         }
 
         queueContainer.innerHTML = `
-            <div class="text-center py-4 onboarding-hero">
-                <h4 class="mb-1">Welcome to Snacks <span aria-hidden="true">🍿</span></h4>
-                <p class="text-muted mb-4">Three steps to a smaller, cleaner media library.</p>
-                <div class="row g-3 justify-content-center text-start">
-                    <div class="col-12 col-md-4">
-                        <div class="card h-100">
-                            <div class="card-body">
-                                <div class="fw-bold mb-1"><span class="badge bg-primary me-2">1</span>Pick a preset</div>
-                                <div class="small text-muted mb-3">Choose a quality profile — "Balanced" is great for Plex libraries.</div>
-                                <button type="button" class="btn btn-sm btn-outline-primary" data-onboard="preset"><i class="fas fa-wand-magic-sparkles me-1"></i>Choose preset</button>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="col-12 col-md-4">
-                        <div class="card h-100">
-                            <div class="card-body">
-                                <div class="fw-bold mb-1"><span class="badge bg-primary me-2">2</span>Add your media</div>
-                                <div class="small text-muted mb-3">Browse to a folder and queue it — or dry-run "Analyze" first to preview what would happen.</div>
-                                <button type="button" class="btn btn-sm btn-primary" data-onboard="library"><i class="fas fa-folder-plus me-1"></i>Browse library</button>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="col-12 col-md-4">
-                        <div class="card h-100">
-                            <div class="card-body">
-                                <div class="fw-bold mb-1"><span class="badge bg-primary me-2">3</span>Automate it</div>
-                                <div class="small text-muted mb-3">Watch folders so new downloads are scanned and converted automatically.</div>
-                                <button type="button" class="btn btn-sm btn-outline-primary" data-onboard="watch"><i class="fas fa-folder-tree me-1"></i>Watch folders</button>
-                            </div>
-                        </div>
-                    </div>
+            <div class="queue-empty">
+                <i class="fas fa-folder-open" aria-hidden="true"></i>
+                <div>
+                    <h2>Choose a file or folder</h2>
+                    <p>Use <strong>Analyze</strong> to preview what snacks will convert before you start.</p>
                 </div>
+                <button type="button" class="btn btn-primary" data-onboard="library">Browse Library<i class="fas fa-arrow-right ms-2" aria-hidden="true"></i></button>
             </div>`;
     }
 
@@ -417,7 +503,7 @@ export class QueueManager {
 
             const [stats, data] = await Promise.all([
                 queueApi.getStats(),
-                queueApi.getItems(PAGE_SIZE, skip, this._filter ?? undefined),
+                queueApi.getItems(PAGE_SIZE, skip, this._serverFilter),
             ]);
 
             const queueItems      = data.items;
@@ -436,7 +522,7 @@ export class QueueManager {
                 this._workItems.set(item.id, item);
             }
 
-            this._reconcileProcessingContainer(processingItems);
+            this._reconcileProcessingContainer(processingItems, fetchedIds);
             this._reconcileQueueContainer(queueItems);
 
             this._updateStatCounters(stats);
@@ -446,7 +532,6 @@ export class QueueManager {
             }
 
             this._renderPagination();
-            this._renderFilterTabs(stats);
             this._pauseControl.loadFromServer();
         } catch (err) {
             console.error('Error loading work items:', err);
@@ -459,14 +544,16 @@ export class QueueManager {
      * current items, and hide the section when empty.
      *
      * @param {Array<object>} processingItems
+     * @param {Set<string>} fetchedIds Includes jobs returning to the visible history page.
      */
-    _reconcileProcessingContainer(processingItems) {
+    _reconcileProcessingContainer(processingItems, fetchedIds) {
         const processingContainer = document.getElementById('processingContainer');
         const processingSection   = document.getElementById('processingSection');
 
-        const expected = new Set(processingItems.map(i => `work-item-${i.id}`));
+        // Leave just-finished jobs in place until the queue reconciliation
+        // moves them to history, preserving their open disclosures.
         for (const child of [...processingContainer.children]) {
-            if (child.id && !expected.has(child.id)) child.remove();
+            if (!fetchedIds.has(child.id.slice('work-item-'.length))) child.remove();
         }
 
         if (processingItems.length === 0) {
@@ -521,8 +608,32 @@ export class QueueManager {
         const processingSection   = document.getElementById('processingSection');
         const statusString        = workItem.status;
 
-        // Ensure the element exists.
+        const active = TRANSFER_STATUSES.includes(statusString);
         let element = document.getElementById(`work-item-${workItem.id}`);
+
+        // The pending page uses a database id (mf-…). SignalR reports a
+        // different job id at dispatch, before the next queue refresh.
+        // Only reuse a pending row for the very same source path.
+        if (active && !element && workItem.path) {
+            for (const row of queueContainer.querySelectorAll('.pending[id^="work-item-mf-"]')) {
+                const pendingId = row.id.slice('work-item-'.length);
+                if (this._workItems.get(pendingId)?.path !== workItem.path) continue;
+                this._workItems.delete(pendingId);
+                // Keep the displayed counts in step with this move until
+                // the throttled refresh supplies authoritative totals.
+                if (this._counts?.pending > 0) {
+                    const { pending, processing } = this._counts;
+                    this._updateStatCounters({ ...this._counts, pending: pending - 1, processing: processing + 1 });
+                }
+                element = row;
+                element.id = `work-item-${workItem.id}`;
+                const facts = element.querySelector('.work-facts');
+                facts.id = `job-facts-${workItem.id}`;
+                element.querySelector('.work-file').setAttribute('aria-controls', facts.id);
+                break;
+            }
+        }
+
         if (!element) {
             element           = document.createElement('div');
             element.id        = `work-item-${workItem.id}`;
@@ -530,15 +641,18 @@ export class QueueManager {
         }
 
         // Route into the correct container for its status.
-        if (TRANSFER_STATUSES.includes(statusString)) {
+        const focusedFile = element.querySelector('.work-file:focus');
+        if (active) {
             if (element.parentNode !== processingContainer) processingContainer.appendChild(element);
+            element.hidden = !this._matchesActive(workItem);
             processingSection.style.display = '';
         } else {
+            element.hidden = false;
             if (element.parentNode === processingContainer) {
                 element.remove();
                 if (processingContainer.children.length === 0) processingSection.style.display = 'none';
             }
-            queueContainer.querySelector('.text-muted.text-center')?.remove();
+            queueContainer.querySelector(':scope > .empty-list, :scope > .queue-empty')?.remove();
             if (!element.parentNode || element.parentNode !== queueContainer) {
                 queueContainer.appendChild(element);
             }
@@ -547,56 +661,67 @@ export class QueueManager {
         // Paint or repaint the card body.
         element.className = `work-item ${statusString.toLowerCase()}`;
         if (element.dataset.status) {
-            updateWorkItemDom(element, workItem, this._clusterEnabled);
+            updateWorkItemDom(element, workItem);
         } else {
-            element.innerHTML = getWorkItemHtml(workItem, this._clusterEnabled);
+            element.innerHTML = getWorkItemHtml(workItem);
+            this._visibleJobs.observe(element);
+        }
+        if (element.dataset.status !== statusString) {
+            this._updateTitle();
+            if (element.dataset.status && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                element.querySelector('.work-summary').animate(
+                    [{opacity: .65, transform: 'translateY(5px)'}, {opacity: 1, transform: 'none'}],
+                    {duration: 255, easing: 'cubic-bezier(.22,1,.36,1)'});
+            }
+            // The new state may no longer be part of the selected view.
+            if (element.hidden || (active ? this._serverFilter : this._filter === 'Active'))
+                element.querySelector('.work-facts.open')?.classList.remove('open');
         }
         element.dataset.status = statusString;
+        if (focusedFile && document.activeElement !== focusedFile) focusedFile.focus({ preventScroll: true });
     }
 
 
     // ---- Counters + tabs + pagination ----
 
     /**
-     * Writes aggregate counters into their targets for both the desktop and
-     * mobile sidebars.
-     *
-     * @param {{ pending?: number, processing?: number, completed?: number, failed?: number }} stats
+     * Update in place so a live refresh preserves focus on the selected filter.
+     * Active work and the paged backlog share one set of filters.
      */
-    _updateStatCounters(stats) {
-        const set = (id, val) => {
-            const el = document.getElementById(id);
-            if (el) el.textContent = val || 0;
-        };
-
-        for (const prefix of ['', 'Mobile']) {
-            set(`pendingCount${prefix}`,    stats.pending);
-            set(`processingCount${prefix}`, stats.processing);
-            set(`completedCount${prefix}`,  stats.completed);
-            set(`failedCount${prefix}`,     stats.failed);
+    _updateStatCounters({pending = 0, processing = 0, completed = 0, failed = 0}) {
+        if (!document.getElementById('queueFilterTabs')) return;
+        this._counts = { pending, processing, completed, failed };
+        for (const [id, count] of Object.entries({
+            pendingCount: pending, processingCount: processing, completedCount: completed,
+            failedCount: failed,
+        })) {
+            const label = document.getElementById(id);
+            const value = (count ?? 0).toLocaleString();
+            if (label.dataset.value !== value) {
+                label.dataset.value = value;
+                label.textContent = value;
+                const button = label.closest('button');
+                const status = button.dataset.filter;
+                button.title = `${status} · ${value}`;
+                button.setAttribute('aria-label', `${status} ${value}`);
+                label.classList.toggle('long', count >= 10000);
+                label.classList.toggle('large', count >= 1000000);
+                if (count >= 10000) {
+                    const full = document.createElement('span');
+                    full.className = 'count-full';
+                    full.textContent = value;
+                    const brief = document.createElement('span');
+                    brief.className = 'count-short';
+                    brief.textContent = shortCount.format(count);
+                    label.replaceChildren(full, brief);
+                }
+                if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
+                    label.animate([{ opacity: .45, transform: 'translateY(3px)' }, { opacity: 1, transform: 'none' }],
+                                  {duration: 220, easing: 'cubic-bezier(.22,1,.36,1)'});
+            }
+            label.classList.toggle('zero', !count);
         }
-    }
-
-    /**
-     * Repaints the filter tab strip with current counts.
-     *
-     * @param {{ pending?: number, processing?: number, completed?: number, failed?: number }} stats
-     */
-    _renderFilterTabs(stats) {
-        const container = document.getElementById('queueFilterTabs');
-        if (!container) return;
-
-        const filters = [
-            { label: 'All',       value: null,        count: (stats.pending || 0) + (stats.completed || 0) + (stats.failed || 0) },
-            { label: 'Pending',   value: 'Pending',   count: stats.pending   || 0 },
-            { label: 'Completed', value: 'Completed', count: stats.completed || 0 },
-            { label: 'Failed',    value: 'Failed',    count: stats.failed    || 0 },
-        ];
-
-        container.innerHTML = filters.map(f => {
-            const active = this._filter === f.value ? 'active' : '';
-            return `<button class="btn btn-sm btn-outline-secondary ${active} queue-filter-btn" data-filter="${f.value ?? ''}">${f.label} <span class="badge bg-secondary ms-1">${f.count}</span></button>`;
-        }).join('');
+        this._updateTitle();
     }
 
     /**
@@ -615,12 +740,12 @@ export class QueueManager {
         const page = this._page;
         el.innerHTML = `
             <nav class="d-flex justify-content-between align-items-center mt-3">
-                <small class="text-muted">${this._total} items</small>
+                <small class="text-muted">${this._total.toLocaleString()} items</small>
                 <div class="btn-group btn-group-sm">
                     <button class="btn btn-outline-secondary" ${page === 0 ? 'disabled' : ''} data-page-action="first" title="First page"><i class="fas fa-angle-double-left"></i></button>
-                    <button class="btn btn-outline-secondary" ${page === 0 ? 'disabled' : ''} data-page-action="prev"><i class="fas fa-chevron-left"></i></button>
-                    <button class="btn btn-outline-secondary disabled">${page + 1} / ${totalPages}</button>
-                    <button class="btn btn-outline-secondary" ${page >= totalPages - 1 ? 'disabled' : ''} data-page-action="next"><i class="fas fa-chevron-right"></i></button>
+                    <button class="btn btn-outline-secondary" ${page === 0 ? 'disabled' : ''} aria-label="Previous page" data-page-action="prev"><i class="fas fa-chevron-left"></i></button>
+                    <button class="btn btn-outline-secondary disabled">${(page + 1).toLocaleString()} / ${totalPages.toLocaleString()}</button>
+                    <button class="btn btn-outline-secondary" ${page >= totalPages - 1 ? 'disabled' : ''} aria-label="Next page" data-page-action="next"><i class="fas fa-chevron-right"></i></button>
                     <button class="btn btn-outline-secondary" ${page >= totalPages - 1 ? 'disabled' : ''} data-page-action="last" title="Last page"><i class="fas fa-angle-double-right"></i></button>
                 </div>
             </nav>`;

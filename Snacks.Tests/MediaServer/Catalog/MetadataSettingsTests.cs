@@ -209,7 +209,7 @@ public sealed class MetadataSettingsTests
         view.Should().Contain("id=\"mediaServerFetchMusicMetadata\"").And.Contain("Fetch music info and artwork online");
         pane.Should().Contain("fetchMusicMetadata:").And.Contain("'mediaServerFetchMusicMetadata'");
         connections.Should().Contain("id=\"fanartOwnKey\"").And.Contain("Use your own fanart.tv key (optional)")
-                   .And.Contain("Leave empty to use Snacks' built-in fanart.tv key.").And.Contain("id=\"fanartPersonalKey\"");
+                   .And.Contain("Leave empty to use snacks' built-in fanart.tv key.").And.Contain("id=\"fanartPersonalKey\"");
         connections.Should().NotContain(Snacks.MediaServer.Catalog.Music.FanartBuiltInCredential.ShippedKey, "the built-in key is never shown");
         integrations.Should().Contain("personalKey: val('fanartPersonalKey')").And.Contain("cfg.fanartTv?.personalKey");
     }

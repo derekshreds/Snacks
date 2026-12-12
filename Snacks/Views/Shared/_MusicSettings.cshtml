@@ -74,18 +74,24 @@
                 <label class="form-check-label" for="@(formPrefix)MusicDeleteOriginal">Delete original file after success</label>
                 <div class="form-text ms-4">The encoded file replaces the original in its folder, under the original's name (no <code>[snacks]</code> tag). Music uses this setting, not the video "Replace Original Files" toggle.</div>
             </div>
+        </div>
+    </div>
+    <div class="col-12">
+        <div class="encoder-panel rounded">
+            <h6 class="fw-bold mb-3"><i class="fas fa-network-wired me-2 text-success"></i>Music jobs</h6>
+            <div class="row g-3">
+                <div class="col-md-6">
+                    <label for="@(formPrefix)MusicConcurrency" class="form-label">Concurrent music encodes</label>
+                    <input type="number" class="form-control" id="@(formPrefix)MusicConcurrency" name="Music.MasterMusicConcurrency"
+                           min="1" max="32" step="1" value="2">
+                    <div class="form-text">Independent of GPU video slots — music never starves a 4K encode and vice versa.</div>
+                </div>
 
-            <div class="mb-3">
-                <label for="@(formPrefix)MusicConcurrency" class="form-label">Concurrent music encodes</label>
-                <input type="number" class="form-control" id="@(formPrefix)MusicConcurrency" name="Music.MasterMusicConcurrency"
-                       min="1" max="32" step="1" value="2">
-                <div class="form-text">Independent of GPU video slots — music never starves a 4K encode and vice versa.</div>
-            </div>
-
-            <div class="form-check mb-3" data-role-visible="master standalone">
-                <input class="form-check-input" type="checkbox" id="@(formPrefix)MusicCluster" name="Music.DispatchToCluster" checked>
-                <label class="form-check-label" for="@(formPrefix)MusicCluster">Dispatch music jobs to cluster workers</label>
-                <div class="form-text ms-4">Off-loads to workers that report music support; falls back to master when none available.</div>
+                <div class="form-check col-md-6" data-role-visible="master standalone">
+                    <input class="form-check-input" type="checkbox" id="@(formPrefix)MusicCluster" name="Music.DispatchToCluster" checked>
+                    <label class="form-check-label" for="@(formPrefix)MusicCluster">Dispatch music jobs to cluster workers</label>
+                    <div class="form-text ms-4">Off-loads to workers that report music support; falls back to master when none available.</div>
+                </div>
             </div>
         </div>
     </div>

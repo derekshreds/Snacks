@@ -16,7 +16,6 @@ export class PauseControl {
     constructor() {
         this._paused = false;
         this._btn    = document.getElementById('pauseResumeBtn');
-        this._icon   = document.getElementById('pauseResumeIcon');
     }
 
     /** Current pause state (true = paused). */
@@ -91,16 +90,9 @@ export class PauseControl {
      */
     _set(paused) {
         this._paused = paused;
-        if (!this._btn || !this._icon) return;
-
-        if (paused) {
-            this._icon.className = 'fas fa-play';
-            this._btn.className  = 'btn btn-outline-warning btn-sm me-2';
-            this._btn.title      = 'Resume Queue';
-        } else {
-            this._icon.className = 'fas fa-pause';
-            this._btn.className  = 'btn btn-outline-secondary btn-sm me-2';
-            this._btn.title      = 'Pause Queue';
-        }
+        if (!this._btn) return;
+        this._btn.title = paused ? 'Resume queue' : 'Pause queue';
+        this._btn.setAttribute('aria-label', this._btn.title);
+        this._btn.setAttribute('aria-pressed', String(paused));
     }
 }

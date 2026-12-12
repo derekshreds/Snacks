@@ -93,7 +93,10 @@ async function loadInsights() {
         if (!card) return; // page swapped away mid-fetch
         card.style.display = '';
 
-        const parts = [`${data.totalFiles.toLocaleString()} files`, fmtSize(data.totalBytes)];
+        document.getElementById('insightsEmpty').hidden = data.totalFiles > 0;
+        document.getElementById('insightsBreakdown').hidden = !data.totalFiles;
+        const parts = [`${data.totalFiles.toLocaleString()} files`];
+        if (data.totalFiles) parts.push(fmtSize(data.totalBytes));
         if (data.hdrFiles > 0)   parts.push(`${data.hdrFiles.toLocaleString()} HDR`);
         if (data.musicFiles > 0) parts.push(`${data.musicFiles.toLocaleString()} music`);
         document.getElementById('insightsTotals').textContent = parts.join(' · ');
@@ -125,6 +128,11 @@ function renderSummary(summary) {
     document.getElementById('healthCountNoDuration').textContent   = summary.noDuration.toLocaleString();
     document.getElementById('healthCountFailed').textContent       = summary.failed.toLocaleString();
     document.getElementById('healthCountVerifyFailed').textContent = (summary.verifyFailed ?? 0).toLocaleString();
+    for (const button of document.querySelectorAll('[data-health-filter]')) {
+        button.setAttribute('aria-pressed', String(button.dataset.healthFilter === issueFilter));
+        const count = button.querySelector('span');
+        count.classList.toggle('zero', count.textContent === (0).toLocaleString());
+    }
     verifyFailedCount = summary.verifyFailed ?? 0;
 
     // Rolling-verify coverage line: "12,400 of 515,000 files deep-verified".
@@ -169,9 +177,10 @@ function renderTable() {
     if (shown === 0) {
         wrap.style.display  = 'none';
         empty.style.display = '';
-        document.getElementById('healthEmptyMsg').textContent = totalItems === 0
-            ? 'No file-level issues found. Your library looks healthy.'
-            : 'No flagged files match the current filter.';
+        const filtered = issueFilter !== 'all' || document.getElementById('healthFilterText').value.trim();
+        document.getElementById('healthEmptyMsg').textContent = filtered
+            ? 'No flagged files match the current filter.'
+            : 'No file-level issues found.';
         return;
     }
     empty.style.display = 'none';
@@ -438,7 +447,7 @@ function onPageClick(e) {
         issueFilter = card.dataset.healthFilter || 'all';
         page = 0;
         document.querySelectorAll('.health-filter-card').forEach(c =>
-            c.classList.toggle('active', c === card));
+            c.setAttribute('aria-pressed', String(c === card)));
         refresh();
         return;
     }
@@ -452,7 +461,10 @@ function onPageClick(e) {
     if (deleteBtn) { onDeleteClick(deleteBtn); return; }
     if (e.target.closest('#healthResetVerifyBtn')) { onResetVerify(); return; }
     if (e.target.closest('#healthDeleteAllBtn')) { onDeleteAll(); return; }
-    if (e.target.closest('#healthRefreshBtn')) refresh();
+    if (e.target.closest('#healthRefreshBtn')) {
+        refresh();
+        loadInsights();
+    }
 }
 
 /** Debounced server-side search — each keystroke would otherwise be a query. */

@@ -4,8 +4,7 @@
 
 <div class="alert alert-warning d-none" id="@(formPrefix)VideoMuxOnlyNotice">
     <i class="fas fa-info-circle me-2"></i>
-    <strong>Mux Only mode is active</strong> (Encoding Mode above) — video is never re-encoded, so the
-    settings below have no effect until the encoding mode is changed.
+    <strong>Mux Only is on.</strong> Video is copied unchanged. Switch encoding mode to use the settings below.
 </div>
 
 <div class="row g-4">
@@ -13,33 +12,34 @@
         <div class="encoder-panel rounded">
             <h6 class="fw-bold mb-3"><i class="fas fa-film me-2 text-primary"></i>Resolution</h6>
 
-            <div class="mb-3">
-                <label for="@(formPrefix)DownscalePolicy" class="form-label">Downscale Policy</label>
-                <select class="form-select" id="@(formPrefix)DownscalePolicy" name="DownscalePolicy">
-                    <option value="Never" selected>Never</option>
-                    <option value="CapAtTarget">Cap at target</option>
-                    <option value="Always">Always downscale</option>
-                </select>
-                <div class="form-text">"Cap at target" only downscales content above the target; "Always" forces every file down.</div>
-            </div>
-
-            <div class="mb-3">
-                <label for="@(formPrefix)DownscaleTarget" class="form-label">Downscale Target</label>
-                <select class="form-select" id="@(formPrefix)DownscaleTarget" name="DownscaleTarget">
-                    <option value="4K">4K (2160p)</option>
-                    <option value="1440p">1440p</option>
-                    <option value="1080p" selected>1080p</option>
-                    <option value="720p">720p</option>
-                    <option value="480p">480p</option>
-                    <option value="240p">240p</option>
-                </select>
-                <div class="form-text">Maximum output resolution for the downscale policy above.</div>
+            <div class="row g-3 mb-3">
+                <div class="col-sm-6">
+                    <label for="@(formPrefix)DownscalePolicy" class="form-label">Downscale Policy</label>
+                    <select class="form-select" id="@(formPrefix)DownscalePolicy" name="DownscalePolicy">
+                        <option value="Never" selected>Never</option>
+                        <option value="CapAtTarget">Cap at target</option>
+                        <option value="Always">Always downscale</option>
+                    </select>
+                    <div class="form-text">Cap larger videos only or downscale every file.</div>
+                </div>
+                <div class="col-sm-6">
+                    <label for="@(formPrefix)DownscaleTarget" class="form-label">Downscale Target</label>
+                    <select class="form-select" id="@(formPrefix)DownscaleTarget" name="DownscaleTarget">
+                        <option value="4K">4K (2160p)</option>
+                        <option value="1440p">1440p</option>
+                        <option value="1080p" selected>1080p</option>
+                        <option value="720p">720p</option>
+                        <option value="480p">480p</option>
+                        <option value="240p">240p</option>
+                    </select>
+                    <div class="form-text">Maximum output resolution.</div>
+                </div>
             </div>
 
             <div class="mb-3">
                 <label for="@(formPrefix)FixedFrameSize" class="form-label">Fixed Frame Size</label>
                 <input type="text" class="form-control" id="@(formPrefix)FixedFrameSize" name="FixedFrameSize" placeholder="e.g. 640x480 (blank = off)">
-                <div class="form-text">When set, scales and pads to this exact frame size with letterboxing and forces yuv420p. Overrides the downscale policy above. Used by device-specific presets (e.g. iPod Classic).</div>
+                <div class="form-text">Scale and pad to this exact size with letterboxing and yuv420p. Overrides the downscale policy for devices such as iPod Classic.</div>
             </div>
 
             <div class="mb-3">
@@ -72,7 +72,7 @@
                 <div class="form-text">Slower presets yield smaller files at the same quality.</div>
             </div>
 
-            <div class="row g-2">
+            <div class="row g-2 mb-3">
                 <div class="col-md-6">
                     <label for="@(formPrefix)VideoProfile" class="form-label">H.264/H.265 Profile</label>
                     <select class="form-select" id="@(formPrefix)VideoProfile" name="VideoProfile">

@@ -1,3 +1,5 @@
+import { animatePage, followSelection } from './panel-motion.js';
+
 /**
  * SPA navigation shell.
  *
@@ -99,6 +101,14 @@ async function ensurePage(name) {
  */
 export function initNavigation() {
     document.addEventListener('click', onLinkClick);
+    document.querySelector('.skip-link')?.addEventListener('click', (e) => {
+        e.preventDefault();
+        document.getElementById('page-content').focus();
+    });
+    updateCurrentLink();
+    followSelection(document.querySelector('.nav-pages'));
+    followSelection(document.querySelector('.settings-tabs'));
+    animatePage(document.getElementById('page-content'), true);
     window.addEventListener('popstate', () => navigateTo(location.pathname, { push: false }));
 
     // First-paint mount: a page module may have registered before initNavigation
@@ -116,6 +126,15 @@ export function initNavigation() {
 }
 
 
+/** Mark the current destination on full loads, SPA changes and late menu insertion. */
+export function updateCurrentLink() {
+    const path = location.pathname.replace(/\/$/, '').toLowerCase() || '/';
+    for (const link of document.querySelectorAll('#appNav [data-spa-link]')) {
+        if (link.pathname === path) link.setAttribute('aria-current', 'page');
+        else link.removeAttribute('aria-current');
+    }
+}
+
 /**
  * Click handler — intercepts `<a data-spa-link>` clicks (left-button, no
  * modifier keys) and routes them through `navigateTo`. Anything else falls
@@ -131,6 +150,8 @@ function onLinkClick(e) {
     if (!href || href.startsWith('http') || href.startsWith('//') || a.target === '_blank') return;
 
     e.preventDefault();
+    const serverMenu = a.closest('#mediaServerNav');
+    if (serverMenu) bootstrap.Dropdown.getInstance(serverMenu.querySelector('.server-menu-toggle'))?.hide();
     navigateTo(href, { push: true });
 }
 
@@ -155,7 +176,7 @@ export async function navigateTo(url, { push = true } = {}) {
         const html = await resp.text();
         const doc  = new DOMParser().parseFromString(html, 'text/html');
         const next = doc.getElementById('page-content');
-        if (!next) {
+        if (!next || next.dataset.page === 'login') {
             location.href = url;
             return;
         }
@@ -175,6 +196,8 @@ export async function navigateTo(url, { push = true } = {}) {
         if (newTitle) document.title = newTitle;
 
         if (push) history.pushState({}, '', url);
+        updateCurrentLink();
+        animatePage(root);
 
         currentPage = root.dataset.page || null;
 
@@ -194,7 +217,8 @@ export async function navigateTo(url, { push = true } = {}) {
 
         // Reset scroll the way a real navigation would. This avoids the
         // dashboard inheriting the queue page's scroll position.
-        window.scrollTo(0, 0);
+        window.scrollTo({top: 0, behavior: 'instant'});
+        root.focus({ preventScroll: true });
     } catch (err) {
         console.error('SPA navigation failed:', err);
         location.href = url;

@@ -11,7 +11,7 @@
                 <label class="form-check-label" for="clusterEnabled">
                     Enable Cluster Mode
                 </label>
-                <div class="form-text ms-4">Connect to other Snacks instances for distributed encoding</div>
+                <div class="form-text ms-4">Connect to other snacks instances for distributed encoding</div>
             </div>
 
             <div class="mb-3">
@@ -28,6 +28,15 @@
                     <span id="roleDescription">Standard single-instance mode</span>
                 </div>
             </div>
+        </div>
+    </div>
+
+    <div class="col-md-6">
+        <div class="encoder-panel rounded">
+            <h6 class="fw-bold mb-3 d-flex align-items-center">
+                <i class="fas fa-shield-alt me-2 text-warning"></i>
+                Identity &amp; security
+            </h6>
 
             <div class="mb-3">
                 <label for="clusterNodeName" class="form-label">
@@ -36,15 +45,6 @@
                 <input type="text" class="form-control" id="clusterNodeName" placeholder="My Computer">
                 <div class="form-text">Friendly name shown in the cluster dashboard</div>
             </div>
-        </div>
-    </div>
-
-    <div class="col-md-6">
-        <div class="encoder-panel rounded">
-            <h6 class="fw-bold mb-3 d-flex align-items-center">
-                <i class="fas fa-shield-alt me-2 text-warning"></i>
-                Security
-            </h6>
 
             <div class="mb-3">
                 <label for="clusterSecret" class="form-label">
@@ -52,7 +52,7 @@
                 </label>
                 <div class="input-group">
                     <input type="password" class="form-control" id="clusterSecret" placeholder="Enter a shared secret">
-                    <button class="btn btn-outline-secondary" type="button" id="toggleSecretVisibility">
+                    <button class="btn btn-outline-secondary" type="button" id="toggleSecretVisibility" aria-label="Show or hide shared secret">
                         <i class="fas fa-eye"></i>
                     </button>
                     <button class="btn btn-outline-primary" type="button" id="generateSecret">
@@ -79,7 +79,7 @@
                 <label class="form-check-label" for="clusterAutoDiscovery">
                     Auto-discover nodes on local network
                 </label>
-                <div class="form-text ms-4">Uses UDP broadcast to find other Snacks instances</div>
+                <div class="form-text ms-4">Uses UDP broadcast to find other snacks instances</div>
             </div>
 
             <div class="form-check form-switch mb-3">
@@ -115,7 +115,7 @@
 
 <!-- Node-specific settings -->
 <div class="row g-4 mt-1" id="nodeSettings" style="display: none;">
-    <div class="col-md-6">
+    <div class="col-12">
         <div class="encoder-panel rounded">
             <h6 class="fw-bold mb-3 d-flex align-items-center">
                 <i class="fas fa-link me-2 text-info"></i>
@@ -218,7 +218,7 @@
     </div>
 </div>
 
-<div class="row g-4 mt-3">
+<div class="row g-4 mt-0">
     <div class="col-12 d-flex align-items-center gap-2 flex-wrap">
         <button class="btn btn-primary" id="saveClusterConfig">
             <i class="fas fa-save me-1"></i> Save Cluster Settings

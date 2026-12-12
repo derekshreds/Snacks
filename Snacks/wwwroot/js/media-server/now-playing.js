@@ -248,7 +248,7 @@ function summaryHtml(view) {
     const limit = view.admission?.egressBitsPerSecond ?? 0;
     const engine = view.engine ?? {};
     const tiles = [
-        ['Streams', fmtNumber(items.length + music.length), `${fmtNumber(view.created)} video started since Snacks started${music.length ? ` · ${fmtNumber(music.length)} music` : ''}`],
+        ['Streams', fmtNumber(items.length + music.length), `${fmtNumber(view.created)} video started since snacks started${music.length ? ` · ${fmtNumber(music.length)} music` : ''}`],
         ['Encoding', fmtNumber(transcoding), `${fmtNumber(engine.runningTranscodeJobs ?? 0)} of ${fmtNumber(engine.transcodeSlots ?? 0)} encode slots busy`],
         ['Upload', mbps(egress), limit > 0 ? `of ${mbps(limit)} allowed` : 'no limit set'],
         ['Segment cache', formatBytes(engine.cacheBytes), `of ${formatBytes(engine.cacheMaxBytes)}`],

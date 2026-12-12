@@ -1,0 +1,84 @@
+@{
+    // Keep the existing tab targets used by page shortcuts. One list drives the
+    // desktop sections, mobile picker and the matching panes.
+    var sections = new (string Group, string Id, string Label, string Icon, string View, bool Worker)[]
+    {
+        ("Transcoding", "generalTab", "General", "sliders", "_GeneralSettings", false),
+        ("Transcoding", "videoTab", "Video", "film", "_VideoSettings", false),
+        ("Transcoding", "policiesTab", "Video policies", "code-branch", "_AdvancedVideoSettings", false),
+        ("Transcoding", "audioTab", "Audio", "volume-high", "_AudioSettings", false),
+        ("Transcoding", "subtitlesTab", "Subtitles", "closed-captioning", "_SubtitleSettings", false),
+        ("Transcoding", "musicTab", "Music", "music", "_MusicSettings", false),
+        ("Services", "libraryTab", "Library", "folder-tree", "_LibrarySettings", false),
+        ("Services", "mediaServerTab", "Media server", "circle-play", "~/Views/MediaServer/_MediaServerSettings.cshtml", false),
+        ("Services", "integrationsTab", "Connections", "plug", "_IntegrationSettings", true),
+        ("System", "clusterTab", "Cluster", "network-wired", "_ClusterSettings", true),
+        ("System", "transfersTab", "Transfers", "right-left", "_NetworkingSettings", false),
+        ("System", "scheduleTab", "Schedule", "clock", "_SchedulingSettings", false),
+        ("System", "systemTab", "Security", "lock", "_SecuritySettings", true),
+        ("System", "updatesTab", "Updates", "circle-arrow-up", "_UpdateSettings", true),
+        ("System", "advancedTab", "Advanced", "screwdriver-wrench", "_AdvancedSettings", true)
+    };
+    var fields = new ViewDataDictionary(ViewData) { ["FormPrefix"] = "settings" };
+}
+<div class="snacks-modal-backdrop" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="snacks-modal-wrapper">
+        <div class="snacks-modal-dialog">
+            <div class="modal-header">
+                <h2 class="modal-title" id="settingsTitle"><svg class="panel-icon" aria-hidden="true"><use href="#sn-settings"/></svg>Settings</h2>
+                <div class="settings-search">
+                    <i class="fas fa-magnifying-glass"></i>
+                    <input id="settingsSearch" type="search" placeholder="Search settings" autocomplete="off" spellcheck="false"
+                           class="form-control" role="combobox" aria-label="Search settings" aria-autocomplete="list"
+                           aria-expanded="false" aria-controls="settingsMatches" />
+                    <div id="settingsMatches" role="listbox" aria-label="Matching settings" hidden></div>
+                </div>
+                <button type="button" class="btn-close" data-snacks-dismiss="settingsModal" aria-label="Close settings"></button>
+                <select id="settingsPicker" class="form-select" aria-label="Settings section"></select>
+            </div>
+            <div class="modal-body">
+                <ul class="nav settings-tabs" role="tablist" aria-label="Settings" aria-orientation="vertical">
+                    @foreach (var group in sections.GroupBy(s => s.Group))
+                    {
+                        <li role="presentation" class="nav-group-label" data-role-visible="@(group.Any(s => s.Worker) ? "master standalone node" : "master standalone")">@group.Key</li>
+                        @foreach (var item in group)
+                        {
+                            <li class="nav-item" role="presentation" data-role-visible="@(item.Worker ? "master standalone node" : "master standalone")">
+                                <button class="nav-link @(item.Id == "generalTab" ? "active" : "")" type="button" role="tab"
+                                        id="@(item.Id)Link" data-group="@item.Group" data-bs-toggle="tab" data-bs-target="#@item.Id" aria-controls="@item.Id">
+                                    <i class="fas fa-@item.Icon"></i>@item.Label
+                                </button>
+                            </li>
+                        }
+                    }
+                </ul>
+                <div class="tab-content">
+                    @foreach (var item in sections)
+                    {
+                        <div class="tab-pane @(item.Id == "generalTab" ? "show active" : "")" id="@item.Id" role="tabpanel"
+                             aria-labelledby="@(item.Id)Link" data-role-visible="@(item.Worker ? "master standalone node" : "master standalone")">
+                            @if (item.Id == "videoTab")
+                            {
+                                @await Html.PartialAsync("_MuxSettings", null, fields)
+                            }
+                            @if (item.Id == "integrationsTab")
+                            {
+                                <div data-role-visible="master standalone">@await Html.PartialAsync(item.View)</div>
+                                @await Html.PartialAsync("_NodeSyncSettings")
+                            }
+                            else
+                            {
+                                @await Html.PartialAsync(item.View, null, fields)
+                            }
+                        </div>
+                    }
+                </div>
+            </div>
+            <div class="modal-footer">
+                <span id="settingsAutoSaveStatus" class="small text-muted" aria-live="polite"></span>
+                <span id="settingsHint" class="small text-muted"></span>
+                <button type="button" class="btn btn-outline-secondary ms-auto" data-snacks-dismiss="settingsModal">Close</button>
+            </div>
+        </div>
+    </div>
+</div>

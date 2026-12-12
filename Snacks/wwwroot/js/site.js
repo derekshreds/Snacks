@@ -136,13 +136,9 @@ function showLoading(element) {
 // ---------------------------------------------------------------------------
 
 /**
- * Displays a dismissible Bootstrap toast notification with a Font Awesome
- * icon at the top-right of the viewport.
+ * Displays a dismissible Bootstrap toast below the main controls.
  *
- * The toast container and its slide-in/out CSS animations are injected
- * lazily the first time this function is invoked.
- *
- * @param {string} message                               Text or HTML to display.
+ * @param {string} message Text to display.
  * @param {'info'|'success'|'warning'|'danger'} [type='info'] Bootstrap color variant.
  */
 function showToast(message, type = 'info') {
@@ -152,8 +148,7 @@ function showToast(message, type = 'info') {
     if (!toastContainer) {
         toastContainer           = document.createElement('div');
         toastContainer.id        = 'toast-container';
-        toastContainer.className = 'toast-container position-fixed top-0 end-0 p-3';
-        toastContainer.style.zIndex = '9999';
+        toastContainer.className = 'toast-container';
         document.body.appendChild(toastContainer);
     }
 
@@ -168,11 +163,10 @@ function showToast(message, type = 'info') {
 
     const toast = document.createElement('div');
     toast.id        = toastId;
-    toast.className = `toast align-items-center text-bg-${type} border-0`;
+    toast.className = `toast align-items-center text-bg-${type}`;
     toast.setAttribute('role',       'alert');
     toast.setAttribute('aria-live',  'assertive');
     toast.setAttribute('aria-atomic', 'true');
-    toast.style.minWidth = '300px';
 
     const icon = iconMap[type] || 'fa-info-circle';
 
@@ -196,47 +190,9 @@ function showToast(message, type = 'info') {
         delay:    type === 'danger' ? 5000 : 3000,
     });
 
-    // Slide-in animation.
-    toast.style.animation = 'slideInRight 0.3s ease-out';
+    toast.addEventListener('hidden.bs.toast', () => {
+        bsToast.dispose();
+        toast.remove();
+    }, { once: true });
     bsToast.show();
-
-    // Animate out and remove from the DOM after Bootstrap hides the toast.
-    toast.addEventListener('hidden.bs.toast', function () {
-        toast.style.animation = 'slideOutRight 0.3s ease-in';
-        setTimeout(() => toast.remove(), 300);
-    });
-}
-
-
-// ---------------------------------------------------------------------------
-// One-time CSS injection for the toast slide animations
-// ---------------------------------------------------------------------------
-
-if (!document.getElementById('toast-animations')) {
-    const style = document.createElement('style');
-    style.id    = 'toast-animations';
-    style.textContent = `
-        @keyframes slideInRight {
-            from {
-                transform: translateX(100%);
-                opacity:   0;
-            }
-            to {
-                transform: translateX(0);
-                opacity:   1;
-            }
-        }
-
-        @keyframes slideOutRight {
-            from {
-                transform: translateX(0);
-                opacity:   1;
-            }
-            to {
-                transform: translateX(100%);
-                opacity:   0;
-            }
-        }
-    `;
-    document.head.appendChild(style);
 }

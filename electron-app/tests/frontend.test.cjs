@@ -95,7 +95,7 @@ test('the public Luna settings UI is pinned to the official endpoint', async () 
     assert.ok(view.includes('href="https://veryluna.com"'));
     assert.ok(view.includes('class="luna-service-link"'));
     assert.ok(view.includes('rel="noopener noreferrer"'));
-    assert.ok(view.includes('Sign in below to connect Snacks with your VeryLuna account.'));
+    assert.ok(view.includes('Sign in below to connect snacks with your VeryLuna account.'));
     assert.ok(!view.includes('not configurable'));
     assert.ok(!view.includes('id="lunaBaseUrl"'));
     assert.ok(panel.includes('_lunaCustomUrlAllowed'));

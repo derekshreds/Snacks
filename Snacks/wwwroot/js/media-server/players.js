@@ -311,7 +311,7 @@ function openForm(player = null) {
     $('mediaServerPlayerPasswordLabel').textContent = player ? 'New password (optional)' : 'Password';
     $('mediaServerPlayerPasswordHelp').textContent = player
         ? 'Leave empty to keep the current password. A new password signs the player out of every device.'
-        : `At least ${data.rules.passwordMinLength} characters. Give it to the player; Snacks never shows it again.`;
+        : `At least ${data.rules.passwordMinLength} characters. Give it to the player; snacks never shows it again.`;
     $('mediaServerPlayerHousehold').checked = player?.isHouseholdProfile ?? false;
     $('mediaServerPlayerEnabled').checked   = player?.enabled ?? true;
 

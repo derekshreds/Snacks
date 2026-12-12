@@ -54,7 +54,7 @@
     {
         <meta http-equiv="refresh" content="@Model.Refresh" />
     }
-    <title>Snacks — @Model.InstanceName</title>
+    <title>snacks — @Model.InstanceName</title>
     <style>
         :root {
             color-scheme: light;
@@ -241,7 +241,7 @@
         <header>
             <img class="brand" src="/images/snacks.ico" alt="" aria-hidden="true" />
             <div class="id">
-                <span class="name">Snacks</span><span class="ver">@(string.Equals(Model.InstanceName, "Snacks", StringComparison.OrdinalIgnoreCase) ? "" : $"{Model.InstanceName} · ")v@(Model.Version)</span>
+                <span class="name">snacks</span><span class="ver">@(string.Equals(Model.InstanceName, "Snacks", StringComparison.OrdinalIgnoreCase) ? "" : $"{Model.InstanceName} · ")v@(Model.Version)</span>
             </div>
             <nav>
                 <a href="@Model.GetTabHref("stats")"   class="@(Model.Tab == "stats"   ? "active" : "")">Stats</a>

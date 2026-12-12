@@ -1,0 +1,284 @@
+// Browser smoke test for an isolated standalone Snacks instance with sign-in
+// off. Run with the media server on or off. The browser blocks API writes.
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.E2E_PLAYWRIGHT_CORE || '../players/desktop/node_modules/playwright-core');
+const base = new URL(process.argv[2]);
+const browser = await chromium.launch({ executablePath: process.env.E2E_CHROMIUM });
+const desktop = { width: 1360, height: 820 };
+const phone = { width: 390, height: 844 };
+const errors = [];
+const writes = [];
+
+try {
+    const page = await browser.newPage({ viewport: desktop, reducedMotion: 'reduce', hasTouch: true });
+    const $ = selector => page.locator(selector);
+    page.setDefaultTimeout(8000);
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('**/api/**', route => {
+        const request = route.request();
+        if (request.method() === 'GET') return route.continue();
+        writes.push(request.method() + ' ' + new URL(request.url()).pathname);
+        return route.abort();
+    });
+    await page.goto(base.origin);
+    assert.equal(await $('.app-brand').innerText(), 'snacks');
+    assert.equal(await $('.app-footer strong').innerText(), 'snacks');
+    assert((await page.title()).endsWith('· snacks'));
+    await $('#clusterSummary span').first().waitFor();
+    // An alert triggered by a toolbar action must leave the next action usable.
+    await $('#pauseResumeBtn').hover();
+    await page.evaluate(() => window.showToast('Queue paused — current encode will finish', 'info'));
+    await $('#toast-container .toast.show').waitFor();
+    await $('#openLibraryBtn').click({timeout: 1500});
+    await $('#libraryModal.open').waitFor();
+    await page.keyboard.press('Escape');
+    assert(await $('#clusterPanelBody').isHidden(), 'cluster starts with a compact summary');
+    if (await $('#queuePreset').isVisible()) {
+        await $('[data-onboard=preset]').click();
+        await $('#generalTab.active').waitFor();
+        await page.keyboard.press('Escape');
+        await $('[data-onboard=watch]').click();
+        await $('#libraryTab.active').waitFor();
+        await page.keyboard.press('Escape');
+    }
+    await $('#clusterToggle').click();
+    await $('#clusterNodesContainer .local-node').waitFor();
+    await $('#clusterPanelBody.show').waitFor();
+    const links = await $('.nav-pages a').evaluateAll(nodes => nodes.map(a => a.pathname));
+    const enabled = await $('#mediaServerNav').isVisible();
+    assert.equal(links.length, enabled ? 13 : 4);
+    for (const path of links) {
+        await page.setViewportSize(desktop);
+        if (path.startsWith('/media-server')) await $('.server-menu-toggle').click();
+        await $('.nav-pages a[href="' + path + '"]').click();
+        await page.waitForURL(new URL(path, base).href);
+        if (path === '/media-server') await $('#mediaServerOverviewLive').waitFor();
+        if (path === '/dashboard') {
+            await $('#savingsChart').waitFor();
+            assert.equal(await $('.dashboard-hero .hero-card').count(), 4);
+            assert.equal(await $('.dashboard-hero .hero-spark').count(), 4);
+        }
+        await $('.page-heading h1').waitFor();
+        assert.equal(await $('.bar-tools #openLibraryBtn:visible').count(), 1);
+        assert.equal(await $('.bar-tools #pauseResumeBtn:visible').count(), 1);
+        assert.equal(await $('.nav-pages [aria-current]').getAttribute('href'), path);
+        for (const width of [1360, 992, 768, 390, 320]) {
+            await page.setViewportSize({ width, height: 844 });
+            assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), path + ' at ' + width);
+        }
+    }
+
+    await page.setViewportSize(phone);
+    assert(await $('#appNav').evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+    if (enabled) {
+        await $('.server-menu-toggle').tap();
+        await $('#serverMenu a[href="/media-server/now-playing"]').tap();
+        await page.waitForURL(new URL('/media-server/now-playing', base).href);
+        await $('#serverMenu').waitFor({state:'hidden'});
+    }
+    await $('.nav-pages a[href="/"]').tap();
+    await $('#clusterNodesContainer .local-node').waitFor();
+    assert(await $('#clusterPanelBody').isVisible(), 'expanded cluster survives navigation');
+    await $('#clusterToggle').tap();
+    await $('#clusterPanelBody').waitFor({ state: 'hidden' });
+    await $('#queueFilterTabs button').first().waitFor();
+    await $('#queueFilterTabs [data-filter="Failed"]').tap();
+    await $('#queueFilterTabs [data-filter="Failed"][aria-pressed=true]').waitFor();
+    assert.equal(await $('#failedCount').count(), 1);
+    await $('.filter-clear').tap();
+    await $('.queue-panel[data-view=""]').waitFor();
+    await $('#openLibraryBtn').tap();
+    await $('#libraryModal.open').waitFor();
+    await page.keyboard.press('Escape');
+    await $('#openSettingsBtn').tap();
+    const sections = await $('#settingsPicker option').evaluateAll(options => options.map(o => o.value));
+    assert.equal(sections.length, 15);
+    for (const id of sections) {
+        await $('#settingsPicker').selectOption(id);
+        await $('#' + id + '.active').waitFor();
+        if (id === 'mediaServerTab') await $('#mediaServerSettingsPanel').waitFor();
+        assert(await $('#settingsModal .tab-content').evaluate(el => el.scrollWidth <= el.clientWidth + 1), id);
+    }
+
+    // Go directly into collapsed groups. Search and section changes must
+    // never mutate the settings (the app auto-saves encoder form input).
+    const search = $('#settingsSearch');
+    for (const [query, id] of [['target bitrate', 'settingsTargetBitrate'], ['Plex token', 'plexToken'],
+                               ['wrong PIN', 'mediaServerPinLockoutFreeFailures']]) {
+        await search.fill(query);
+        await $('#settingsMatches [role=option]').first().tap();
+        await $('#' + id).waitFor();
+        assert.equal(await page.evaluate(() => document.activeElement.id), id);
+    }
+    await page.keyboard.press('Escape');
+    await page.setViewportSize(desktop);
+    await page.keyboard.press('Control+k');
+    await search.fill('video policies');
+    await search.press('Enter');
+    await $('#policiesTab.active').waitFor();
+    await $('[data-policy-target="policyImpact"]').click();
+    assert(await $('#policyImpact').evaluate(el => el.getBoundingClientRect().top < innerHeight));
+
+    // Simulate the same role notification the cluster dashboard delivers.
+    // No cluster configuration is written.
+    await page.evaluate(async () => {
+        const { applySettingsRoleVisibility } = await import('/js/settings/settings-tabs.js');
+        applySettingsRoleVisibility('node');
+    });
+    assert.deepEqual(await $('#settingsPicker option').evaluateAll(options => options.map(o => o.value)),
+        ['integrationsTab', 'clusterTab', 'systemTab', 'updatesTab', 'advancedTab']);
+    await $('#integrationsTab.active #nodeSyncStatus').waitFor();
+    await $('#clusterTabLink').press('ArrowDown');
+    await $('#systemTab.active').waitFor();
+    await search.fill('target bitrate');
+    assert.equal(await $('#settingsMatches [role=option]').count(), 0);
+    await page.waitForTimeout(800); // allow the 600 ms encoder auto-save debounce to fire if miswired
+    // Job inspection uses the existing queue response, even when it is a
+    // pending row with only a path and creation time. Keep test names local.
+    const sample = {
+        id: 'mf-123', status: 'Pending', kind: 'Video', size: 300000,
+        path: '/Films/One & Two/<title>.mkv', fileName: 'One & Two.mkv',
+        createdAt: '2026-03-05T12:15:00Z', bitrate: 3000, length: 900,
+    };
+    const active = {
+        ...sample, id: 'ui-active', path: '/Films/Other.mkv', status: 'Processing', progress: 37,
+        fileName: 'Long title ' + '2160p.WebRip.HEVC10.'.repeat(8) + 'mkv',
+        videoProfileName: 'Main10', videoRuleName: 'High resolution <4K>', videoEncoderName: 'libx265',
+    };
+    await page.route('**/api/queue/stats', route =>
+        route.fulfill({ json: { pending: 1, processing: 1, completed: 0, failed: 0, total: 2 } }));
+    await page.route('**/api/queue/items?*', route =>
+        route.fulfill({ json: { items: [sample], total: 1, processing: [active] } }));
+    await page.setViewportSize(phone);
+    await page.reload();
+    const file = $('#work-item-mf-123 .work-file');
+    await file.waitFor();
+    assert.equal(await file.getAttribute('title'), sample.fileName);
+    assert.equal(await file.locator('.work-extension').textContent(), '.mkv');
+    await file.tap();
+    assert.equal(await $('#job-facts-mf-123 h2').textContent(), sample.fileName);
+    assert.equal(await file.getAttribute('aria-expanded'), 'true');
+    assert.equal(await $('#job-facts-mf-123 .source-path dd').textContent(), sample.path);
+    assert(await $('#job-facts-mf-123').getByText('Added', {exact: true}).isVisible());
+    await page.keyboard.press('Escape');
+    assert(await $('#job-facts-mf-123').isHidden());
+
+    const transfer = $('#work-item-ui-active');
+    assert.equal(await transfer.locator('.progress-label').textContent(), '37%');
+    assert.equal(await transfer.getByRole('progressbar').getAttribute('aria-valuenow'), '37');
+    assert.equal(await $('#processingCount').textContent(), '1');
+    assert.equal(await $('#pendingCount').textContent(), '1');
+    assert(await transfer.locator('.work-summary [data-action="log"]').isVisible());
+    assert(await file.locator('..').locator('[data-action="prioritize"]').isVisible());
+    await $('#queueFilterTabs [data-filter="Active"]').tap();
+    await $('#activeFilter').fill('other encode');
+    await $('#activeEmpty').waitFor();
+    assert(await transfer.isHidden());
+    await $('#activeFilter').fill('libx265');
+    await transfer.waitFor();
+    assert(await file.isHidden());
+    await $('.filter-clear').tap();
+    assert(await transfer.locator('.work-facts').isHidden());
+    await transfer.locator('.work-file').tap();
+    assert(await transfer.locator('.work-facts').getByText(active.videoProfileName, {exact: true}).isVisible());
+    assert(await transfer.getByText(active.videoRuleName, {exact: true}).isVisible());
+    assert(await transfer.locator('.work-facts').getByRole('button', {name: 'View log'}).isVisible());
+    assert(await transfer.locator('.work-facts').getByRole('button', {name: 'Stop or cancel'}).isVisible());
+    assert(await transfer.locator('.work-facts').getByText(active.videoEncoderName, {exact: true}).isVisible());
+    await page.setViewportSize({ width: 320, height: 700 });
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await transfer.getByRole('button', {name: 'Close job details'}).tap();
+    assert(await transfer.locator('.work-facts').isHidden());
+    await page.evaluate(async job => {
+        const { updateWorkItemDom } = await import('/js/queue/work-item-renderer.js');
+        const row = document.getElementById('work-item-ui-active');
+        updateWorkItemDom(row, { ...job, status: 'Downloading', transferProgress: 81 });
+        row.dataset.status = 'Downloading';
+    }, active);
+    assert.equal(await transfer.locator('.progress-label').textContent(), '81%');
+    assert.equal(await transfer.getByRole('progressbar').getAttribute('aria-valuenow'), '81');
+    assert.equal(await transfer.getByRole('progressbar').getAttribute('aria-label'), 'Downloading');
+
+    // Dispatch hands a database-backed pending row a new job id. Keep
+    // its disclosure open and remove the stale pending row.
+    await file.tap();
+    await page.evaluate(async item => {
+        const { QueueManager } = await import('/js/queue/queue-manager.js');
+        const manager = new QueueManager({ pauseControl: { loadFromServer() {} } });
+        await manager.loadItems();
+        manager.updateItem({ ...item, id: 'live-job', status: 'Processing', progress: 11 });
+    }, sample);
+    assert.equal(await $('#work-item-mf-123').count(), 0);
+    assert.equal(await $('#work-item-live-job .work-file').getAttribute('aria-controls'), 'job-facts-live-job');
+    assert(await $('#job-facts-live-job').isVisible());
+    assert.equal(await $('#pendingCount').textContent(), '0');
+    assert.equal(await $('#processingCount').textContent(), '2');
+    // All live rows remain compact, including on a large cluster.
+    const jobs = Array.from({length: 120}, (_, n) => ({
+        ...active, id: 'worker-job-' + n, assignedNodeName: 'node-' + n,
+        fileName: 'Film ' + (n + 1) + '.mkv', progress: n % 101,
+    }));
+    await page.route('**/api/queue/stats', route =>
+        route.fulfill({json: {pending: 120000, processing: jobs.length, total: jobs.length + 120000}}));
+    await page.route('**/api/queue/items?*', route =>
+        route.fulfill({json: {items: [sample], total: 120000, processing: jobs}}));
+    await page.reload();
+    await $('#work-item-worker-job-119').waitFor({state: 'attached'});
+    for (const viewport of [desktop, phone, { width: 320, height: 720 }]) {
+        await page.setViewportSize(viewport);
+        const visible = await page.evaluate(() => {
+            const tabs = document.getElementById('appNav');
+            const bottom = getComputedStyle(tabs).position === 'fixed' ? tabs.getBoundingClientRect().top : innerHeight;
+            const rows = Array.from(document.querySelectorAll('#processingContainer .work-summary'));
+            return rows.filter(row => row.getBoundingClientRect().bottom <= bottom).length;
+        });
+        assert(visible >= (viewport.width === desktop.width ? 12 : viewport.width === phone.width ? 4 : 3));
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
+    await $('#queueFilterTabs [data-filter="Active"]').tap();
+    await $('#activeFilter').fill('node-119');
+    assert.equal(await $('#processingContainer .work-item:visible').count(), 1);
+    // Abbreviations must not replace the accessible totals. A diagnostic
+    // with no line breaks must not force the job, dialog or page wider.
+    const failure = {
+        ...sample, id: 'big-error', status: 'Failed',
+        fileName: 'Media.part.'.repeat(24) + 'mkv',
+        errorMessage: 'Transcoder failed.\n' + 'a'.repeat(5000) + ' <end>',
+    };
+    await page.route('**/api/queue/stats', route => route.fulfill({
+        json: {pending: 123456789, processing: 0, completed: 1098765432, failed: 34567890, total: 1256790111}
+    }));
+    await page.route('**/api/queue/items?*', route => route.fulfill({
+        json: {items: [failure], processing: [], total: 34567890}
+    }));
+    await page.reload();
+    const message = $('#work-item-big-error .work-info .job-notice');
+    await message.waitFor();
+    const completed = $('#queueFilterTabs [data-filter="Completed"]');
+    assert((await completed.getAttribute('aria-label')).includes(await page.evaluate(() => (1098765432).toLocaleString())));
+    for (const width of [320, 390, 768, 961, 992, 1280]) {
+        await page.setViewportSize({width, height: 780});
+        assert(await page.evaluate(() => {
+            const elements = document.querySelectorAll('#queueFilterTabs button,.work-info,.work-summary,.queue-summary');
+            return document.documentElement.scrollWidth <= innerWidth &&
+                [...elements].every(el => el.scrollWidth <= el.clientWidth + 1);
+        }), 'count or card overflow at width ' + width);
+    }
+    await page.setViewportSize({width: 320, height: 710});
+    await $('#queueFilterTabs [data-filter="Failed"]').tap();
+    assert.equal(await $('#queueTitle').getAttribute('data-count'), await page.evaluate(() => (34567890).toLocaleString()));
+    await message.tap();
+    const diagnostic = $('.work-facts.open .job-notice');
+    assert.equal(await diagnostic.textContent(), failure.errorMessage);
+    assert(await diagnostic.evaluate(el => el.scrollHeight > el.clientHeight && el.scrollWidth <= el.clientWidth + 1));
+    assert(await $('.work-facts.open .retry-btn').isVisible());
+    await page.keyboard.press('Escape');
+    assert.deepEqual(writes, []);
+    assert.deepEqual(errors, []);
+    console.log(`Passed: ${links.length} pages, ${sections.length} settings sections, touch, keyboard and worker visibility.`);
+} finally {
+    await browser.close();
+}

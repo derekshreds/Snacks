@@ -53,9 +53,9 @@ const edits = [
     {
         file: 'Snacks/wwwroot/docs/index.html',
         update: text => text
-            .replace(/Documents Snacks v\d+\.\d+\.\d+/g, `Documents Snacks v${version}`)
+            .replace(/Documents snacks v\d+\.\d+\.\d+/g, `Documents snacks v${version}`)
             .replace(/the v\d+\.\d+\.\d+ contract/g, `the v${version} contract`)
-            .replace(/Snacks documentation for v\d+\.\d+\.\d+/g, `Snacks documentation for v${version}`)
+            .replace(/snacks documentation for v\d+\.\d+\.\d+/g, `snacks documentation for v${version}`)
             .replace(/Electron \d+ wraps/g, `Electron ${electronMajor} wraps`)
     },
     {

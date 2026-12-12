@@ -26,8 +26,10 @@ export class AutoScanPanel {
     /**
      * @param {object} deps
      * @param {{ openFolder(path: string): void }} deps.nodeOverrideDialog
+     * @param {(config: object) => void} [deps.onConfig]
      */
-    constructor({ nodeOverrideDialog } = {}) {
+    constructor({ nodeOverrideDialog, onConfig } = {}) {
+        this._onConfig = onConfig;
         this._nodeOverrideDialog = nodeOverrideDialog;
 
         /**
@@ -96,6 +98,7 @@ export class AutoScanPanel {
         try {
             const config = await autoScanApi.getConfig();
             this._lastConfig = config;
+            this._onConfig?.(config);
 
             if (fullLoad) {
                 const enabledEl  = document.getElementById('autoScanEnabled');
@@ -243,6 +246,10 @@ export class AutoScanPanel {
     async _setEnabled(enabled) {
         try {
             await autoScanApi.setEnabled(enabled);
+            if (this._lastConfig) {
+                this._lastConfig.enabled = enabled;
+                this._onConfig?.(this._lastConfig);
+            }
         } catch (err) {
             showToast('Error updating auto-scan: ' + err.message, 'danger');
         }
@@ -253,6 +260,10 @@ export class AutoScanPanel {
 
         try {
             await autoScanApi.setInterval(minutes);
+            if (this._lastConfig) {
+                this._lastConfig.intervalMinutes = minutes;
+                this._onConfig?.(this._lastConfig);
+            }
         } catch (err) {
             showToast('Error updating scan interval: ' + err.message, 'danger');
         }

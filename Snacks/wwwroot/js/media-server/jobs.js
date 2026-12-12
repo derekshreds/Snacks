@@ -132,7 +132,7 @@ function renderState() {
         // Idle time always has work of its own: intro and credits of every episode (and, with previews on, the titles Home lists).
         sentence = 'Nothing to do. New work arrives when titles are played, opened or shown on Home, and for the rest of the library while the server is idle.';
     }
-    if (data.pausedPinned) sentence += ' The pause switch is pinned by SNACKS_MEDIA_MediaJobsPaused: a change here lasts until Snacks restarts.';
+    if (data.pausedPinned) sentence += ' The pause switch is pinned by SNACKS_MEDIA_MediaJobsPaused: a change here lasts until snacks restarts.';
     if (data.settings && !data.settings.previewsEnabled) sentence += ' Motion previews are turned off.';
     const advance = (data.libraries ?? []).filter(l => l.trickplayEnabled).map(l => l.name);
     if (advance.length) sentence += ` Thumbnails are made in advance for ${advance.map(n => `“${n}”`).join(', ')}, up to the size limit.`;

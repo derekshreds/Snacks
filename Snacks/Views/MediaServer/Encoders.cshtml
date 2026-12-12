@@ -12,10 +12,10 @@
          *@
 <div class="media-server-page ms-encoders-page">
 
-    <div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
+    <div class="page-heading">
         <div>
-            <h3 class="mb-0"><i class="fas fa-microchip me-2 text-primary"></i>Encoders</h3>
-            <small class="text-muted">How this server encodes for players: which encoders passed their self-test, which HDR tone mappers work, and how fast each one is.</small>
+            <h1><i class="fas fa-microchip"></i>Playback encoders</h1>
+            <p>Check encoder speed, self-test results and HDR tone mapping support.</p>
         </div>
         <div class="d-flex gap-2">
             <button id="mediaServerEncodersRefreshBtn" class="btn btn-sm btn-outline-secondary" title="Refresh"><i class="fas fa-arrows-rotate"></i><span class="d-none d-sm-inline ms-1">Refresh</span></button>
@@ -55,8 +55,8 @@
                 </div>
             </div>
             <div class="card-footer small text-muted">
-                Each encoder is checked once per FFmpeg build: Snacks forces keyframes at irregular frames and checks every one landed
-                where asked, and that two runs write the same header. A failed check never stops playback — Snacks just encodes
+                Each encoder is checked once per FFmpeg build: snacks forces keyframes at irregular frames and checks every one landed
+                where asked, and that two runs write the same header. A failed check never stops playback — snacks just encodes
                 smaller chunks or a header per segment for that encoder, or uses another one.
             </div>
         </div>

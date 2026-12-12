@@ -1,29 +1,28 @@
 @inject Snacks.MediaServer.MediaServerFeature MediaServerFeature
-@*
-    "Media Server" menu of the optional media server. The layout renders it only on masters and
-    standalone installs (never on cluster worker nodes, which cannot run the media server). It is
-    hidden while the media server is off and shown/hidden live by the Settings → Media Server tab
-    and the MediaServerStateChanged SignalR event. The playback pages (Now playing, History,
-    Encoders, Background jobs) sit below the divider. A page rendered while the media server is off does
-    not carry it; GET /media-server/fragments (_MediaServerFragments) does, and wwwroot/js/media-server/loader.js
-    inserts it after the Health link when the media server is turned on.
-                       *@
+@* The shared shell requests this fragment on first enable. Workers never get these links. *@
 @if (!MediaServerFeature.IsEnabled && ViewData["MediaServerFragments"] is not true)
 {
     return;
 }
-<div class="dropdown me-2" id="mediaServerNav" data-role-visible="master standalone" hidden="@(!MediaServerFeature.IsEnabled)">
-    <button class="btn btn-outline-secondary btn-sm dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="Media Server"><i class="fas fa-circle-play"></i><span class="d-none d-md-inline ms-1">Media Server</span></button>
-    <ul class="dropdown-menu dropdown-menu-end">
-        <li><a class="dropdown-item" href="/media-server" data-spa-link><i class="fas fa-gauge me-2"></i>Overview</a></li>
-        <li><a class="dropdown-item" href="/media-server/libraries" data-spa-link><i class="fas fa-photo-film me-2"></i>Libraries</a></li>
-        <li><a class="dropdown-item" href="/media-server/catalog" data-spa-link><i class="fas fa-wand-magic-sparkles me-2"></i>Catalog &amp; matching</a></li>
-        <li><a class="dropdown-item" href="/media-server/players" data-spa-link><i class="fas fa-users me-2"></i>Players &amp; households</a></li>
-        <li><a class="dropdown-item" href="/media-server/import" data-spa-link><i class="fas fa-file-import me-2"></i>Import watch history</a></li>
-        <li><hr class="dropdown-divider"></li>
-        <li><a class="dropdown-item" href="/media-server/now-playing" data-spa-link><i class="fas fa-tower-broadcast me-2"></i>Now playing</a></li>
-        <li><a class="dropdown-item" href="/media-server/history" data-spa-link><i class="fas fa-clock-rotate-left me-2"></i>History</a></li>
-        <li><a class="dropdown-item" href="/media-server/encoders" data-spa-link><i class="fas fa-microchip me-2"></i>Encoders</a></li>
-        <li><a class="dropdown-item" href="/media-server/jobs" data-spa-link><i class="fas fa-images me-2"></i>Background jobs</a></li>
-    </ul>
+<div id="mediaServerNav" class="dropdown" data-role-visible="master standalone" hidden="@(!MediaServerFeature.IsEnabled)">
+    <button type="button" class="server-menu-toggle" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false" aria-controls="serverMenu">
+        <svg class="panel-icon" aria-hidden="true"><use href="#sn-server"/></svg><span><span class="server-label">Media </span>Server</span><svg class="panel-icon" aria-hidden="true"><use href="#sn-down"/></svg>
+    </button>
+    <div class="dropdown-menu" id="serverMenu">
+        <div>
+            <div class="nav-group-label">Media server</div>
+            <a href="/media-server" class="dropdown-item" data-spa-link><svg class="panel-icon" aria-hidden="true"><use href="#sn-overview"/></svg>Overview</a>
+            <a href="/media-server/libraries" class="dropdown-item" data-spa-link><svg class="panel-icon" aria-hidden="true"><use href="#sn-folder"/></svg>Libraries</a>
+            <a href="/media-server/catalog" class="dropdown-item" data-spa-link><svg class="panel-icon" aria-hidden="true"><use href="#sn-catalog"/></svg>Catalog &amp; matching</a>
+            <a href="/media-server/players" class="dropdown-item" data-spa-link><svg class="panel-icon" aria-hidden="true"><use href="#sn-players"/></svg>Players &amp; households</a>
+            <a href="/media-server/import" class="dropdown-item" data-spa-link><svg class="panel-icon" aria-hidden="true"><use href="#sn-import"/></svg>Import watch history</a>
+        </div>
+        <div>
+            <div class="nav-group-label">Playback</div>
+            <a href="/media-server/now-playing" class="dropdown-item" data-spa-link><svg class="panel-icon" aria-hidden="true"><use href="#sn-playback"/></svg>Now playing</a>
+            <a href="/media-server/history" class="dropdown-item" data-spa-link><svg class="panel-icon" aria-hidden="true"><use href="#sn-history"/></svg>History</a>
+            <a href="/media-server/encoders" class="dropdown-item" data-spa-link><svg class="panel-icon" aria-hidden="true"><use href="#sn-chip"/></svg>Encoders</a>
+            <a href="/media-server/jobs" class="dropdown-item" data-spa-link><svg class="panel-icon" aria-hidden="true"><use href="#sn-queue"/></svg>Background jobs</a>
+        </div>
+    </div>
 </div>

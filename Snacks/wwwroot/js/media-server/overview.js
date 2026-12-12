@@ -50,7 +50,8 @@ function render(status) {
     badge.textContent = status.nodeRole ? 'Worker node' : label.text;
     badge.className   = `badge ${status.nodeRole ? 'text-bg-secondary' : label.cls}`;
 
-    $('mediaServerOverviewSummary').innerHTML = summaryHtml(status);
+    $('mediaServerOverviewSummary').textContent = accessSummary(status);
+    $('mediaServerOverviewLive').hidden = status.state !== 'on' || status.nodeRole;
 
     const errorBox = $('mediaServerOverviewError');
     errorBox.textContent = status.error ?? '';
@@ -60,48 +61,53 @@ function render(status) {
     $('mediaServerOverviewStorage').innerHTML = storageHtml(status);
 }
 
-function summaryHtml(status) {
-    if (status.nodeRole)
-        return '<p class="mb-0">This instance is a cluster worker node. The media server runs only on the master or a standalone install.</p>';
+function accessSummary(status) {
+    if (status.nodeRole) return 'The media server runs on the master or a standalone install.';
     if (status.state === 'on') {
-        const remote = status.remotePlayers?.effective
-            ? 'Players may also connect from outside your local network.'
-            : 'Players connect from your local network only.';
-        return `<p class="mb-0">The media server is running. ${escapeHtml(remote)}</p>`;
+        const access = status.remotePlayers?.effective ? 'Local and remote players' : 'Local players only';
+        const auth = status.adminAuthEnabled ? 'Control panel sign-in enabled' : 'Control panel sign-in disabled';
+        return `${access} · ${auth}`;
     }
-    if (status.state === 'starting') return '<p class="mb-0">Preparing storage and the media database…</p>';
-    if (status.state === 'error')    return '<p class="mb-0">The media server is enabled but could not start. Open Settings to fix the problem.</p>';
-    return '<p class="mb-0">The media server is off, so Snacks runs as a transcoder only. Turn it on under Settings &rarr; Media Server.</p>';
+    if (status.state === 'starting') return 'Preparing storage and the media database…';
+    if (status.state === 'error') return 'Could not start the media server. Check Media Server settings.';
+    return 'Transcoding only. Open Settings to enable the media server.';
 }
 
 function countsHtml(counts) {
     if (!counts) return '<span class="text-muted small">Available while the media server is running.</span>';
     const rows = [
-        ['Libraries',        counts.libraries],
-        ['Catalog items',    counts.catalogItems],
-        ['Files',            counts.files],
-        ['Player accounts',  counts.players],
-        ['Signed-in devices', counts.devices],
+        ['Libraries',        counts.libraries,   'fa-photo-film',   '/media-server/libraries'],
+        ['Catalog items',    counts.catalogItems, 'fa-layer-group',  '/media-server/catalog'],
+        ['Files',            counts.files,       'fa-file-video'],
+        ['Player accounts',  counts.players,     'fa-users',        '/media-server/players'],
+        ['Signed-in devices', counts.devices,    'fa-desktop',      '/media-server/players'],
     ];
-    return '<dl class="row mb-0">' + rows.map(([name, value]) =>
-        `<dt class="col-7 fw-normal text-muted">${escapeHtml(name)}</dt><dd class="col-5 mb-1 text-end">${escapeHtml(String(value))}</dd>`).join('') + '</dl>';
+    return rows.map(([name, value, icon, path]) => {
+        const content = `<i class="fas ${icon}"></i>${name}<strong>${Number(value).toLocaleString()}</strong>`;
+        return path
+            ? `<a href="${path}" data-spa-link>${content}<i class="fas fa-chevron-right"></i></a>`
+            : `<div>${content}</div>`;
+    }).join('');
 }
 
 function storageHtml(status) {
-    const line = (label, entry) => {
+    const line = (label, entry, state) => `
+        <div class="server-path">
+            <div><strong>${label}</strong>${entry?.isDefault ? ' <small class="text-muted">Default</small>' : ''}
+                <small>${state}</small></div>
+            <code>${escapeHtml(entry?.path ?? '')}</code>
+        </div>`;
+    const folder = (label, entry) => {
         if (!entry) return '';
         const state = entry.error ? `<span class="text-danger">${escapeHtml(entry.error)}</span>`
-            : entry.writable ? '<span class="text-success">writable</span>'
-            : entry.exists ? '<span class="text-muted">exists</span>'
-            : '<span class="text-muted">not created yet</span>';
-        return `<div class="mb-2"><div class="small text-muted">${escapeHtml(label)}${entry.isDefault ? ' (default)' : ''}</div>`
-            + `<code class="small">${escapeHtml(entry.path)}</code><div class="small">${state}</div></div>`;
+            : entry.writable ? '<span class="text-success"><i class="fas fa-check me-1"></i>Writable</span>'
+            : entry.exists ? 'Exists' : 'Not created yet';
+        return line(label, entry, state);
     };
     const db = status.database;
-    return line('Metadata', status.storage?.metadata)
-        + line('Transcode cache', status.storage?.transcodeCache)
-        + `<div><div class="small text-muted">Database</div><code class="small">${escapeHtml(db?.path ?? '')}</code>`
-        + `<div class="small text-muted">${db?.exists ? escapeHtml(formatBytes(db.sizeBytes)) : 'not created yet'}</div></div>`;
+    return folder('Metadata', status.storage?.metadata)
+        + folder('Transcode cache', status.storage?.transcodeCache)
+        + line('Database', db, db?.exists ? formatBytes(db.sizeBytes) : 'Not created yet');
 }
 
 function formatBytes(bytes) {

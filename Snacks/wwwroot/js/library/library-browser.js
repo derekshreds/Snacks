@@ -98,11 +98,11 @@ export class LibraryBrowser {
 
             container.innerHTML = data.directories.map(dir => `
                 <div class="directory-item p-2 border-bottom d-flex justify-content-between align-items-center">
-                    <div class="flex-grow-1" data-path="${escapeHtml(dir.path)}" data-count="${dir.videoCount}" style="cursor: pointer;">
+                    <button type="button" class="flex-grow-1 library-folder" data-path="${escapeHtml(dir.path)}" data-count="${dir.videoCount}">
                         <i class="fas ${dir.videoCount === 0 ? 'fa-hdd' : 'fa-folder'} text-warning me-2"></i>
                         <span>${escapeHtml(dir.name)}</span>
                         ${dir.videoCount > 0 ? `<small class="text-muted ms-2">${dir.videoCount} videos</small>` : ''}
-                    </div>
+                    </button>
                     <button class="btn btn-sm btn-link p-0 ms-2 watch-dir-btn" data-path="${escapeHtml(dir.path)}" title="Watch (Auto-Scan)">
                         <i class="fas fa-eye" style="color: var(--primary); opacity: 0.6;"></i>
                     </button>
@@ -142,32 +142,32 @@ export class LibraryBrowser {
             container.innerHTML = '<div class="text-center"><div class="spinner-border" role="status"></div></div>';
             const data = await libraryApi.getSubdirectories(directoryPath);
 
-            let html = '';
+            let html = `<div class="browser-path" title="${escapeHtml(directoryPath)}">${escapeHtml(directoryPath)}</div>`;
 
             // Header rows: back, process this folder (shallow), process with subfolders, watch.
-            html += `<div class="directory-item p-2 border-bottom" id="dirBack" style="cursor:pointer;">
+            html += `<button type="button" class="directory-item p-2 border-bottom" id="dirBack">
                 <i class="fas fa-arrow-left text-muted me-2"></i><span class="text-muted">Back</span>
-            </div>`;
-            html += `<div class="directory-item p-2 border-bottom bg-success bg-opacity-10" id="dirProcess" style="cursor:pointer;">
+            </button>`;
+            html += `<button type="button" class="directory-item p-2 border-bottom bg-success bg-opacity-10" id="dirProcess">
                 <i class="fas fa-play text-success me-2"></i><span>Process This Folder</span>
-            </div>`;
-            html += `<div class="directory-item p-2 border-bottom bg-success bg-opacity-10" id="dirProcessRecursive" style="cursor:pointer;">
+            </button>`;
+            html += `<button type="button" class="directory-item p-2 border-bottom bg-success bg-opacity-10" id="dirProcessRecursive">
                 <i class="fas fa-layer-group text-success me-2"></i><span>Process Folder + Subfolders</span>
-            </div>`;
-            html += `<div class="directory-item p-2 border-bottom" id="dirAnalyze" style="cursor:pointer; opacity: 0.8;">
+            </button>`;
+            html += `<button type="button" class="directory-item p-2 border-bottom" id="dirAnalyze">
                 <i class="fas fa-search me-2" style="color: var(--bs-info);"></i><span>Analyze (Dry Run)</span>
-            </div>`;
-            html += `<div class="directory-item p-2 border-bottom" id="dirWatch" style="cursor:pointer; opacity: 0.8;">
+            </button>`;
+            html += `<button type="button" class="directory-item p-2 border-bottom" id="dirWatch">
                 <i class="fas fa-eye me-2" style="color: var(--primary);"></i><span>Watch This Folder (Auto-Scan)</span>
-            </div>`;
+            </button>`;
 
             if (data.directories.length === 0) {
                 html += '<div class="text-muted text-center py-3"><small>No subdirectories</small></div>';
             } else {
                 html += data.directories.map(dir => `
-                    <div class="directory-item p-2 border-bottom" data-path="${escapeHtml(dir.path)}" style="cursor:pointer;">
+                    <button type="button" class="directory-item p-2 border-bottom" data-path="${escapeHtml(dir.path)}">
                         <i class="fas fa-folder text-warning me-2"></i><span>${escapeHtml(dir.name)}</span>
-                    </div>`).join('');
+                    </button>`).join('');
             }
 
             container.innerHTML = html;
@@ -346,7 +346,10 @@ export class LibraryBrowser {
 
         closeModal(MODAL_ID);
         this._selectedFiles.clear();
-        showToast(`Scanning ${fileCount} file(s)...`, 'info');
+        // Fast scans finish before a progress toast would be useful.
+        const scanning = setTimeout(() => {
+            showToast(`Scanning ${fileCount} ${fileCount === 1 ? 'file' : 'files'}…`, 'info');
+        }, 500);
 
         let successCount = 0;
         for (const filePath of filePaths) {
@@ -358,7 +361,8 @@ export class LibraryBrowser {
             }
         }
 
-        showToast(`Added ${successCount} file(s) to transcoding queue`, 'success');
+        clearTimeout(scanning);
+        showToast(`Queued ${successCount} ${successCount === 1 ? 'file' : 'files'}`, 'success');
     }
 
     /**
