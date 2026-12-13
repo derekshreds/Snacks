@@ -431,8 +431,8 @@ public sealed class ArrRescanTests : IDisposable
         var servers = new FakeServers(series: SeriesJson, movies: MoviesJson, naming: NamingOn, rename: SeriesRenameJson,
             commandStatuses: ["queued", "started", "completed"]);
         var svc     = NewService(servers, rename: true);
-        var moved   = new ConcurrentQueue<(string, string)>();
-        svc.FileRenamed = (from, to) => { moved.Enqueue((from, to)); return Task.CompletedTask; };
+        var moved   = new ConcurrentQueue<(string, string, string)>();
+        svc.FileRenamed = (from, placed, to) => { moved.Enqueue((from, placed, to)); return Task.CompletedTask; };
 
         var original = ShowDir + "/Season 01/Some Show - S01E01.mkv";
         svc.QueueArrRescan(original, MediaKind.Video);
@@ -454,7 +454,7 @@ public sealed class ArrRescanTests : IDisposable
         polls.Should().HaveCountGreaterThanOrEqualTo(4, "three scan polls, then the rename's");
         polls[2].Should().BeLessThan(paths.IndexOf("/api/v3/config/mediamanagement"), "nothing is read for the rename until the scan completed");
 
-        moved.Should().Equal((original, Path.Combine(ShowDir, "Season 01", "Some Show - S01E01 - Pilot [AV1].mkv")));
+        moved.Should().Equal((original, original, Path.Combine(ShowDir, "Season 01", "Some Show - S01E01 - Pilot [AV1].mkv")));
     }
 
 
@@ -463,8 +463,8 @@ public sealed class ArrRescanTests : IDisposable
     {
         var servers = new FakeServers(series: SeriesJson, movies: MoviesJson, naming: NamingOn, rename: MovieRenameJson);
         var svc     = NewService(servers, rename: true);
-        var moved   = new ConcurrentQueue<(string, string)>();
-        svc.FileRenamed = (from, to) => { moved.Enqueue((from, to)); return Task.CompletedTask; };
+        var moved   = new ConcurrentQueue<(string, string, string)>();
+        svc.FileRenamed = (from, placed, to) => { moved.Enqueue((from, placed, to)); return Task.CompletedTask; };
 
         // The original was an MP4; the replacement Radarr found is an MKV of the same name.
         var original = MovieDir + "/Some Movie (2010).mp4";
@@ -476,7 +476,7 @@ public sealed class ArrRescanTests : IDisposable
         rename.Body.GetProperty("movieId").GetInt32().Should().Be(9);
         FilesOf(rename).Should().Equal(55);
         servers.Urls.Should().Contain("/api/v3/rename?movieId=9");
-        moved.Should().Equal((original, Path.Combine(MovieDir, "Some Movie (2010) [AV1].mkv")));
+        moved.Should().Equal((original, Path.ChangeExtension(original, ".mkv"), Path.Combine(MovieDir, "Some Movie (2010) [AV1].mkv")));
     }
 
 

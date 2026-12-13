@@ -6,6 +6,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Snacks.Controllers;
 using Snacks.MediaServer.Data;
 using Snacks.MediaServer.Library.FileEvents;
+using Snacks.MediaServer.Library.Scanning;
+using Snacks.MediaServer.Playback.Extras;
 using Snacks.Models;
 using Snacks.Services;
 using Snacks.Tests.Fixtures;
@@ -20,7 +22,12 @@ internal sealed class RecordingFileEvents : IMediaFileEvents
 
     public bool Throw { get; init; }
 
+    public IDisposable? BeginFileWrite(params string[] paths) => Throw ? throw new InvalidOperationException("consumer failure") : null;
+
     public void FileReplaced(string oldPath, string newPath) => Add($"replaced|{oldPath}|{newPath}");
+
+    public void ReplacementRenamed(string originalPath, string placedPath, string renamedPath)
+        => Add($"renamed|{originalPath}|{placedPath}|{renamedPath}");
 
     public void OutputProduced(string sourcePath, string outputPath) => Add($"output|{sourcePath}|{outputPath}");
 
@@ -54,6 +61,7 @@ public sealed class FileEventTests
         sink.FileDeleted("/a.mkv");
         concrete.DroppedWhileDisabled.Should().Be(3);
         concrete.Accepted.Should().Be(0);
+        sink.BeginFileWrite("/a.mkv").Should().BeNull();
         context.AnyDatabaseFileExists().Should().BeFalse("events never touch the database while off");
 
         await context.SetEnabledAsync(true);
@@ -63,9 +71,34 @@ public sealed class FileEventTests
         // Full queue: extra events are dropped and counted, never awaited or thrown.
         for (var i = 0; i < MediaFileEventSink.Capacity + 10; i++) sink.FileDeleted($"/c{i}.mkv");
         concrete.DroppedFull.Should().BeGreaterThanOrEqualTo(10);
+        sink.FileReplaced("/full.mkv", "/full.mp4");
+        concrete.IsBusy("/full.mp4").Should().BeFalse("a dropped event must release its paths");
         var act = () => { sink.FileReplaced(null!, null!); sink.OutputProduced("", ""); sink.FileDeleted(null!); };
         act.Should().NotThrow();
         await context.SetEnabledAsync(false);
+    }
+
+    [Fact]
+    public async Task Background_work_recognizes_active_local_and_remote_inputs_without_blocking_the_pending_queue()
+    {
+        using var queue = new InMemoryDb();
+        using var context = new MediaServerTestContext(services => services.AddSingleton(sp =>
+            new TranscodingService(sp.GetRequiredService<FileService>(), new FfprobeService(), new NullHubContext(), queue.CreateRepository(),
+                                   mediaFileEvents: sp.GetRequiredService<IMediaFileEvents>())));
+        await context.SetEnabledAsync(true);
+        var sink = context.Services.GetRequiredService<MediaFileEventSink>();
+        var encoder = context.Services.GetRequiredService<TranscodingService>();
+        var item = new WorkItem { Path = Path.Combine(context.WorkDir, "Movie.mkv"), FileName = "Movie.mkv", Kind = MediaKind.Video };
+        encoder.RequeueWorkItem(item, silent: true);
+        sink.IsBusy(item.Path).Should().BeFalse();
+        foreach (var status in new[] { WorkItemStatus.Uploading, WorkItemStatus.Processing, WorkItemStatus.Downloading })
+        {
+            item.Status = status;
+            sink.IsBusy(item.Path).Should().BeTrue();
+            sink.IsBusy(Path.Combine(context.WorkDir, "Another.mkv")).Should().BeFalse();
+        }
+        item.Status = WorkItemStatus.NoSavings;
+        sink.IsBusy(item.Path).Should().BeFalse();
     }
 
     /******************************************************************
@@ -73,6 +106,148 @@ public sealed class FileEventTests
      ******************************************************************/
 
     private static MediaFileEvent Event(MediaFileEventKind kind, string path, string? other = null) => new(kind, path, other, DateTime.UtcNow);
+
+    [Fact]
+    public async Task A_parked_source_a_long_running_staging_file_and_a_pending_swap_stay_out_of_scans()
+    {
+        using var context = new MediaServerTestContext();
+        await context.SetEnabledAsync(true);
+        var sink = context.Services.GetRequiredService<MediaFileEventSink>();
+        using var h = new LibraryHarness(configure: s => s.AddSingleton(context.Services.GetRequiredService<MediaFileActivity>()));
+        var library = await h.CreateLibraryAsync(LibraryKind.Video);
+        var source = h.Write("One (2001).mkv");
+        await h.ScanAsync(library);
+        var before = await h.FileAsync("One (2001).mkv");
+        var final = h.PathOf("One (2001).mp4");
+        using (sink.BeginFileWrite(source, final, h.PathOf("One (2001) [snacks].mp4")))
+        {
+            File.Move(source, source + ".snacks.bak");
+            h.Write("One (2001) [snacks].mp4", age: TimeSpan.FromHours(2));
+            h.Write("Two (2002).mkv");
+            var scan = await h.ScanAndProbeAsync(library, new LibraryScanOptions { IgnoreMissingGuard = true });
+            (scan.Counts.FilesAdded, scan.Counts.FilesMissing, scan.Counts.FilesRebound).Should().Be((1, 0, 0));
+            h.Probe.Calls.Should().Equal(h.PathOf("Two (2002).mkv"));
+            (await h.FileAsync("One (2001).mkv")).ProbeAttempts.Should().Be(0);
+            h.Move("One (2001) [snacks].mp4", "One (2001).mp4");
+            sink.FileReplaced(source, final);
+        }
+
+        sink.IsBusy(final).Should().BeTrue("the library has not consumed the event yet");
+        var pending = await h.ScanAsync(library, new LibraryScanOptions { IgnoreMissingGuard = true });
+        (pending.Counts.FilesAdded, pending.Counts.FilesMissing, pending.Counts.FilesRebound).Should().Be((0, 0, 0));
+        await h.Events.HandleAsync(await sink.Reader.ReadAsync(), CancellationToken.None);
+        sink.IsBusy(source).Should().BeFalse();
+        sink.IsBusy(final).Should().BeFalse();
+        (await h.FileAsync("One (2001).mp4")).Id.Should().Be(before.Id);
+    }
+
+    [Fact]
+    public async Task A_scan_that_walked_the_old_path_cannot_undo_an_event_committed_during_preparation()
+    {
+        using var h = new LibraryHarness();
+        var library = await h.CreateLibraryAsync(LibraryKind.Video);
+        var source = h.Write("One (2001).mkv");
+        var unrelated = h.Write("Two (2002).mkv");
+        await h.ScanAndProbeAsync(library);
+        var before = await h.FileAsync("One (2001).mkv");
+        File.Delete(unrelated);
+        var other = h.Write("Two (2002).mp4"); // force a duration check before the write gate
+        h.Probe.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scan = h.ScanAsync(library, new LibraryScanOptions { IgnoreMissingGuard = true });
+        try
+        {
+            await Playback.EngineTestSupport.WaitUntilAsync(() => h.Probe.Calls.Contains(other), "scan enumerated the original file");
+            var final = h.PathOf("One (2001).mp4");
+            using var swap = h.Services.GetRequiredService<MediaFileActivity>().BeginWrite(source, final);
+            File.Delete(source);
+            h.Write("One (2001).mp4");
+            await h.Events.HandleAsync(Event(MediaFileEventKind.Replaced, source, final), CancellationToken.None);
+        }
+        finally { h.Probe.Gate.SetResult(); }
+        var result = await scan;
+        result.Error.Should().BeNull();
+        (result.Counts.FilesMissing, result.Counts.FilesAdded, result.Counts.FilesRebound).Should().Be((0, 0, 1));
+        var after = await h.FileAsync("One (2001).mp4");
+        (after.Id, after.MissingSince).Should().Be((before.Id, (DateTime?)null));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Only_a_finished_preview_of_the_verified_source_follows_a_same_path_replacement(bool sourceChanged, bool outputChanged)
+    {
+        using var h = new LibraryHarness();
+        var library = await h.CreateLibraryAsync(LibraryKind.Video);
+        var path = h.Write("Rho (2001).mkv");
+        await h.ScanAndProbeAsync(library);
+        var before = await h.FileAsync("Rho (2001).mkv");
+        var item = (await h.ItemsOfFileAsync(before.Id)).Single();
+        await using var db = h.Db();
+        MediaAsset Asset(MediaAssetKind kind, MediaAssetState state, long delta = 0) => new()
+        {
+            Kind = kind, State = state, FileSize = before.Size + delta, FileMtime = before.Mtime, LibraryFileId = before.Id, CatalogItemId = item,
+            ContentKey = TrickplayLayout.NewUrlKey(), UrlKey = state == MediaAssetState.Ready ? TrickplayLayout.NewUrlKey() : null,
+            GeneratorVersion = PreviewPlan.GeneratorVersion, RequestedAt = DateTime.UtcNow,
+        };
+        var current = Asset(MediaAssetKind.Preview, MediaAssetState.Ready);
+        db.MediaAssets.AddRange(current, Asset(MediaAssetKind.Preview, MediaAssetState.Ready, -1),
+            Asset(MediaAssetKind.Preview, MediaAssetState.Queued), Asset(MediaAssetKind.Preview, MediaAssetState.Failed),
+            Asset(MediaAssetKind.Trickplay, MediaAssetState.Ready), Asset(MediaAssetKind.ResumeFrame, MediaAssetState.Ready),
+            Asset(MediaAssetKind.Markers, MediaAssetState.Ready));
+        await db.SaveChangesAsync();
+        if (sourceChanged) File.AppendAllText(path, " ");
+        var input = LibraryEnumerator.Stat(path);
+        h.Write("Rho (2001).mkv", new FakeMedia { Width = 960 }, TimeSpan.FromHours(2));
+        var versions = new ReplacementVersions(input, LibraryEnumerator.Stat(path));
+        if (outputChanged) File.AppendAllText(path, " ");
+        await h.Events.HandleAsync(Event(MediaFileEventKind.Replaced, path, path) with { Versions = versions }, CancellationToken.None);
+        var replaced = await h.FileAsync("Rho (2001).mkv");
+        var updated = await db.MediaAssets.AsNoTracking().Where(a => a.FileMtime != before.Mtime).ToListAsync();
+        if (sourceChanged || outputChanged)
+        {
+            updated.Should().BeEmpty("another application changed the input since the scan or the output before the event was handled");
+            return;
+        }
+        var kept = updated.Should().ContainSingle().Which;
+        (kept.Id, kept.FileSize, kept.FileMtime).Should().Be((current.Id, replaced.Size, replaced.Mtime));
+
+        // A later, unrelated overwrite must invalidate even this carried preview.
+        h.Write("Rho (2001).mkv", new FakeMedia { Duration = 45 }, TimeSpan.FromHours(3));
+        await h.ScanAndProbeAsync(library);
+        var external = await h.FileAsync("Rho (2001).mkv");
+        (await db.MediaAssets.AsNoTracking().AnyAsync(a => a.FileMtime == external.Mtime)).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_post_encode_rename_keeps_the_original_identity_even_when_it_beats_the_replacement_event(bool applyFirst)
+    {
+        using var h = new LibraryHarness();
+        var library = await h.CreateLibraryAsync(LibraryKind.Video);
+        var original = h.Write("Rho (2001).mp4");
+        await h.ScanAndProbeAsync(library);
+        var before = await h.FileAsync("Rho (2001).mp4");
+        var item = (await h.ItemsOfFileAsync(before.Id)).Single();
+        File.Delete(original);
+        var placed = h.Write("Rho (2001).mkv", new FakeMedia { Width = 960 });
+        var replacement = Event(MediaFileEventKind.Replaced, original, placed);
+        if (applyFirst)
+        {
+            await h.Events.HandleAsync(replacement, CancellationToken.None);
+            await h.Probes.ProbeDueAsync(null, CancellationToken.None);
+        }
+        var renamed = h.Move("Rho (2001).mkv", "Rho (2001) [AV1].mkv");
+        if (!applyFirst) await h.Events.HandleAsync(replacement, CancellationToken.None);
+        await h.Events.HandleAsync(Event(MediaFileEventKind.Replaced, placed, renamed) with { OriginalPath = original }, CancellationToken.None);
+        var scan = await h.ScanAndProbeAsync(library);
+        (scan.Counts.FilesAdded, scan.Counts.FilesMissing, scan.Counts.FilesRebound).Should().Be((0, 0, 0));
+        var row = await h.FileAsync("Rho (2001) [AV1].mkv");
+        (row.Id, row.AddedAt, row.Width).Should().Be((before.Id, before.AddedAt, (int?)960));
+        (await h.ItemsOfFileAsync(row.Id)).Should().Equal(item);
+        h.Probe.Calls.Should().HaveCount(2, "only the original and the new streams need probing");
+    }
 
     [Fact]
     public async Task FileReplaced_rebinds_in_place_and_reprobes()

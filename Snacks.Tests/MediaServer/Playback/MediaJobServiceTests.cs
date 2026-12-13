@@ -505,6 +505,28 @@ public sealed class MediaJobServiceTests
     }
 
     [Fact]
+    public async Task An_encode_holds_only_its_own_background_job_and_a_rollback_resumes_it_without_an_attempt()
+    {
+        var previews = new ScriptedHandler(MediaAssetKind.Preview);
+        await using var rig = NewRig(extra: previews);
+        await rig.StartAsync();
+        var first = await rig.FileAsync("busy.mkv");
+        var other = await rig.FileAsync("free.mkv");
+        var sink = rig.Context.Services.GetRequiredService<MediaFileEventSink>();
+        using (sink.BeginFileWrite(first.Path))
+        {
+            await rig.Service.RequestAsync(Rig.Request(first, Key(1), MediaJobPriority.HomeCandidate) with { Kind = MediaAssetKind.Preview }, default);
+            await rig.Service.RequestAsync(Rig.Request(other, Key(2), MediaJobPriority.Backfill) with { Kind = MediaAssetKind.Preview }, default);
+            await rig.WaitStateAsync(Key(2), MediaAssetState.Ready);
+            var held = (await rig.RowAsync(Key(1)))!;
+            (held.State, held.Attempts, held.StartedAt).Should().Be((MediaAssetState.Queued, 0, (DateTime?)null));
+            previews.Runs.Should().ContainSingle();
+        }
+        await rig.WaitStateAsync(Key(1), MediaAssetState.Ready);
+        previews.Runs.Should().HaveCount(2);
+    }
+
+    [Fact]
     public async Task A_failed_job_is_retried_a_few_times_then_refused_and_an_unavailable_one_never_again()
     {
         await using var rig = NewRig(o => o.MaxAttempts = 2);

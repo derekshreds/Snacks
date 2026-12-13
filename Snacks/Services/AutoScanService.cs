@@ -402,52 +402,28 @@ public sealed class AutoScanService : IHostedService, IDisposable
     ///     After cluster recovery completes, picks up any remote-assigned items that
     ///     recovery didn't handle (orphans) and re-queues them locally as a safety net.
     /// </summary>
-    private async Task ResumeRemoteQueueItemsAsync()
+    internal async Task ResumeRemoteQueueItemsAsync()
     {
-        if (_clusterService.IsNodeMode) return;
         if (!_clusterService.IsMasterMode) return;
-
         try
         {
-            try
+            // This runs in the background. A slow recovery is not evidence of an orphan.
+            await _clusterService.RecoveryCompleteTask;
+            var assigned = await _mediaFileRepo.GetActiveRemoteJobsAsync();
+            var requeued = 0;
+            foreach (var file in assigned)
             {
-                await _clusterService.RecoveryCompleteTask.WaitAsync(TimeSpan.FromMinutes(3));
-            }
-            catch (TimeoutException)
-            {
-                Log.Warning("Resume: Cluster recovery timed out after 3 minutes — checking for orphaned remote items");
-            }
+                if (file.Status is not (MediaFileStatus.Queued or MediaFileStatus.Processing)
+                    || _clusterService.OwnsRemoteJob(file.RemoteWorkItemId)) continue;
 
-            var options       = LoadEncoderOptions();
-            var queued        = await _mediaFileRepo.GetFilesWithStatusAsync(MediaFileStatus.Queued);
-            var processing    = await _mediaFileRepo.GetFilesWithStatusAsync(MediaFileStatus.Processing);
-            var remoteOrphans = queued.Concat(processing)
-                .Where(f => !string.IsNullOrEmpty(f.AssignedNodeId))
-                .ToList();
-
-            if (remoteOrphans.Count == 0)
-                return;
-
-            Log.Information($"Resume: Checking {remoteOrphans.Count} remote item(s) not recovered by cluster");
-
-            foreach (var file in remoteOrphans)
-            {
-                if (!File.Exists(file.FilePath))
-                {
-                    await _mediaFileRepo.SetStatusAsync(file.FilePath, MediaFileStatus.Unseen);
-                    continue;
-                }
-
-                // Clearing the assignment back to Queued returns the row to the DB
-                // pending queue — the scheduler hydrates it when it reaches the top.
-                Log.Information($"Resume: Orphaned remote item {file.FileName} — clearing assignment and re-queuing");
-                await _mediaFileRepo.ClearRemoteAssignmentAsync(file.FilePath, MediaFileStatus.Queued);
+                var exists = File.Exists(file.FilePath);
+                if (await _mediaFileRepo.ReleaseRemoteOrphanAsync(file, exists) && exists) requeued++;
             }
 
+            if (requeued == 0) return;
+            Log.Information("Resume: Returned {Count} orphaned remote assignments to the queue", requeued);
             _transcodingService.MarkQueueWindowDirty();
-            await _transcodingService.KickQueueAsync(options);
-
-            Log.Information("Resume: Remote orphan check complete");
+            await _transcodingService.KickQueueAsync(LoadEncoderOptions());
         }
         catch (Exception ex)
         {

@@ -72,7 +72,13 @@ try {
     }
 
     await page.setViewportSize(phone);
-    assert(await $('#appNav').evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+    const checkMobileNav = async () => assert(await $('#appNav').evaluate(nav => {
+        const controls = nav.querySelector('.nav-pages').getBoundingClientRect();
+        const { clientWidth, clientHeight } = document.documentElement; // exclude the browser's scrollbars
+        return controls.bottom <= clientHeight && controls.height >= 44 &&
+            [1, clientWidth / 2, clientWidth - 2].every(x => nav.contains(document.elementFromPoint(x, clientHeight - 1)));
+    }), 'controls stay visible and the nav covers the bottom pixel across the screen');
+    await checkMobileNav();
     if (enabled) {
         await $('.server-menu-toggle').tap();
         await $('#serverMenu a[href="/media-server/now-playing"]').tap();
@@ -251,6 +257,7 @@ try {
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     }
     await $('#queueFilterTabs [data-filter="Active"]').tap();
+    await $('.queue-panel[data-view="Active"]').waitFor();
     await $('#activeFilter').fill('node-119');
     assert.equal(await $('#processingContainer .work-item:visible').count(), 1);
 
@@ -281,8 +288,21 @@ try {
     await $('#clusterPanelBody.show').waitFor();
     await $('#queuePagination').scrollIntoViewIfNeeded();
     assert(await $('.queue-overview').evaluate(el => el.getBoundingClientRect().bottom <= 0));
-    await $('[data-page-action="next"]').click();
+    let releasePage;
+    const nextPage = new Promise(resolve => { releasePage = resolve; });
+    await page.route('**/api/queue/items?*skip=24', async route => {
+        await nextPage;
+        return route.fallback();
+    }, {times: 1});
+    const next = $('[data-page-action="next"]');
+    await next.click();
+    const checkPending = async button => assert(await button.evaluate(el =>
+        el.getAttribute('aria-busy') === 'true' && parseFloat(getComputedStyle(el, '::after').height) > 0));
+    await checkPending(next);
+    assert(await $('#work-item-mf-0').isVisible());
+    releasePage();
     await $('#work-item-mf-24').waitFor();
+    assert.equal(await $('.queue-panel [aria-busy]').count(), 0);
     assert.equal(await queued.count(), 24);
     await $('[data-page-action="last"]').click();
     await $('#work-item-mf-72').waitFor();
@@ -290,6 +310,47 @@ try {
     assert.equal(await $('#processingContainer .work-item').count(), 2);
     await page.setViewportSize(phone);
     await checkPagerGap();
+
+    // A mobile toolbar can shift the compositor's fixed layer by a few pixels.
+    // Check the actual box, including while bright pending cards scroll behind it.
+    await $('#appNav').evaluate(nav => { nav.style.translate = '0 -2.5px'; });
+    for (const top of [250, 620, 0]) {
+        await page.evaluate(y => scrollTo({ top: y, behavior: 'instant' }), top);
+        await checkMobileNav();
+    }
+    await $('#appNav').evaluate(nav => { nav.style.translate = ''; });
+
+    // Hold Completed in flight. Active has a hidden page of pending jobs and
+    // a paginator. Neither may surface, even if Failed finishes first.
+    let releaseCompleted;
+    const delayed = new Promise(resolve => { releaseCompleted = resolve; });
+    await page.route('**/api/queue/items?*', async route => {
+        const status = new URL(route.request().url()).searchParams.get('status');
+        if (!status) return route.fallback();
+        if (status === 'Completed') await delayed;
+        return route.fulfill({ json: {
+            items: [{ ...sample, id: 'test-' + status, status }], total: 1, processing: jobs.slice(0, 2),
+        } });
+    });
+    await $('#queueFilterTabs [data-filter="Active"]').tap();
+    await $('.queue-panel[data-view="Active"]').waitFor();
+    const request = page.waitForRequest('**/api/queue/items?*status=Completed');
+    await $('#queueFilterTabs [data-filter="Completed"]').tap();
+    const slow = await request;
+    const nextPaint = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await nextPaint();
+    await checkPending($('#queueFilterTabs [data-filter="Completed"]'));
+    assert(await $('#waitingSection').isHidden());
+    assert.equal(await $('#processingContainer .work-item:visible').count(), 2);
+    await $('#queueFilterTabs [data-filter="Failed"]').tap();
+    await $('#work-item-test-Failed').waitFor();
+    assert.equal(await $('.queue-panel [aria-busy]').count(), 0);
+    releaseCompleted();
+    await (await slow.response()).finished();
+    await nextPaint();
+    assert.equal(await $('#queueTitle').textContent(), 'Failed');
+    assert.deepEqual(await queued.evaluateAll(rows => rows.map(row => row.dataset.status)), ['Failed']);
+    assert.equal(await $('#queuePagination nav').count(), 0);
 
     // Abbreviations must not replace the accessible totals. A diagnostic
     // with no line breaks must not force the job, dialog or page wider.
@@ -319,6 +380,7 @@ try {
     }
     await page.setViewportSize({width: 320, height: 710});
     await $('#queueFilterTabs [data-filter="Failed"]').tap();
+    await $('.queue-panel[data-view="Failed"]').waitFor();
     assert.equal(await $('#queueTitle').getAttribute('data-count'), await page.evaluate(() => (34567890).toLocaleString()));
     await message.tap();
     const diagnostic = $('.work-facts.open .job-notice');

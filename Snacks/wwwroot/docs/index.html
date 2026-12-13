@@ -1028,12 +1028,32 @@
           The cluster header is Base64-encoded for transport, not encrypted. With HTTP, anyone
           able to observe the traffic can recover it.
         </div>
+        <h3>Restarting during an encode or download</h3>
+        <p>
+          Keep the master's work directory when recreating a container. Its database records which worker
+          owns each job. After a restart, snacks reconnects to that worker and follows the same encode.
+          The worker confirms completion before snacks accepts the output, even if FFmpeg already shows
+          100%. If the worker lost the job, snacks queues it again. A finished download still needs to
+          pass the output checks before it can replace the original.
+        </p>
+        <p>
+          Keep each worker's work directory and any custom temporary folder too. A worker keeps its
+          finished file available across restarts until the master requests cleanup or confirms it no
+          longer tracks that job. Other workers can resume while an unreachable worker reconnects.
+        </p>
+        <p>
+          If a worker restarts before its temporary disk mounts, the master gives that output up to
+          two minutes to become available. The download resumes when the file returns. If it stays
+          unavailable, the master frees the slot and queues the original file for another encode.
+        </p>
         <h3>Shared storage mode</h3>
         <p>
           Shared storage avoids source/output transfer when both sides can access the same share.
           Workers fail closed: configure explicit input and output allowlists. If mount points
           differ, add master-prefix → worker-prefix rewrites; the longest matching prefix wins.
           If either side cannot safely use the shared path, snacks falls back to normal transfer.
+          After the worker reports completion, the master waits up to two minutes for a shared file
+          to appear before requeueing the encode.
         </p>
         <h3 id="cluster-playback">Playback chunks for the media server (optional)</h3>
         <p>
@@ -2406,8 +2426,16 @@ curl -fsS \
           <li>
             <strong>When scans run:</strong> when a library is created or its folders change, every
             <em>scan interval</em> (default 6 hours; 0 = only when you press <em>Scan</em>), when you rescan one
-            folder from the page, and right after the transcoder replaces, keeps or deletes a file in a library.
+            folder from the page, or when a file change needs a folder rescan.
             Libraries are scanned one at a time.
+          </li>
+          <li>
+            <strong>When snacks replaces a file</strong>, the media server updates the existing library entry.
+            The date added, watch history and finished motion preview stay with the title, even if the
+            extension changes or Sonarr or Radarr renames the result after the rescan. The server reads
+            the new stream details and rebuilds seek thumbnails as needed. Scans skip files being written
+            while other titles stay available. If you keep both files, the output becomes another version
+            of the same title.
           </li>
           <li>
             <strong>Missing files are never deleted at once.</strong> A file that disappears is marked missing

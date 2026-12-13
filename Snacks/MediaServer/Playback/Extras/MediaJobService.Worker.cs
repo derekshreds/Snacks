@@ -143,6 +143,13 @@ public sealed partial class MediaJobService
         if (added) Wake();
     }
 
+    internal bool TranscoderBusy(string path) => _fileEvents?.IsBusy(path) == true;
+
+    // Re-check held entries on the usual wake/idle poll. Other titles can run and a playing session
+    // can still promote its own job. A held entry must never preempt a job that can actually run.
+    private bool CanStart(MediaJobQueue.Entry entry)
+        => entry.Priority == MediaJobPriority.Playing || entry.WaitingForPath == null || !TranscoderBusy(entry.WaitingForPath);
+
     private async Task WorkerAsync(CancellationToken cancellationToken)
     {
         while (!cancellationToken.IsCancellationRequested)
@@ -152,7 +159,7 @@ public sealed partial class MediaJobService
             var paused = Paused;
             lock (_gate)
             {
-                entry = _queue.Peek(e => !paused || e.Priority == MediaJobPriority.Playing);
+                entry = _queue.Peek(e => (!paused || e.Priority == MediaJobPriority.Playing) && CanStart(e));
                 if (entry != null)
                 {
                     // Claimed: from now on a request for this key is pending (never queued a second time while it starts).
@@ -202,10 +209,10 @@ public sealed partial class MediaJobService
             // Only rows the queue had no room for are read back (nothing else is queued outside memory): an idle service reads
             // nothing more than its backfill look, once per BackfillInterval per kind.
             if (_overflow) await TopUpAsync(db, cancellationToken).ConfigureAwait(false);
-            int queued;
-            lock (_gate) queued = _queue.Count + _running.Count;
+            bool busy;
+            lock (_gate) busy = _running.Count > 0 || _queue.Peek(CanStart) != null;
             var backfills = _peers?.Backfills ?? [];
-            if (queued > 0 || backfills.Count == 0 || Paused || PlaybackPressure() || !_looking.Wait(0)) return;
+            if (busy || backfills.Count == 0 || Paused || PlaybackPressure() || !_looking.Wait(0)) return;
             try
             {
                 // Best kind first (intro and credits before previews); the queue orders what they add in any case.
@@ -242,7 +249,7 @@ public sealed partial class MediaJobService
         List<MediaAssetKind> kinds;
         lock (_gate)
         {
-            if (_queue.Peek() is not { } next) return;
+            if (_queue.Peek(CanStart) is not { } next) return;
             var now = Now;
             kinds = backfills.Select(b => b.Kind).Distinct()
                              .Where(k => k != next.Kind && _queue.CountOfKind(k) == 0 && BackfillDueLocked(k, now)
@@ -341,6 +348,20 @@ public sealed partial class MediaJobService
             {
                 // Another version now (or gone): this asset can never be made.
                 await DropAsync(db, row, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            if (entry.Priority != MediaJobPriority.Playing && TranscoderBusy(file.Path))
+            {
+                // Stay queued without spending an attempt or holding a worker. A successful swap
+                // invalidates the old request at the version check above. Rollback resumes it.
+                lock (_gate)
+                {
+                    Remember(row);
+                    if (_queue.Enqueue(row.ContentKey, row.Id, row.Kind, entry.Priority) == MediaJobEnqueueResult.Full)
+                        _overflow = true;
+                    else
+                        _queue.Find(row.ContentKey)!.WaitingForPath = file.Path;
+                }
                 return;
             }
             if (!_handlers.ContainsKey(row.Kind) || file.MissingSince != null)
@@ -789,7 +810,7 @@ public sealed partial class MediaJobService
             }
             unreachableSince = null;
             bool preempt;
-            lock (_gate) preempt = _queue.HasBetterThan(job.Asset.Kind, job.Priority) && _idleWorkers == 0 && job.Priority != MediaJobPriority.Playing;
+            lock (_gate) preempt = _idleWorkers == 0 && job.Priority != MediaJobPriority.Playing && _queue.HasBetterThan(job.Asset.Kind, job.Priority, CanStart);
             if (preempt) throw new MediaJobInterruptedException(MediaJobInterruption.Preempted);
             var wait = job.Priority != MediaJobPriority.Playing && (Paused || PlaybackPressure());
             job.Waiting = wait;

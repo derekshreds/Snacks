@@ -105,6 +105,9 @@ public sealed class MediaJobQueue
 
         /// <summary> Arrival order within the queue (ties within a priority). </summary>
         public long Sequence { get; internal set; }
+
+        /// <summary> Set only when a worker found this job's source in use by the batch transcoder. </summary>
+        internal string? WaitingForPath { get; set; }
     }
 
     private sealed class Order : IComparer<Entry>
@@ -255,6 +258,7 @@ public sealed class MediaJobQueue
     /// </summary>
     /// <param name="kind"> A running job's kind. </param>
     /// <param name="priority"> Its priority. </param>
-    public bool HasBetterThan(MediaAssetKind kind, MediaJobPriority priority)
-        => _order.Count > 0 && Compare(_order.Min!.Kind, _order.Min.Priority, kind, priority) < 0;
+    /// <param name="allowed"> Filter out jobs that cannot run yet. </param>
+    public bool HasBetterThan(MediaAssetKind kind, MediaJobPriority priority, Func<Entry, bool>? allowed = null)
+        => Peek(allowed) is { } next && Compare(next.Kind, next.Priority, kind, priority) < 0;
 }

@@ -30,6 +30,9 @@ import {
 /** A full page fills both two- and three-column queue layouts. */
 const PAGE_SIZE = 24;
 
+// Active transfers are returned separately on every page.
+const serverFilter = filter => filter === 'Active' ? undefined : filter ?? undefined;
+
 // Keep exact numbers in accessible names, hover text and filter results.
 const shortCount = new Intl.NumberFormat(undefined, {
     notation: 'compact', maximumFractionDigits: 1, maximumSignificantDigits: 3,
@@ -70,6 +73,8 @@ export class QueueManager {
         /** Active status filter; null means "show all". */
         this._filter         = null;
         this._activeQuery    = '';
+        // Keep the visible filter and page together until their replacement is ready.
+        this._request        = null;
 
         this._clusterEnabled = false;
 
@@ -121,7 +126,13 @@ export class QueueManager {
      * Binds container-level click delegation and pagination/filter handlers.
      * Safe to call once at startup.
      */
-    unmount() { this._visibleJobs.disconnect(); }
+    unmount() {
+        this._visibleJobs.disconnect();
+        this._request?.control?.removeAttribute('aria-busy');
+        this._request = null;
+        clearTimeout(this._refreshTimer);
+        this._refreshTimer = this._pendingRefreshKind = null;
+    }
 
     init() {
         this._paintSetup();
@@ -179,22 +190,10 @@ export class QueueManager {
             const btn = e.target.closest('[data-page-action]');
             if (!btn || btn.disabled) return;
 
-            const totalPages = Math.ceil(this._total / PAGE_SIZE);
-
-            switch (btn.dataset.pageAction) {
-                case 'first':
-                    if (this._page > 0) { this._page = 0; this.loadItems(); }
-                    break;
-                case 'prev':
-                    if (this._page > 0) { this._page--; this.loadItems(); }
-                    break;
-                case 'next':
-                    if (this._page < totalPages - 1) { this._page++; this.loadItems(); }
-                    break;
-                case 'last':
-                    if (this._page < totalPages - 1) { this._page = totalPages - 1; this.loadItems(); }
-                    break;
-            }
+            const last = Math.ceil(this._total / PAGE_SIZE) - 1;
+            const from = this._request?.filter === this._filter ? this._request.page : this._page;
+            const page = { first: 0, prev: from - 1, next: from + 1, last }[btn.dataset.pageAction];
+            if (page >= 0 && page <= last && page !== from) this.loadItems({filter: this._filter, page, control: btn});
         });
 
         const activeSearch = document.getElementById('activeFilter');
@@ -212,16 +211,12 @@ export class QueueManager {
             const btn = e.target.closest('[data-filter]');
             if (!btn) return;
 
-            this._filter = btn.dataset.filter === this._filter || !btn.dataset.filter ? null : btn.dataset.filter;
-            this._activeQuery = '';
-            if (activeSearch) activeSearch.value = '';
-            if (!this._filter && document.activeElement === btn && !btn.dataset.filter) {
+            const selected = this._request ? this._request.filter : this._filter;
+            const filter = btn.dataset.filter === selected || !btn.dataset.filter ? null : btn.dataset.filter;
+            if (document.activeElement === btn && !btn.dataset.filter) {
                 document.querySelector('#queueFilterTabs [aria-pressed=true]')?.focus({preventScroll: true});
             }
-            this._page   = 0;
-            this._applyView();
-            window.scrollTo({ top: 0, behavior: 'instant' });
-            this.loadItems();
+            this.loadItems({filter, page: 0, control: btn});
         });
     }
 
@@ -263,7 +258,7 @@ export class QueueManager {
 
     // The server handles the other filters before pagination.
     get _serverFilter() {
-        return this._filter === 'Active' ? undefined : this._filter ?? undefined;
+        return serverFilter(this._filter);
     }
 
     setClusterMode(enabled, _role) {
@@ -380,51 +375,8 @@ export class QueueManager {
             this._refreshTimer = null;
             const kind = this._pendingRefreshKind;
             this._pendingRefreshKind = null;
-            if (kind === 'full') this.loadItems();
-            else this._refreshQueueOnly();
+            this.loadItems(null, kind === 'queue');
         }, REFRESH_THROTTLE_MS);
-    }
-
-    /**
-     * Re-fetches stats + the current queued page and reconciles ONLY the
-     * queued container. Leaves the "Now Processing" container untouched —
-     * SignalR `WorkItemUpdated` ticks keep those cards current via
-     * `updateWorkItemDom`.
-     */
-    async _refreshQueueOnly() {
-        if (!document.getElementById('workItemsContainer')) return;
-
-        try {
-            const skip = this._page * PAGE_SIZE;
-            const [stats, data] = await Promise.all([
-                queueApi.getStats(),
-                queueApi.getItems(PAGE_SIZE, skip, this._serverFilter),
-            ]);
-
-            const queueItems = data.items;
-            this._total = data.total;
-
-            this._reconcileQueueContainer(queueItems);
-
-            // Prune DB-sourced pending entries ("mf-…") that left the current
-            // page. Only the full loadItems() reconciles deletions, and during a
-            // multi-hour sweep this queue-only path runs thousands of times —
-            // without pruning, every tile that ever crossed page 1 stays in the
-            // map for the session.
-            const fetchedIds = new Set(queueItems.map((i) => i.id));
-            for (const id of [...this._workItems.keys()]) {
-                if (id.startsWith('mf-') && !fetchedIds.has(id)) this._workItems.delete(id);
-            }
-
-            if (queueItems.length === 0) {
-                this._renderEmptyQueue(stats);
-            }
-
-            this._updateStatCounters(stats);
-            this._renderPagination();
-        } catch (err) {
-            console.error('Error refreshing queue:', err);
-        }
     }
 
     /**
@@ -440,15 +392,12 @@ export class QueueManager {
         const queueContainer = document.getElementById('workItemsContainer');
         if (!queueContainer) return;
 
+        // Filtered empty pages also supersede any outstanding first-run check.
+        const gen = (this._emptyQueueGen = (this._emptyQueueGen || 0) + 1);
         if (this._serverFilter) {
             queueContainer.innerHTML = `<div class="empty-list">No ${this._filter.toLowerCase()} jobs</div>`;
             return;
         }
-
-        // Generation guard: this method awaits a config fetch below, and a
-        // newer load may render real cards (or a newer empty state) in the
-        // meantime — a stale resolve must not overwrite them.
-        const gen = (this._emptyQueueGen = (this._emptyQueueGen || 0) + 1);
 
         let watchedDirs = 0;
         if (stats.total === 0) {
@@ -456,7 +405,7 @@ export class QueueManager {
                 const cfg = await autoScanApi.getConfig();
                 watchedDirs = (cfg.directories || []).length;
             } catch { /* treat as configured — never block the simple message on an error */ watchedDirs = 1; }
-            if (gen !== this._emptyQueueGen) return;
+            if (gen !== this._emptyQueueGen || !queueContainer.isConnected) return;
             // Items may have arrived while we awaited — never paint over them.
             if (queueContainer.querySelector('.work-item')) return;
         }
@@ -494,48 +443,75 @@ export class QueueManager {
      * visibility-change tries to resync, bail out — the queue page's
      * `mount` hook calls `loadItems()` again when the user returns, and
      * the in-memory `_workItems` map is repopulated from that fetch.
+     * @param {{filter: string|null, page: number, control?: HTMLElement}|null} target User-selected view, or null for a refresh.
+     * @param {boolean} queueOnly Backfill the waiting page without touching live transfers.
      */
-    async loadItems() {
-        if (!document.getElementById('workItemsContainer')) return;
+    async loadItems(target = null, queueOnly = false) {
+        const panel = document.querySelector('.queue-panel');
+        if (!panel) return;
+
+        // User navigation takes priority. Coalesce live refreshes behind the current
+        // request so even a slow connection can finish a page during a busy encode.
+        if (!target && this._request) {
+            if (queueOnly) this._scheduleQueueRefresh();
+            else this._scheduleRefresh();
+            return;
+        }
+        const request = target ?? { filter: this._filter, page: this._page };
+        // Give immediate feedback on the tapped control, leaving aria-pressed,
+        // the heading and the visible jobs together until the new data arrives.
+        this._request?.control?.removeAttribute('aria-busy');
+        request.control?.setAttribute('aria-busy', 'true');
+        this._request = request;
+        if (target) panel.setAttribute('aria-busy', 'true');
 
         try {
-            const skip = this._page * PAGE_SIZE;
-
             const [stats, data] = await Promise.all([
                 queueApi.getStats(),
-                queueApi.getItems(PAGE_SIZE, skip, this._serverFilter),
+                queueApi.getItems(PAGE_SIZE, request.page * PAGE_SIZE, serverFilter(request.filter)),
             ]);
+            if (this._request !== request) return;
 
-            const queueItems      = data.items;
-            const processingItems = data.processing || [];
+            // Active hides an unfiltered backlog. Commit the new filter, rows and
+            // pager in one paint so a switch never exposes that hidden page.
+            const changedFilter = request.filter !== this._filter;
+            this._filter = request.filter;
+            this._page = request.page;
             this._total = data.total;
-
-            // Reconcile the map additively instead of clear()-then-refill: a
-            // SignalR update that landed during the awaits above would be wiped
-            // by clear(), leaving stale data behind the retry/stop/log buttons.
-            const fetchedIds = new Set(
-                [...processingItems, ...queueItems].map((i) => i.id));
-            for (const id of [...this._workItems.keys()]) {
-                if (!fetchedIds.has(id)) this._workItems.delete(id);
-            }
-            for (const item of [...processingItems, ...queueItems]) {
-                this._workItems.set(item.id, item);
+            if (changedFilter) {
+                this._activeQuery = '';
+                document.getElementById('activeFilter').value = '';
             }
 
-            this._reconcileProcessingContainer(processingItems, fetchedIds);
-            this._reconcileQueueContainer(queueItems);
+            const items = data.items;
+            const processing = data.processing || [];
+            const ids = new Set(items.map(item => item.id));
+            if (!queueOnly) for (const item of processing) ids.add(item.id);
 
+            // A dispatch only backfills the queued page. Prune its DB rows but
+            // keep live transfer cards, progress animations and open disclosures.
+            for (const id of this._workItems.keys()) {
+                if ((!queueOnly || id.startsWith('mf-')) && !ids.has(id)) this._workItems.delete(id);
+            }
+            if (!queueOnly) this._reconcileProcessingContainer(processing, ids);
+            this._reconcileQueueContainer(items);
+            if (!items.length) this._renderEmptyQueue(stats);
+
+            if (changedFilter) this._applyView();
             this._updateStatCounters(stats);
-
-            if (queueItems.length === 0) {
-                this._renderEmptyQueue(stats);
-            }
-
             this._renderPagination();
-            this._pauseControl.loadFromServer();
+            if (changedFilter) window.scrollTo({ top: 0, behavior: 'instant' });
+            if (!queueOnly) this._pauseControl.loadFromServer();
         } catch (err) {
+            if (this._request !== request) return;
             console.error('Error loading work items:', err);
-            showToast('Error loading work items: ' + err.message, 'danger');
+            if (!queueOnly) showToast('Error loading work items: ' + err.message, 'danger');
+        } finally {
+            if (this._request === request) {
+                request.control?.removeAttribute('aria-busy');
+                this._request = null;
+                panel.removeAttribute('aria-busy');
+            }
         }
     }
 

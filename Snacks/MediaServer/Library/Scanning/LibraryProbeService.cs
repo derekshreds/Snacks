@@ -3,6 +3,7 @@ using Snacks.MediaServer.Data;
 using Snacks.MediaServer.Events;
 using Snacks.MediaServer.Library.Cataloging;
 using Snacks.MediaServer.Library.Classification;
+using Snacks.MediaServer.Library.FileEvents;
 using Snacks.MediaServer.Library.Probing;
 using LibraryEntity = Snacks.MediaServer.Data.Library;
 
@@ -29,6 +30,7 @@ public sealed class LibraryProbeService
 
     private readonly IDbContextFactory<MediaServerDbContext> _contextFactory;
     private readonly LibraryMutationGate _gate;
+    private readonly MediaFileActivity _activity;
     private readonly IMediaProbe _probe;
     private readonly CatalogWriter _writer;
     private readonly LibraryStatusService _status;
@@ -44,11 +46,12 @@ public sealed class LibraryProbeService
     public LibraryProbeService(IDbContextFactory<MediaServerDbContext> contextFactory, LibraryMutationGate gate, IMediaProbe probe,
                                CatalogWriter writer, LibraryStatusService status, LibraryChangeNotifier notifier,
                                MediaServerSettingsStore settings, LibraryScanTuning tuning, TimeProvider time,
-                               IMusicAlbumArtwork artwork, UserStateNotifier? userStates = null)
+                               IMusicAlbumArtwork artwork, MediaFileActivity activity, UserStateNotifier? userStates = null)
     {
         _userStates     = userStates;
         _contextFactory = contextFactory;
         _gate           = gate;
+        _activity       = activity;
         _probe          = probe;
         _writer         = writer;
         _status         = status;
@@ -90,6 +93,12 @@ public sealed class LibraryProbeService
                     async (index, ct) =>
                     {
                         var file = due[index];
+                        if (_activity.IsWriting(PathKeys.Create(file.Path)))
+                        {
+                            // A source parked as .bak is temporarily absent. Leave its probe due.
+                            outcomes[index] = (file, null);
+                            return;
+                        }
                         var stat = LibraryEnumerator.Stat(file.Path);
                         MediaProbeOutcome? outcome = stat == null
                             ? MediaProbeOutcome.Failed("file not found")
@@ -185,7 +194,8 @@ public sealed class LibraryProbeService
             {
                 if (!rows.TryGetValue(file.Id, out var row)) continue;
                 // Re-validate: the row must still describe the bytes we probed.
-                if (row.Size != file.Size || row.Mtime != file.Mtime || row.NextProbeAt == null) continue;
+                if (row.Path != file.Path || row.Size != file.Size || row.Mtime != file.Mtime || row.NextProbeAt == null
+                    || _activity.IsWriting(row.PathKey)) continue;
 
                 // Owed until the folder is classified (cleared only in that transaction).
                 if (row.Kind == LibraryFileKind.Audio && !row.IsExternalOutput) row.MusicClassifyDueAt = session.Now;

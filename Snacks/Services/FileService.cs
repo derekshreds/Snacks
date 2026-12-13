@@ -282,6 +282,20 @@ public sealed class FileService
      *  Path Helpers
      ******************************************************************/
 
+    /// <summary>One file's version for both placement and library scans. Mtime is UTC ticks.</summary>
+    internal static (long Size, long Mtime)? TryStat(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            return info.Exists ? (info.Length, info.LastWriteTimeUtc.Ticks) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
     /// <summary> Returns the parent directory of a file path, or an empty string if none. </summary>
     /// <param name="input"> The file path. </param>
     public string GetDirectory(string input) => Path.GetDirectoryName(input) ?? "";

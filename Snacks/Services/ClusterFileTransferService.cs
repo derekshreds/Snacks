@@ -33,6 +33,9 @@ public sealed class ClusterFileTransferService
     /// </summary>
     internal const int ChunkSize = 50 * 1024 * 1024;
 
+    /// <summary>How long the worker and master allow unavailable scratch storage to return.</summary>
+    internal static readonly TimeSpan WorkerStorageGrace = TimeSpan.FromMinutes(2);
+
     /******************************************************************
      *  Dependencies
      ******************************************************************/
@@ -362,19 +365,17 @@ public sealed class ClusterFileTransferService
         int    consecutiveFailures       = 0;
         const int MaxConsecutiveFailures = 120;
 
-        // If a partial download exists, resume from the last chunk boundary.
-        // Round down to discard any partially-written chunk from a killed process —
-        // the last partial chunk may be corrupt (same approach as upload resume).
+        // Re-read the last chunk even at an exact boundary. A restart at 100% would
+        // otherwise request bytes beyond EOF and older workers return chunk zero.
+        long ResumeOffset() => File.Exists(outputPath)
+            ? Math.Max(0, new FileInfo(outputPath).Length - 1) / chunkSize * chunkSize
+            : 0;
         if (File.Exists(outputPath))
         {
             long rawOffset = new FileInfo(outputPath).Length;
-            offset = (rawOffset / chunkSize) * chunkSize;
+            offset = ResumeOffset();
             if (offset > 0)
             {
-                using (var truncStream = new FileStream(
-                    outputPath, FileMode.Open, FileAccess.Write))
-                    truncStream.SetLength(offset);
-
                 Log.Information(
                     $"Cluster: Resuming download at {offset / 1048576}MB " +
                     $"(aligned from {rawOffset / 1048576}MB)");
@@ -385,23 +386,32 @@ public sealed class ClusterFileTransferService
         {
             try
             {
-                var request = new HttpRequestMessage(
+                using var request = new HttpRequestMessage(
                     HttpMethod.Get, $"{nodeBaseUrl}/api/cluster/files/{jobId}/output");
                 if (offset > 0)
                     request.Headers.Add("Range", $"bytes={offset}-");
 
-                var response = await client.SendAsync(request, ct);
+                using var response = await client.SendAsync(request, ct);
 
                 if (!response.IsSuccessStatusCode)
                 {
                     var errorBody = await response.Content.ReadAsStringAsync(ct);
-                    throw new Exception($"HTTP {(int)response.StatusCode}: {errorBody}");
+                    throw new HttpRequestException($"HTTP {(int)response.StatusCode}: {errorBody}", null, response.StatusCode);
                 }
 
-                // Get total size from header
+                var range = response.Content.Headers.ContentRange;
+                if (range?.From == 0 && offset > 0) offset = 0; // worker restarted the response at byte zero
+                if (range?.From is long start && start != offset)
+                    throw new InvalidDataException($"Download requested byte {offset}, received {start}");
+
+                // A published output cannot grow during transfer.
+                var declaredSize = range?.Length ?? 0;
                 if (response.Headers.TryGetValues("X-Total-Size", out var sizeValues) &&
                     long.TryParse(sizeValues.FirstOrDefault(), out var ts))
-                    totalSize = ts;
+                    declaredSize = ts;
+                if (declaredSize <= 0 || (totalSize > 0 && totalSize != declaredSize))
+                    throw new InvalidDataException("Missing or changing output size");
+                totalSize = declaredSize;
 
                 // Get chunk hash for verification
                 string? expectedHash = null;
@@ -409,12 +419,9 @@ public sealed class ClusterFileTransferService
                     expectedHash = hashValues.FirstOrDefault();
 
                 var chunkData = await response.Content.ReadAsByteArrayAsync(ct);
-                if (chunkData.Length == 0)
-                {
-                    if (totalSize > 0 && offset < totalSize)
-                        throw new Exception("Empty chunk received before download complete");
-                    break;
-                }
+                if (chunkData.Length == 0 || chunkData.Length > totalSize - offset ||
+                    (range?.To is long end && end != offset + chunkData.Length - 1))
+                    throw new InvalidDataException("Output chunk does not match the requested range");
 
                 // Bandwidth gate: account for bytes pulled across the wire.
                 // Symmetric with the upload-side gate. Master-side only — when
@@ -432,11 +439,17 @@ public sealed class ClusterFileTransferService
                 }
 
                 // Write chunk to disk
-                var mode = offset > 0 ? FileMode.OpenOrCreate : FileMode.Create;
+                // Keep the partial intact across failed range requests. Only discard its
+                // tail when the worker has actually returned a verified replacement chunk.
+                var mode = offset > 0 ? FileMode.Open : FileMode.Create;
                 using (var fs = new FileStream(outputPath, mode, FileAccess.Write))
                 {
                     if (offset > 0)
+                    {
+                        if (fs.Length < offset) throw new IOException("Partial download changed during resume");
+                        fs.SetLength(offset);
                         fs.Seek(offset, SeekOrigin.Begin);
+                    }
                     await fs.WriteAsync(chunkData, ct);
                 }
 
@@ -461,6 +474,13 @@ public sealed class ClusterFileTransferService
 
                 // Check if we've downloaded everything
                 if (totalSize > 0 && offset >= totalSize) break;
+            }
+            // The coordinator handles missing or temporarily unavailable output separately
+            // from network retries and releases the transfer permit between storage checks.
+            catch (Exception ex) when (ex is InvalidDataException or HttpRequestException
+                   { StatusCode: System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.ServiceUnavailable })
+            {
+                throw;
             }
             catch (OperationCanceledException)
             {
@@ -492,8 +512,7 @@ public sealed class ClusterFileTransferService
 
                 // Re-check if partial file still exists (could have been cleaned up).
                 // Align to chunk boundary to discard any partially-written chunk.
-                if (File.Exists(outputPath))
-                    offset = (new FileInfo(outputPath).Length / chunkSize) * chunkSize;
+                offset = ResumeOffset();
             }
         }
 

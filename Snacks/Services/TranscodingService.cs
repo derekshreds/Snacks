@@ -598,7 +598,11 @@ public class TranscodingService : IDisposable
         _mediaFileRepo             = mediaFileRepo;
         _notificationService       = notificationService;
         _integrationService        = integrationService;
-        if (integrationService != null) integrationService.FileRenamed = MoveRenamedFileRecordAsync;
+        if (integrationService != null)
+        {
+            integrationService.BeginRename = BeginFileWrite;
+            integrationService.FileRenamed = MoveRenamedFileRecordAsync;
+        }
         _subtitleExtractionService = subtitleExtractionService;
         _encodeHistoryRepo         = encodeHistoryRepo;
         _log                       = logger;
@@ -1994,6 +1998,10 @@ public class TranscodingService : IDisposable
             w.Status is WorkItemStatus.Pending or WorkItemStatus.Processing
                 or WorkItemStatus.Uploading or WorkItemStatus.Downloading);
     }
+
+    /// <summary>Whether a local or remote encoder is working on this source now. Pending items may wait for days.</summary>
+    internal bool IsEncoding(string path)
+        => FindWorkItemByPath(Path.GetFullPath(path))?.Status is WorkItemStatus.Processing or WorkItemStatus.Uploading or WorkItemStatus.Downloading;
 
     /// <summary>Returns all known work items ordered by creation time descending.</summary>
     public List<WorkItem> GetAllWorkItems()
@@ -4087,8 +4095,8 @@ public class TranscodingService : IDisposable
     ///     output is discarded — same semantics as the video path.
     /// </summary>
     /// <param name="skipPlacement">
-    ///     <see langword="true"/> on a cluster worker: the <c>[snacks]</c>-tagged output must
-    ///     stay where the worker's <c>*[snacks]*</c> glob finds it; the master places it after download.
+    ///     A cluster worker leaves the tagged output at the job's expected path so
+    ///     <see cref="ClusterNodeJobService"/> can publish it after FFmpeg exits.
     /// </param>
     private async Task ConvertMusicAsync(WorkItem workItem, EncoderOptions options, CancellationToken cancellationToken, bool skipPlacement = false)
     {
@@ -4096,6 +4104,7 @@ public class TranscodingService : IDisposable
             workItem.Probe = await _ffprobeService.ProbeAsync(workItem.Path, cancellationToken);
 
         var outputPath = GetMusicOutputPath(workItem, options);
+        using var writing = BeginFileWrite(outputPath);
         var outputDir  = Path.GetDirectoryName(outputPath);
         if (!string.IsNullOrEmpty(outputDir) && !Directory.Exists(outputDir))
             Directory.CreateDirectory(outputDir);
@@ -4603,6 +4612,7 @@ public class TranscodingService : IDisposable
 
         string outputPath = GetOutputPath(workItem, options);
         string inputPath = workItem.Path;
+        using var writing = BeginFileWrite(outputPath);
 
         if (!File.Exists(inputPath))
         {
@@ -4912,11 +4922,8 @@ public class TranscodingService : IDisposable
                     $"Size: {FormatSize(workItem.Size)} → {FormatSize(outputSize)}  (+{FormatSize(delta)}, kept due to {reason})");
             }
 
-            // Workers must not place — the master is the side that has the user's library
-            // mounted and runs HandleOutputPlacement after download. If a worker ran the
-            // in-place DeleteOriginalFile branch it would strip the [snacks] tag in its temp
-            // dir; the post-encode `*[snacks]*` glob in ClusterNodeJobService would then
-            // return null and falsely report noSavings, vanishing the job from the queue.
+            // Workers publish the tagged file under its exact name. The master handles
+            // library placement after validating the downloaded or shared output.
             if (!skipPlacement)
                 await HandleOutputPlacement(outputPath, workItem, options);
         }
@@ -7167,15 +7174,9 @@ public class TranscodingService : IDisposable
     }
 
     /// <summary>
-    ///     Returns the final "clean" path (without [snacks] tag) for output placement.
+    ///     Removes the staging tag from the filename for in-place replacement.
+    ///     Preserves the containing directory and the encoded file's extension.
     /// </summary>
-    /// <remarks>
-    ///     <c>internal static</c> so the regression test in
-    ///     <c>RemoteConversionPlacementTests</c> can document the rename behavior — the
-    ///     bug behind cluster mux-pass disappearance was the worker running the rename
-    ///     in its own temp dir, after which <see cref="ClusterNodeJobService.GetOutputFileForJob"/>'s
-    ///     <c>*[snacks]*</c> glob found nothing and falsely reported noSavings.
-    /// </remarks>
     internal static string GetCleanOutputName(string snacksPath)
     {
         string dir = Path.GetDirectoryName(snacksPath) ?? "";
@@ -8736,6 +8737,8 @@ public class TranscodingService : IDisposable
     /// <param name="item"> The work item to requeue. </param>
     public void RequeueWorkItem(WorkItem item, bool silent = false)
     {
+        // Copy is a property of one encode. Only retries of that same download may reuse it.
+        item.OutputUsedVideoCopy = null;
         item.Status = WorkItemStatus.Pending;
         item.AssignedNodeId = null;
         item.AssignedNodeName = null;
@@ -8855,8 +8858,9 @@ public class TranscodingService : IDisposable
     ///     and an output above the skip threshold would be encoded again.
     /// </summary>
     /// <param name="originalPath"> The replaced original's path, as the encode knew it. </param>
+    /// <param name="placedPath">   The replacement's path before the rename. </param>
     /// <param name="renamedPath">  Where the Arr renamed the replacement to, as this server sees it. </param>
-    private async Task MoveRenamedFileRecordAsync(string originalPath, string renamedPath)
+    private async Task MoveRenamedFileRecordAsync(string originalPath, string placedPath, string renamedPath)
     {
         try
         {
@@ -8867,6 +8871,7 @@ public class TranscodingService : IDisposable
                 Log.Warning($"Renamed file not found at '{renamed}'; its record stays at '{originalPath}'");
                 return;
             }
+            RaiseFileEvent(e => e.ReplacementRenamed(originalPath, placedPath, renamed));
             if (!await _mediaFileRepo.MovePathAsync(Path.GetFullPath(originalPath), renamed, file.Length, file.LastWriteTimeUtc.Ticks))
                 Log.Information($"No record of '{originalPath}' was moved to the renamed '{renamed}'");
         }
@@ -8956,17 +8961,9 @@ public class TranscodingService : IDisposable
     }
 
     /// <summary>
-    ///     Runs the encoding pipeline for a job received from a master node.
-    ///     Registers the work item so logging works, then delegates to <see cref="ConvertVideoAsync"/>
-    ///     with <c>skipPlacement: true</c>.
-    ///
-    ///     <para>The worker does not run <see cref="HandleOutputPlacement"/> — it has no view of the
-    ///     master's library and the in-place <c>DeleteOriginalFile=true</c> branch would strip the
-    ///     <c>[snacks]</c> tag from the file in the worker's temp dir. The master then runs
-    ///     <see cref="GetOutputFileForJob"/> with a <c>*[snacks]*</c> glob and gets <see langword="null"/>,
-    ///     reports false noSavings, and the job vanishes into <c>Skipped</c>. Placement is the master's
-    ///     job after download.</para>
-    ///     The work item is kept in the dictionary after completion so the output remains accessible for download.
+    ///     Registers the worker's video job for logging and progress until cleanup.
+    ///     <see cref="ClusterNodeJobService"/> checks the expected tagged filename after
+    ///     encoding and publishes the result. The master controls library placement.
     /// </summary>
     /// <param name="workItem">The work item to encode.</param>
     /// <param name="options">Encoding options from the master's job assignment.</param>
@@ -8975,24 +8972,12 @@ public class TranscodingService : IDisposable
     {
         RegisterWorkItem(workItem);
 
-        try
-        {
-            await ConvertVideoAsync(workItem, options, skipPlacement: true, cancellationToken: cancellationToken);
-        }
-        finally
-        {
-            // Don't remove from _workItems — the output file needs to remain accessible
-        }
+        await ConvertVideoAsync(workItem, options, skipPlacement: true, cancellationToken: cancellationToken);
     }
 
     /// <summary>
-    ///     Music counterpart to <see cref="ConvertVideoForRemoteAsync"/>. Steers
-    ///     the encoder's output into the worker's scratch dir
-    ///     (<see cref="EncoderOptions.EncodeDirectory"/>) so the master's
-    ///     <c>GetOutputFileForJob</c> glob (<c>*[snacks]*</c>) finds it, forces
-    ///     <c>DeleteOriginalFile=false</c> so the worker never touches the
-    ///     master-uploaded source, and skips placement so the tag isn't stripped
-    ///     — placement and source lifecycle are the master's job.
+    ///     Stages the tagged music file in the worker's job directory for publication
+    ///     by <see cref="ClusterNodeJobService"/>. Only the master may replace the source.
     /// </summary>
     /// <param name="workItem">The music work item to encode.</param>
     /// <param name="options">Encoding options from the master's job assignment. Mutated: Music.OutputDirectory and Music.DeleteOriginalFile are overridden.</param>
@@ -9005,14 +8990,7 @@ public class TranscodingService : IDisposable
             options.Music.OutputDirectory = options.EncodeDirectory;
         options.Music.DeleteOriginalFile = false;
 
-        try
-        {
-            await ConvertMusicAsync(workItem, options, cancellationToken, skipPlacement: true);
-        }
-        finally
-        {
-            // Don't remove from _workItems — the output file needs to remain accessible
-        }
+        await ConvertMusicAsync(workItem, options, cancellationToken, skipPlacement: true);
     }
 
     /// <summary>
@@ -9022,6 +9000,11 @@ public class TranscodingService : IDisposable
     /// </summary>
     private async Task HandleOutputPlacement(string outputPath, WorkItem workItem, EncoderOptions options)
     {
+        // The tagged output may move through a second library folder before placement.
+        var destination = workItem.Kind == MediaKind.Music ? options.Music.OutputDirectory : options.OutputDirectory;
+        var taggedPath = Path.Combine(string.IsNullOrEmpty(destination) ? _fileService.GetDirectory(workItem.Path) : destination, Path.GetFileName(outputPath));
+        using var placing = BeginFileWrite(outputPath, taggedPath);
+
         // Every placement (local, cluster, music) meets here, before the original is touched.
         await EnsureOutputIsSaneAsync(outputPath, workItem, options);
 
@@ -9338,6 +9321,7 @@ public class TranscodingService : IDisposable
         if (_playbackLeases.IsLeased(workItem.Path))
             await WaitForPlaybackReleaseAsync(workItem.Path, workItem.Id);
 
+        using var replacing = BeginFileWrite(workItem.Path, finalPath);
         await LogAsync(workItem.Id, $"Parking original: {workItem.Path} -> {backupPath}");
         await _fileService.FileMoveAsync(workItem.Path, backupPath, log);
         try
@@ -9354,8 +9338,12 @@ public class TranscodingService : IDisposable
         }
         // The encode is in place from here on: even if the cleanup below throws (and the job is
         // reported as failed), the file on disk was replaced, so the event is still raised.
+        ReplacementVersions versions = default;
         try
         {
+            // The parked file is the exact input that left the library, even in a same-path swap.
+            if (replacing != null)
+                versions = new ReplacementVersions(FileService.TryStat(backupPath), FileService.TryStat(finalPath));
             await LogAsync(workItem.Id, $"Deleting original: {backupPath}");
             await _fileService.FileDeleteAsync(backupPath, log);
             await MoveSidecarsAlongsideAsync(outputPath, finalPath, workItem, keepExistingSidecars);
@@ -9366,7 +9354,7 @@ public class TranscodingService : IDisposable
             // Raised once, last: after the swap, the .bak delete and the sidecar move. Covers local
             // and remote completions (every replace goes through here). A playback-lease defer
             // belongs before the "Parking original" move above, not here.
-            RaiseFileEvent(e => e.FileReplaced(workItem.Path, finalPath));
+            RaiseFileEvent(e => e.FileReplaced(workItem.Path, finalPath, versions));
             NotifyFilePlaced(workItem, finalPath, FileReplacedNotice.Replaced);
         }
     }
@@ -9393,6 +9381,23 @@ public class TranscodingService : IDisposable
         await LogAsync(workItemId, released
             ? "Playback released the original"
             : "Playback still holds the original; replacing it now (the player's session ends)");
+    }
+
+    /// <summary>Protect the write from concurrent scans, including a cluster download on the master.</summary>
+    internal IDisposable? BeginFileWrite(params string[] paths)
+    {
+        IDisposable? scope = null;
+        RaiseFileEvent(events => scope = events.BeginFileWrite(paths));
+        return scope == null ? null : new FileWriteScope(scope);
+    }
+
+    private sealed class FileWriteScope(IDisposable scope) : IDisposable
+    {
+        public void Dispose()
+        {
+            try { scope.Dispose(); }
+            catch (Exception ex) { Log.Warning(ex, "A media file event consumer failed to end a write"); }
+        }
     }
 
     /// <summary>

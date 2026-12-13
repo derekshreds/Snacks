@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Snacks.MediaServer.Data;
 using Snacks.MediaServer.Library.Classification;
+using Snacks.Services;
 
 namespace Snacks.MediaServer.Library.Scanning;
 
@@ -258,16 +259,5 @@ public static class LibraryEnumerator
     }
 
     /// <summary> Stats one file; <see langword="null"/> when it does not exist or cannot be read. </summary>
-    public static (long Size, long Mtime)? Stat(string path)
-    {
-        try
-        {
-            var info = new FileInfo(path);
-            return info.Exists ? (info.Length, info.LastWriteTimeUtc.Ticks) : null;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            return null;
-        }
-    }
+    public static (long Size, long Mtime)? Stat(string path) => FileService.TryStat(path);
 }

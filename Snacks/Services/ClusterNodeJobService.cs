@@ -56,6 +56,7 @@ public sealed class ClusterNodeJobService
         /// <summary> This worker's device the job runs on (a card, <c>cpu</c>, or a synthetic device). </summary>
         public string                   CardId   = "";
         public CancellationTokenSource  Cts      = null!;
+        public bool SharedOutput;
     }
 
     /// <summary> Active encodes keyed by job ID. Replaces the prior single <c>_currentRemoteJob</c>. </summary>
@@ -66,7 +67,14 @@ public sealed class ClusterNodeJobService
     ///     yet downloaded. Multi-entry so several completed jobs can sit in the
     ///     "ready for download" state simultaneously.
     /// </summary>
-    private readonly ConcurrentDictionary<string, byte> _completedJobIds = new();
+    private readonly ConcurrentDictionary<string, CompletedOutput> _completedJobIds = new();
+    private sealed record CompletedOutput(string? LocalPath, PendingCompletion Receipt);
+
+    // A custom scratch mount can be an empty directory until its volume comes online.
+    // Retain the receipts without advertising an output we cannot verify yet.
+    private sealed record HeldOutput(PendingCompletion Receipt, long Since);
+    private readonly ConcurrentDictionary<string, HeldOutput> _awaitingScratch = new(StringComparer.Ordinal);
+    internal TimeProvider ScratchClock { get; set; } = TimeProvider.System;
 
     /// <summary>
     ///     Job IDs currently receiving chunks from the master. Value is the UTC
@@ -243,6 +251,12 @@ public sealed class ClusterNodeJobService
     /// <summary> Snapshot of all completed-but-not-downloaded job IDs. </summary>
     public List<string> GetCompletedJobIds() => _completedJobIds.Keys.ToList();
 
+    /// <summary>Only ids go over the wire. The master determines its own shared path.</summary>
+    internal string[] SharedOutputJobIds() => _activeJobs.Where(j => j.Value.SharedOutput).Select(j => j.Key)
+        .Concat(_completedJobIds.Where(j => j.Value.LocalPath == null).Select(j => j.Key)).Distinct().ToArray();
+
+    internal string[] VideoCopyJobIds() => _completedJobIds.Where(j => j.Value.Receipt.VideoCopy).Select(j => j.Key).ToArray();
+
     /// <summary> Snapshot of all receiving job IDs. </summary>
     public List<string> GetReceivingJobIds() => _receivingJobIds.Keys.ToList();
 
@@ -392,17 +406,12 @@ public sealed class ClusterNodeJobService
             if (!File.Exists(filePath))
                 return (false, $"File not found at {filePath}");
 
-            // Output already on disk (master crash + recovery) — short-circuit
-            // to the completed-jobs set so the master's download path picks it up.
-            // Skipped in shared-storage mode: the master expects the file at the
-            // pre-agreed shared path, not in our scratch dir, so a recovered
-            // scratch-only file would never be visible to the master. Re-encoding
-            // is wasteful but correct in that race.
-            var existingOutput = GetOutputFileForJob(jobId);
-            if (existingOutput != null && !File.Exists(Path.Combine(GetNodeTempDirectory(jobId), "_shared.json")))
+            // A partial from a crashed FFmpeg has exactly the same name as the final file.
+            // Only a published completion can short-circuit a retried handoff.
+            if (_completedJobIds.TryGetValue(jobId, out var completed) &&
+                (completed.LocalPath == null || File.Exists(completed.LocalPath)))
             {
-                Log.Information($"Cluster: Output already exists for {metadata.FileName} — skipping encode, ready for download");
-                _completedJobIds[jobId] = 0;
+                Log.Information($"Cluster: Already completed {metadata.FileName} — skipping duplicate encode");
                 _receivingJobIds.TryRemove(jobId, out _);
                 return (true, null);
             }
@@ -611,6 +620,8 @@ public sealed class ClusterNodeJobService
 
         var encodingSucceeded = false;
         var shared            = TryReadSharedSentinel(workItem.Id);
+        active.SharedOutput   = shared?.OutputPath != null;
+        string? encodedPath   = null;
         try
         {
             var tempDir = GetNodeTempDirectory(workItem.Id);
@@ -686,6 +697,14 @@ public sealed class ClusterNodeJobService
             });
 
             await router.EncodeRemoteAsync(workItem, options, active.Cts.Token);
+            // Resolve the main media file only after the encoder has exited. Subtitles and
+            // other scratch files can also have [snacks] in their names.
+            var expected = Path.Combine(tempDir, Path.GetFileNameWithoutExtension(workItem.FileName) + " [snacks]" + router.ExpectedOutputExtension(options));
+            if (File.Exists(expected))
+            {
+                if (new FileInfo(expected).Length == 0) throw new InvalidDataException("Encoder produced an empty output");
+                encodedPath = expected;
+            }
             encodingSucceeded = true;
         }
         catch (Exception ex)
@@ -716,7 +735,7 @@ public sealed class ClusterNodeJobService
         // No-savings path: ConvertAsync deletes the output when it isn't smaller
         // than the source. Detect that before reporting completion so the master
         // skips the download phase.
-        var noSavings = encodingSucceeded && GetOutputFileForJob(workItem.Id) == null;
+        var noSavings = encodingSucceeded && encodedPath == null;
         if (noSavings)
             Log.Information($"Cluster: Encoding succeeded for {workItem.FileName} but no savings — will notify master to skip download");
 
@@ -729,16 +748,12 @@ public sealed class ClusterNodeJobService
         {
             try
             {
-                var src = GetOutputFileForJob(workItem.Id);
-                if (src == null)
-                    throw new InvalidOperationException("Encoded output file not found in scratch directory");
-
                 var targetDir = Path.GetDirectoryName(sharedTarget);
                 if (!string.IsNullOrEmpty(targetDir)) Directory.CreateDirectory(targetDir);
 
                 var tmp = sharedTarget + ".snacks-tmp";
                 if (File.Exists(tmp)) File.Delete(tmp);
-                File.Move(src, tmp);
+                File.Move(encodedPath!, tmp);
                 if (File.Exists(sharedTarget)) File.Delete(sharedTarget);
                 File.Move(tmp, sharedTarget);
                 Log.Information($"Cluster: Placed shared output at {sharedTarget}");
@@ -764,10 +779,15 @@ public sealed class ClusterNodeJobService
             }
         }
 
+        PendingCompletion? pending = null;
         try
         {
             if (encodingSucceeded && !noSavings)
             {
+                // Persist before advertising the result. A fast download and DELETE must
+                // not race the first disk write and leave a phantom completion behind.
+                pending = await PersistCompletedJobAsync(workItem.Id, masterUrl ?? "", selfUrl: null,
+                    outputFileName: Path.GetFileName(encodedPath), videoCopy: workItem.OutputUsedVideoCopy ?? false);
                 // Zero TransferProgress and set RemoteJobPhase so the UI renders
                 // the download bar from 0% instead of flashing Progress=100
                 // through the encode-progress field.
@@ -775,28 +795,24 @@ public sealed class ClusterNodeJobService
                 workItem.Status           = WorkItemStatus.Downloading;
                 workItem.RemoteJobPhase   = "Downloading";
                 workItem.TransferProgress = 0;
+                _completedJobIds[workItem.Id] = new CompletedOutput(active.SharedOutput ? null : encodedPath, pending);
                 await _hubContext.Clients.All.SendAsync("WorkItemUpdated", workItem);
-
-                _completedJobIds[workItem.Id] = 0;
             }
-
-            ReleaseJobState(workItem.Id, slotPool);
         }
-        catch { }
+        catch (Exception ex) { Log.Warning(ex, "Cluster: Could not broadcast completion for {JobId}", workItem.Id); }
+        finally { ReleaseJobState(workItem.Id, slotPool); }
 
         // Report completion OUTSIDE the try/catch — encoding succeeded,
         // so even if this POST fails, the output file still exists on disk
         // and the master can discover it via heartbeat or recovery
         if (encodingSucceeded && masterUrl != null)
         {
-            if (!noSavings)
-                await PersistCompletedJobAsync(workItem.Id, masterUrl, selfUrl: null, outputFileName: workItem.FileName, videoCopy: workItem.OutputUsedVideoCopy ?? false);
-
             for (int attempt = 0; attempt < 10; attempt++)
             {
+                if (pending != null && !NeedsNotification(pending)) break;
                 try
                 {
-                    var client  = CreateAuthenticatedClient();
+                    using var client = CreateAuthenticatedClient();
                     var selfUrl = ClusterPeerUrl.Base(Config.UseHttps, ClusterDiscoveryService.GetLocalIpAddress(), _discoveryService.GetListeningPort());
                     var completion = new JobCompletion
                     {
@@ -806,14 +822,14 @@ public sealed class ClusterNodeJobService
                         VideoCopy      = workItem.OutputUsedVideoCopy ?? false,
                         OutputFileName = workItem.FileName
                     };
-                    var content = new StringContent(
-                        JsonSerializer.Serialize(new { completion, nodeBaseUrl = selfUrl }, _jsonOptions),
+                    using var content = new StringContent(
+                        JsonSerializer.Serialize(new { completion, nodeBaseUrl = selfUrl, nodeId = Config.NodeId }, _jsonOptions),
                         Encoding.UTF8, "application/json");
-                    await client.PostAsync($"{masterUrl}/api/cluster/jobs/{workItem.Id}/complete", content);
+                    using var response = await client.PostAsync($"{masterUrl}/api/cluster/jobs/{workItem.Id}/complete", content);
+                    response.EnsureSuccessStatusCode();
                     Log.Information($"Cluster: Reported {(noSavings ? "no-savings" : "completion")} for {workItem.FileName} to master");
 
-                    if (!noSavings)
-                        await RemoveCompletedJobAsync(workItem.Id);
+                    if (pending != null) await AcknowledgeCompletionAsync(pending);
                     break;
                 }
                 catch (Exception ex)
@@ -826,7 +842,10 @@ public sealed class ClusterNodeJobService
 
             // Clean up temp files immediately for no-savings jobs since there's nothing to download
             if (noSavings)
-                CleanupJobFiles(workItem.Id);
+            {
+                try { await CleanupJobFilesAsync(workItem.Id); }
+                catch (Exception ex) { Log.Warning(ex, "Cluster: Cleanup failed for no-savings job {JobId}", workItem.Id); }
+            }
         }
     }
 
@@ -886,65 +905,61 @@ public sealed class ClusterNodeJobService
     /// <param name="selfUrl">This node's base URL, included in completion callbacks.</param>
     /// <param name="outputFileName">Output file name (defaults to the active job's source name).</param>
     /// <param name="videoCopy">Whether the encode used <c>-c:v copy</c>; persisted so worker restarts replay the same flag to the master.</param>
-    public async Task PersistCompletedJobAsync(string jobId, string masterUrl, string? selfUrl, string? outputFileName = null, bool videoCopy = false)
+    public async Task<PendingCompletion> PersistCompletedJobAsync(string jobId, string masterUrl, string? selfUrl, string? outputFileName = null, bool videoCopy = false)
     {
+        var entry = new PendingCompletion
+        {
+            JobId = jobId, MasterUrl = masterUrl, VideoCopy = videoCopy,
+            OutputFileName = outputFileName ?? _activeJobs.GetValueOrDefault(jobId)?.Item.FileName ?? "",
+        };
         await _pendingCompletionsLock.WaitAsync();
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(_pendingCompletionsPath)!);
             var completions = await LoadPendingCompletionsInternalAsync();
-            if (!completions.ContainsKey(jobId))
-            {
-                completions[jobId] = new PendingCompletion
-                {
-                    JobId          = jobId,
-                    MasterUrl      = masterUrl,
-                    OutputFileName = outputFileName
-                                  ?? (_activeJobs.TryGetValue(jobId, out var act) ? act.Item.FileName : null)
-                                  ?? "",
-                    Timestamp      = DateTime.UtcNow,
-                    VideoCopy      = videoCopy,
-                };
-                var json = JsonSerializer.Serialize(completions.Values, _jsonOptions);
-                await File.WriteAllTextAsync(_pendingCompletionsPath, json);
-                Log.Information($"Cluster: Persisted completed job {jobId} for retry");
-            }
+            completions[jobId] = entry;
+            _awaitingScratch.TryRemove(jobId, out _);
+            await SaveCompletionsAsync(completions);
         }
         catch (Exception ex)
         {
-            Log.Warning($"Cluster: Failed to persist completed job {jobId}: {ex.Message}");
+            Log.Warning(ex, "Cluster: Could not persist completed job {JobId}", jobId);
         }
-        finally
-        {
-            _pendingCompletionsLock.Release();
-        }
+        finally { _pendingCompletionsLock.Release(); }
+        return entry;
     }
 
-    /// <summary>
-    ///     Removes a job from the pending-completions file once the master has acknowledged it.
-    /// </summary>
-    /// <param name="jobId">The acknowledged job ID to remove.</param>
-    public async Task RemoveCompletedJobAsync(string jobId)
+    // The file is shared by all slots. A restart during one write must not lose other jobs.
+    private async Task SaveCompletionsAsync(Dictionary<string, PendingCompletion> completions)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(_pendingCompletionsPath)!);
+        var temp = _pendingCompletionsPath + ".tmp";
+        await File.WriteAllTextAsync(temp, JsonSerializer.Serialize(completions.Values, _jsonOptions));
+        File.Move(temp, _pendingCompletionsPath, overwrite: true);
+    }
+
+    private bool NeedsNotification(PendingCompletion entry) =>
+        _completedJobIds.TryGetValue(entry.JobId, out var output) && output.Receipt is { Acknowledged: false } current
+        && current.Timestamp == entry.Timestamp;
+
+    internal async Task AcknowledgeCompletionAsync(PendingCompletion entry)
     {
         await _pendingCompletionsLock.WaitAsync();
         try
         {
+            // A delayed POST may finish after cleanup or a new attempt with the same job id.
+            if (!_completedJobIds.TryGetValue(entry.JobId, out var output) || output.Receipt is not { } current
+                || current.Timestamp != entry.Timestamp || current.Acknowledged) return;
             var completions = await LoadPendingCompletionsInternalAsync();
-            if (completions.Remove(jobId))
-            {
-                var json = JsonSerializer.Serialize(completions.Values, _jsonOptions);
-                await File.WriteAllTextAsync(_pendingCompletionsPath, json);
-                Log.Information($"Cluster: Removed acknowledged job {jobId} from pending completions");
-            }
+            if (!completions.TryGetValue(entry.JobId, out var saved) || saved.Timestamp != entry.Timestamp) return;
+            saved.Acknowledged = true;
+            await SaveCompletionsAsync(completions);
+            current.Acknowledged = true;
         }
         catch (Exception ex)
         {
-            Log.Warning($"Cluster: Failed to remove completed job {jobId}: {ex.Message}");
+            Log.Warning(ex, "Cluster: Could not record acknowledgement for {JobId}", entry.JobId);
         }
-        finally
-        {
-            _pendingCompletionsLock.Release();
-        }
+        finally { _pendingCompletionsLock.Release(); }
     }
 
     /// <summary>
@@ -971,136 +986,170 @@ public sealed class ClusterNodeJobService
     }
 
     /// <summary>
-    ///     Re-posts all persisted pending completions to the master. Takes a snapshot under
-    ///     the lock, then iterates outside the lock to avoid holding it during network I/O.
-    ///     Called on each heartbeat cycle to recover from lost completion notifications.
-    ///
-    ///     <para>Each entry is probed with <c>GET /api/cluster/jobs/{jobId}</c> first. A 404
-    ///     means the master has no record — the job is orphaned (master finished and cleaned
-    ///     up, or master lost it across a restart) and the entry is dropped locally so the
-    ///     worker reclaims disk and stops re-POSTing. A 200 means the master is still
-    ///     tracking — re-POST <c>/complete</c> in case the original notification was lost.
-    ///     Any other status (5xx, network blip) leaves the entry alone for the next heartbeat.</para>
-    ///
-    ///     <para>These jobs aren't holding encoding slots — encoding already finished — so
-    ///     there's no upside to waiting hours before deciding orphan vs. active. The probe
-    ///     is one cheap GET per entry per heartbeat.</para>
+    ///     Republish successful encodes still held for the master, including acknowledged transfers.
+    ///     Older records name the input, so match its stem and require a single tagged media file.
+    ///     A scratch file without a completion record is never evidence of success.
+    /// </summary>
+    internal async Task RestorePendingOutputsAsync(bool deferredOnly = false)
+    {
+        await _pendingCompletionsLock.WaitAsync();
+        try
+        {
+            var entries = await LoadPendingCompletionsInternalAsync();
+            if (entries.Count == 0) return;
+            if (!ScratchAvailable())
+            {
+                foreach (var entry in entries.Values) HoldForScratch(entry);
+                return;
+            }
+            var stale = new List<string>();
+            foreach (var entry in entries.Values)
+            {
+                if (deferredOnly && (!_awaitingScratch.TryGetValue(entry.JobId, out var held)
+                    || held.Receipt.Timestamp != entry.Timestamp)) continue;
+                if (_activeJobs.ContainsKey(entry.JobId) || _receivingJobIds.ContainsKey(entry.JobId)) continue;
+                try
+                {
+                    if (FindSavedOutput(entry) is { } output) _completedJobIds[entry.JobId] = output;
+                    else stale.Add(entry.JobId);
+                    _awaitingScratch.TryRemove(entry.JobId, out _);
+                }
+                catch (DirectoryNotFoundException)
+                {
+                    // The mount can disappear between the initial check and the directory read.
+                    if (ScratchAvailable()) stale.Add(entry.JobId);
+                    else HoldForScratch(entry);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or JsonException or InvalidOperationException)
+                {
+                    Log.Warning(ex, "Cluster: Could not verify output for {JobId}, keeping its record", entry.JobId);
+                }
+            }
+
+            if (stale.Count == 0) return;
+            foreach (var jobId in stale)
+            {
+                entries.Remove(jobId);
+                _completedJobIds.TryRemove(jobId, out _);
+                _awaitingScratch.TryRemove(jobId, out _);
+            }
+            await SaveCompletionsAsync(entries);
+            Log.Information("Cluster: Removed {Count} stale completion records", stale.Count);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warning(ex, "Cluster: Could not save cleaned completion records");
+        }
+        finally { _pendingCompletionsLock.Release(); }
+    }
+
+    private bool ScratchAvailable()
+    {
+        var root = Config.NodeTempDirectory;
+        if (string.IsNullOrWhiteSpace(root)) return true;
+        try { return Directory.EnumerateFileSystemEntries(root).Any(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return false; }
+    }
+
+    private void HoldForScratch(PendingCompletion entry)
+    {
+        // Start the grace period when the mount is first found unavailable, regardless of
+        // how old the encode is. A subsequent check must not restart the clock.
+        if (!_completedJobIds.ContainsKey(entry.JobId))
+            _awaitingScratch.TryAdd(entry.JobId, new HeldOutput(entry, ScratchClock.GetTimestamp()));
+    }
+
+    private bool WithinScratchGrace(HeldOutput held) =>
+        ScratchClock.GetElapsedTime(held.Since) < ClusterFileTransferService.WorkerStorageGrace;
+
+    // Recheck on demand too: a returning disk can beat the next worker heartbeat.
+    // An offline volume can keep its receipt until the master confirms abandonment,
+    // but it must not keep a downloader retrying 503s for the lifetime of the outage.
+    internal async ValueTask<bool> IsAwaitingScratchAsync(string jobId)
+    {
+        if (!_awaitingScratch.TryGetValue(jobId, out var held)) return false;
+        if (!WithinScratchGrace(held) || Directory.Exists(NodeTempPath(jobId)))
+            await RestorePendingOutputsAsync(deferredOnly: true);
+        return _awaitingScratch.TryGetValue(jobId, out held) && WithinScratchGrace(held);
+    }
+
+    private CompletedOutput? FindSavedOutput(PendingCompletion entry)
+    {
+        var files = new DirectoryInfo(NodeTempPath(entry.JobId)).GetFiles();
+        // A shared result lives outside scratch. Its visibility is checked on the master.
+        var sentinel = files.FirstOrDefault(f => f.Name == "_shared.json");
+        if (sentinel != null && ReadSharedSentinel(sentinel.FullName)?.OutputPath != null)
+            return new CompletedOutput(null, entry);
+
+        if (string.IsNullOrWhiteSpace(entry.OutputFileName)) return null;
+        var name = Path.GetFileName(entry.OutputFileName);
+        var stem = Path.GetFileNameWithoutExtension(name);
+        var exact = stem.EndsWith(" [snacks]", StringComparison.Ordinal);
+        var matches = files.Where(f => exact ? f.Name == name : Path.GetFileNameWithoutExtension(f.Name) == stem + " [snacks]")
+            .Where(f => FileService.VideoExtensions.Contains(f.Extension.TrimStart('.'))
+                     || FileService.MusicExtensions.Contains(f.Extension.TrimStart('.')))
+            .Take(2).ToArray();
+        return matches.Length == 1 && matches[0].Length > 0 ? new CompletedOutput(matches[0].FullName, entry) : null;
+    }
+
+    /// <summary>
+    ///     Keep acknowledged outputs available until DELETE. If DELETE was lost or a job was
+    ///     requeued elsewhere, a positive ownership check lets this worker reclaim it. Silence,
+    ///     a legacy endpoint, or a master still recovering never proves abandonment.
     /// </summary>
     public async Task RetryPendingCompletionsAsync()
     {
-        await _pendingCompletionsLock.WaitAsync();
-        List<PendingCompletion> snapshot;
-        try
-        {
-            snapshot = (await LoadPendingCompletionsInternalAsync()).Values.ToList();
-        }
-        finally
-        {
-            _pendingCompletionsLock.Release();
-        }
+        // During the grace period an unrelated upload could be on the bare mount point.
+        // After it, reconcile a populated disk even if none of the saved folders survived.
+        if (!_awaitingScratch.IsEmpty && ScratchAvailable() &&
+            _awaitingScratch.Any(pair => !WithinScratchGrace(pair.Value) || Directory.Exists(NodeTempPath(pair.Key))))
+            await RestorePendingOutputsAsync(deferredOnly: true);
 
-        foreach (var completion in snapshot)
+        // Check ownership even when the disk is missing. Only a verified result can
+        // pass NeedsNotification and cause a completion POST.
+        var receipts = _completedJobIds.Values.Select(output => output.Receipt)
+            .Concat(_awaitingScratch.Values.Select(held => held.Receipt));
+        foreach (var completion in receipts)
         {
+            var masterUrl = string.IsNullOrWhiteSpace(completion.MasterUrl) ? ResolveMasterUrl() : completion.MasterUrl;
+            if (string.IsNullOrEmpty(masterUrl)) continue;
             try
             {
-                var client  = CreateAuthenticatedClient();
-
-                // Step 1: ask the master if it still has this job tracked. Protocol:
-                //   200 + {tracked: false}  → drop locally (master forgot the job).
-                //   200 + {tracked: true}   → master is still tracking; re-POST /complete.
-                //   404                     → old master that doesn't have this endpoint
-                //                             yet — DON'T drop; fall back to the pre-probe
-                //                             behavior of just re-POSTing the completion.
-                //   other / network         → skip this heartbeat, retry next.
-                bool? masterTracksJob = null;
-                bool endpointMissing  = false;
-                try
+                using var client = CreateAuthenticatedClient();
+                client.Timeout = TimeSpan.FromSeconds(10);
+                using var probe = await client.GetAsync($"{masterUrl}/api/cluster/jobs/{completion.JobId}");
+                if (probe.IsSuccessStatusCode)
                 {
-                    var probe = await client.GetAsync($"{completion.MasterUrl}/api/cluster/jobs/{completion.JobId}");
-                    if (probe.StatusCode == System.Net.HttpStatusCode.NotFound)
+                    using var doc = JsonDocument.Parse(await probe.Content.ReadAsStringAsync());
+                    var info = doc.RootElement;
+                    if (info.TryGetProperty("recovering", out var recovering) && recovering.ValueKind != JsonValueKind.False) continue;
+                    if (!info.TryGetProperty("tracked", out var tracked) || tracked.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) continue;
+                    if (!tracked.GetBoolean() || (info.TryGetProperty("assignedNodeId", out var owner)
+                        && owner.ValueKind == JsonValueKind.String && owner.GetString() != Config.NodeId))
                     {
-                        endpointMissing = true;
-                    }
-                    else if (probe.IsSuccessStatusCode)
-                    {
-                        var body = await probe.Content.ReadAsStringAsync();
-                        try
-                        {
-                            using var doc = JsonDocument.Parse(body);
-                            // Master is mid-recovery — its _remoteJobs hasn't been rebuilt
-                            // from the DB yet, so a tracked=false answer is unreliable.
-                            // Skip this heartbeat and let recovery finish.
-                            if (doc.RootElement.TryGetProperty("recovering", out var rec)
-                                && rec.ValueKind == JsonValueKind.True)
-                            {
-                                continue;
-                            }
-                            if (doc.RootElement.TryGetProperty("tracked", out var t) && t.ValueKind == JsonValueKind.False)
-                                masterTracksJob = false;
-                            else if (doc.RootElement.TryGetProperty("tracked", out var t2) && t2.ValueKind == JsonValueKind.True)
-                                masterTracksJob = true;
-                        }
-                        catch { /* malformed body — treat as unknown, skip this heartbeat */ }
-                    }
-                    else
-                    {
-                        // 5xx or unexpected — leave for next heartbeat.
+                        await CleanupJobFilesAsync(completion.JobId, completion);
                         continue;
                     }
                 }
-                catch (Exception probeEx)
-                {
-                    Log.Warning($"Cluster: Probe of {completion.JobId} failed: {probeEx.Message} — will retry on next heartbeat.");
-                    continue;
-                }
+                else if (probe.StatusCode != System.Net.HttpStatusCode.NotFound) continue;
 
-                if (masterTracksJob == false)
-                {
-                    var ageMin = (DateTime.UtcNow - completion.Timestamp).TotalMinutes;
-                    Log.Information($"Cluster: Master has no record of {completion.JobId} ({ageMin:0}min old) — dropping orphan locally.");
-                    await RemoveCompletedJobAsync(completion.JobId);
-                    try
-                    {
-                        var tempDir = GetNodeTempDirectory(completion.JobId);
-                        if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
-                    }
-                    catch (Exception cleanupEx)
-                    {
-                        Log.Warning($"Cluster: Cleanup of orphaned {completion.JobId} temp dir failed: {cleanupEx.Message}");
-                    }
-                    CleanupJobFiles(completion.JobId);
-                    continue;
-                }
-
-                // masterTracksJob == true → re-POST below.
-                // endpointMissing       → fall back to re-POST (older master).
-                // masterTracksJob == null → unparseable body, retry next heartbeat.
-                if (masterTracksJob == null && !endpointMissing)
-                    continue;
-
-                // Step 2: master is tracking. Re-POST /complete in case the original was lost.
+                // A 404 may be a pre-lookup master. Only unacknowledged notifications are retried.
+                if (!NeedsNotification(completion)) continue;
                 var selfUrl = ClusterPeerUrl.Base(Config.UseHttps, ClusterDiscoveryService.GetLocalIpAddress(), _discoveryService.GetListeningPort());
-                var completionPayload = new JobCompletion
+                var payload = new JobCompletion
                 {
-                    JobId          = completion.JobId,
-                    Success        = true,
-                    VideoCopy      = completion.VideoCopy,
-                    OutputFileName = completion.OutputFileName
+                    JobId = completion.JobId, Success = true, VideoCopy = completion.VideoCopy,
+                    OutputFileName = completion.OutputFileName,
                 };
-                var content = new StringContent(
-                    JsonSerializer.Serialize(new { completion = completionPayload, nodeBaseUrl = selfUrl }, _jsonOptions),
+                using var content = new StringContent(
+                    JsonSerializer.Serialize(new { completion = payload, nodeBaseUrl = selfUrl, nodeId = Config.NodeId }, _jsonOptions),
                     Encoding.UTF8, "application/json");
-                var response = await client.PostAsync(
-                    $"{completion.MasterUrl}/api/cluster/jobs/{completion.JobId}/complete", content);
-                if (response.IsSuccessStatusCode)
-                {
-                    Log.Information($"Cluster: Retried completion for {completion.JobId} — acknowledged by master");
-                    await RemoveCompletedJobAsync(completion.JobId);
-                }
+                using var response = await client.PostAsync($"{masterUrl}/api/cluster/jobs/{completion.JobId}/complete", content);
+                if (response.IsSuccessStatusCode) await AcknowledgeCompletionAsync(completion);
             }
             catch (Exception ex)
             {
-                Log.Warning($"Cluster: Pending completion retry failed for {completion.JobId}: {ex.Message}");
+                Log.Warning(ex, "Cluster: Checking completed job {JobId} failed", completion.JobId);
             }
         }
     }
@@ -1126,22 +1175,25 @@ public sealed class ClusterNodeJobService
     {
         try
         {
-            var sentinelPath = Path.Combine(GetNodeTempDirectory(jobId), "_shared.json");
-            if (!File.Exists(sentinelPath)) return null;
-            var json = File.ReadAllText(sentinelPath);
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-            string? input  = root.TryGetProperty("inputPath", out var ip)  ? ip.GetString() : null;
-            string? output = root.TryGetProperty("outputPath", out var op) ? op.GetString() : null;
-            string? dir    = root.TryGetProperty("outputDirectory", out var od) ? od.GetString() : null;
-            if (string.IsNullOrEmpty(input)) return null;
-            return new SharedJobInfo(input, output, dir);
+            var sentinelPath = Path.Combine(NodeTempPath(jobId), "_shared.json");
+            return File.Exists(sentinelPath) ? ReadSharedSentinel(sentinelPath) : null;
         }
         catch (Exception ex)
         {
             Log.Warning($"Cluster: Failed to read shared sentinel for {jobId}: {ex.Message}");
             return null;
         }
+    }
+
+    private static SharedJobInfo? ReadSharedSentinel(string sentinelPath)
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(sentinelPath));
+        var root = doc.RootElement;
+        string? input  = root.TryGetProperty("inputPath", out var ip)  ? ip.GetString() : null;
+        string? output = root.TryGetProperty("outputPath", out var op) ? op.GetString() : null;
+        string? dir    = root.TryGetProperty("outputDirectory", out var od) ? od.GetString() : null;
+        if (string.IsNullOrEmpty(input)) return null;
+        return new SharedJobInfo(input, output, dir);
     }
 
     /// <summary>
@@ -1152,6 +1204,14 @@ public sealed class ClusterNodeJobService
     /// <returns>The absolute path to the temp directory for this job.</returns>
     public string GetNodeTempDirectory(string jobId)
     {
+        var dir = NodeTempPath(jobId);
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    // An ownership check or a repeated DELETE must not recreate a cleaned job folder.
+    private string NodeTempPath(string jobId)
+    {
         var safeJobId = new string(jobId.Where(c => char.IsLetterOrDigit(c) || c == '-').ToArray());
         if (string.IsNullOrEmpty(safeJobId)) throw new ArgumentException("Invalid job ID");
 
@@ -1160,54 +1220,54 @@ public sealed class ClusterNodeJobService
         var baseDir = string.IsNullOrWhiteSpace(Config.NodeTempDirectory)
             ? Path.Combine(workDir, "remote-jobs")
             : Config.NodeTempDirectory;
-        var dir = Path.Combine(baseDir, safeJobId);
-        Directory.CreateDirectory(dir);
-        return dir;
+        return Path.Combine(baseDir, safeJobId);
     }
 
     /// <summary>
-    ///     Returns the path to the encoded output file for a job, or <see langword="null"/>
-    ///     if no output exists yet. Looks for files matching the <c>[snacks]</c> naming
-    ///     convention in the job's temp directory.
+    ///     Only completed, published local media may be downloaded. Looking in the scratch
+    ///     directory would expose an active encode, an interrupted encode or a sidecar.
     /// </summary>
     /// <param name="jobId">The job ID to look up the output for.</param>
     /// <returns>The absolute path to the output file, or <see langword="null"/>.</returns>
-    public string? GetOutputFileForJob(string jobId)
-    {
-        var tempDir = GetNodeTempDirectory(jobId);
-        var files   = Directory.GetFiles(tempDir, "*[snacks]*");
-        return files.FirstOrDefault();
-    }
+    public string? GetOutputFileForJob(string jobId) =>
+        _completedJobIds.TryGetValue(jobId, out var output) && File.Exists(output.LocalPath) ? output.LocalPath : null;
 
     /// <summary>
     ///     Deletes all temp files for a completed or cancelled job and clears the
     ///     receiving and completed job ID references if they match.
     /// </summary>
     /// <param name="jobId">The job ID to clean up.</param>
-    public void CleanupJobFiles(string jobId)
+    /// <param name="orphan">For a background ownership check, the exact completion that was checked.</param>
+    public async Task CleanupJobFilesAsync(string jobId, PendingCompletion? orphan = null)
     {
-        _receivingJobIds.TryRemove(jobId, out _);
-        _completedJobIds.TryRemove(jobId, out _);
-        RemoveReceiveLock(jobId);
-
-        _transcodingService.RemoveWorkItem(jobId);
-
+        await _pendingCompletionsLock.WaitAsync();
         try
         {
-            var tempDir = GetNodeTempDirectory(jobId);
-            if (Directory.Exists(tempDir))
-                Directory.Delete(tempDir, true);
+            if (orphan != null && (_activeJobs.ContainsKey(jobId) || _receivingJobIds.ContainsKey(jobId)
+                || (_completedJobIds.GetValueOrDefault(jobId)?.Receipt != orphan
+                    && _awaitingScratch.GetValueOrDefault(jobId)?.Receipt != orphan))) return;
+
+            var tempDir = NodeTempPath(jobId);
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
+            _receivingJobIds.TryRemove(jobId, out _);
+            _completedJobIds.TryRemove(jobId, out _);
+            _awaitingScratch.TryRemove(jobId, out _);
+            RemoveReceiveLock(jobId);
+            _transcodingService.RemoveWorkItem(jobId);
+            var entries = await LoadPendingCompletionsInternalAsync();
+            if (entries.Remove(jobId)) await SaveCompletionsAsync(entries);
         }
-        catch (Exception ex)
+        finally { _pendingCompletionsLock.Release(); }
+        if (orphan != null)
         {
-            Log.Warning($"Cluster: Cleanup failed for job {jobId}: {ex.Message}");
+            Log.Information("Cluster: Reclaimed untracked output for {JobId}", jobId);
+            await _hubContext.Clients.All.SendAsync("WorkItemRemoved", jobId);
         }
     }
 
     /// <summary>
-    ///     Deletes remote job temp directories from a previous crashed session,
-    ///     <b>except</b> those that have pending completions awaiting master acknowledgement.
-    ///     Called on node startup to reclaim disk space without losing completed work.
+    ///     Clears scratch directories regardless of age, preserving jobs with saved completion records.
+    ///     On startup <see cref="AutoScanService"/> uses <see cref="CleanupOldRemoteJobs"/> with a 24-hour limit.
     /// </summary>
     public void CleanupAllRemoteJobs()
     {
@@ -1298,7 +1358,7 @@ public sealed class ClusterNodeJobService
             try
             {
                 var dirInfo = new DirectoryInfo(dir);
-                if (dirInfo.LastWriteTimeUtc < cutoff)
+                if (dirInfo.LastWriteTimeUtc < cutoff && !_completedJobIds.ContainsKey(dirInfo.Name) && !_awaitingScratch.ContainsKey(dirInfo.Name))
                 {
                     Directory.Delete(dir, true);
                     cleaned++;

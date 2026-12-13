@@ -533,6 +533,25 @@ public class MediaFileRepository
                 .ExecuteUpdateAsync(s => s.SetProperty(f => f.Status, MediaFileStatus.Queued));
         }
 
+        /// <summary>Release only the orphan observed by the startup pass. A completion or a
+        /// newer assignment between the read and this write must win.</summary>
+        internal async Task<bool> ReleaseRemoteOrphanAsync(MediaFile snapshot, bool sourceExists)
+        {
+            using var context = await _contextFactory.CreateDbContextAsync();
+            return await context.MediaFiles
+                .Where(f => f.Id == snapshot.Id && f.Status == snapshot.Status && f.AssignedNodeId == snapshot.AssignedNodeId
+                            && f.RemoteWorkItemId == snapshot.RemoteWorkItemId && f.RemoteJobPhase == snapshot.RemoteJobPhase)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(f => f.Status, sourceExists ? MediaFileStatus.Queued : MediaFileStatus.Unseen)
+                    .SetProperty(f => f.AssignedNodeId, (string?)null)
+                    .SetProperty(f => f.AssignedNodeName, (string?)null)
+                    .SetProperty(f => f.AssignedNodeIp, (string?)null)
+                    .SetProperty(f => f.AssignedNodePort, (int?)null)
+                    .SetProperty(f => f.RemoteWorkItemId, sourceExists ? snapshot.RemoteWorkItemId : null)
+                    .SetProperty(f => f.RemoteJobPhase, (string?)null)
+                    .SetProperty(f => f.DispatchedDeviceId, (string?)null)) == 1;
+        }
+
         /// <summary>
         ///     Bulk-resets every locally-pending queue row to Unseen and clears its
         ///     priority. Backs "stop and clear queue" — the in-memory window only

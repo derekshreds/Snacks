@@ -42,8 +42,9 @@ public enum MediaAssetState
 ///     One generated extra of a file version: trickplay sheets, a motion preview or a resume frame. The row is the durable
 ///     job record of the background media-job service (queued and running rows survive a restart) and the index of the files
 ///     under the metadata path. Its <see cref="ContentKey"/> names exactly what was generated (file version, timeline,
-///     generator version, geometry), so a replaced file or a new generator never reuses an old URL; its <see cref="UrlKey"/> is
-///     random and is the only thing URLs are made from.
+///     generator version, geometry). Its <see cref="UrlKey"/> is random and is the only thing URLs are made from.
+///     A ready preview can follow a confirmed in-place transcode of its title: only the validity stamp
+///     (FileSize, FileMtime) advances. The clip, poster and both keys stay immutable.
 /// </summary>
 public sealed class MediaAsset
 {
@@ -65,10 +66,10 @@ public sealed class MediaAsset
     /// <summary> SHA-256 (64 lower-case hex) of everything that determines the output; unique. Never sent to players. </summary>
     public string ContentKey { get; set; } = "";
 
-    /// <summary> <see cref="LibraryFile.Size"/> of the version it was made from. </summary>
+    /// <summary> <see cref="LibraryFile.Size"/> of the version this asset is valid for. </summary>
     public long FileSize { get; set; }
 
-    /// <summary> <see cref="LibraryFile.Mtime"/> (UTC ticks) of the version it was made from. </summary>
+    /// <summary> <see cref="LibraryFile.Mtime"/> (UTC ticks) of the version this asset is valid for. </summary>
     public long FileMtime { get; set; }
 
     /// <summary> Source PTS of playback time 0 the output is on (trickplay: the session's timeline shift), seconds. </summary>

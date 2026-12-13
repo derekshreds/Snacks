@@ -7,7 +7,11 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Snacks.MediaServer;
 using Snacks.MediaServer.Data;
+using Snacks.MediaServer.Library.Classification;
 using Snacks.MediaServer.Playback.Extras;
+using Snacks.Models;
+using Snacks.Services;
+using Snacks.Tests.Fixtures;
 using Snacks.Tests.MediaServer.Browse;
 using Snacks.Tests.Pipeline;
 using Xunit;
@@ -131,6 +135,57 @@ public sealed partial class PreviewApiTests(PlaybackTestMedia media) : IClassFix
         (await h.Services.GetRequiredService<MediaJobService>().DropAsync([asset.Id], CancellationToken.None)).Should().Be(1);
         Cards(await h.Browse.JsonAsync(h.Browse.Adult, "home")).Where(c => c["id"]!.GetValue<int>() == movie).Should().OnlyContain(c => c["previewUrl"] == null);
         (await h.SendAsync(h.Browse.Adult, HttpMethod.Get, url)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [FfmpegFact]
+    public async Task Replacing_a_home_movie_keeps_its_original_preview_and_poster_through_maintenance_and_a_fresh_plan()
+    {
+        await using var h = await StartAsync();
+        var directory = Directory.CreateDirectory(Path.Combine(Environment.GetEnvironmentVariable("SNACKS_WORK_DIR")!, "uploads", "Rebound (2021)")).FullName;
+        var source = Path.Combine(directory, "Rebound (2021).mkv");
+        var output = Path.Combine(directory, "Rebound (2021) [snacks].mp4");
+        var final = Path.ChangeExtension(source, ".mp4");
+        File.Copy(media.Get("engine.mkv"), source);
+        var movie = h.Movie();
+        var id = await h.UseMediaAsync(movie, source, f => f.PathKey = PathKeys.Create(source));
+        var first = await h.Browse.GetAsync(h.Browse.Adult, "home");
+        await WaitReadyAsync(h, id);
+        JsonObject Card(JsonObject page) => RowCards(page).First(c => c.Row == "recent-movies" && c.Card["id"]!.GetValue<int>() == movie).Card;
+        var home = await h.Browse.WaitForPageAsync(h.Browse.Adult, "home", first.Headers.ETag!.Tag,
+                                                  page => Card(page)["previewUrl"] != null, "the original preview is available");
+        var url = Card(home)["previewUrl"]!.GetValue<string>();
+        var poster = Card(home)["previewPoster"]!.GetValue<string>();
+        var clip = await (await h.SendAsync(h.Browse.Adult, HttpMethod.Get, url)).Content.ReadAsByteArrayAsync();
+        await using var db = h.Browse.Db();
+        var before = await db.LibraryFiles.AsNoTracking().SingleAsync(f => f.Id == id);
+        var asset = await db.MediaAssets.AsNoTracking().SingleAsync(a => a.LibraryFileId == id && a.Kind == MediaAssetKind.Preview);
+
+        // A real smaller MP4, with a new resolution and only the first audio track. Exercise the
+        // master's placement, asynchronous file event processor, probe worker and player API together.
+        FfmpegTestSupport.Run("-v", "error", "-i", source, "-map", "0:v", "-map", "0:a:0", "-vf", "scale=256:144",
+                              "-c:v", "libx264", "-crf", "31", "-c:a", "copy", output);
+        using var queue = new InMemoryDb();
+        using var transcoder = new TranscodingService(new FileService(), new FfprobeService(), new NullHubContext(), queue.CreateRepository(),
+                                                       mediaFileEvents: h.Services.GetRequiredService<IMediaFileEvents>());
+        var work = new WorkItem { Path = source, FileName = before.FileName, Size = before.Size, Kind = MediaKind.Video, Status = WorkItemStatus.Processing };
+        await transcoder.HandleRemoteCompletion(work, output, new EncoderOptions { DeleteOriginalFile = true, CheckOutputSize = false });
+        await EngineTestSupport.WaitUntilAsync(() => db.LibraryFiles.Any(f => f.Id == id && f.Path == final && f.Width == 256 && f.NextProbeAt == null),
+                                               "the replacement was rebound and re-probed", TimeSpan.FromSeconds(15));
+        var after = await db.LibraryFiles.AsNoTracking().SingleAsync(f => f.Id == id);
+        after.AddedAt.Should().Be(before.AddedAt);
+        var jobs = h.Services.GetRequiredService<MediaJobService>();
+        await jobs.MaintainAsync(CancellationToken.None);
+        var previews = h.Services.GetRequiredService<PreviewService>();
+        var fresh = previews.RequestFor(after, movie)!;
+        fresh.ContentKey.Should().NotBe(asset.ContentKey);
+        (await jobs.RequestAsync(fresh, CancellationToken.None)).Should().Be(MediaJobRequestOutcome.Ready);
+        (await previews.NextAsync(db, 32, CancellationToken.None)).Should().NotContain(r => r.LibraryFileId == id);
+        var kept = await db.MediaAssets.AsNoTracking().SingleAsync(a => a.LibraryFileId == id && a.Kind == MediaAssetKind.Preview);
+        (kept.Id, kept.ReadyAt, kept.FileSize, kept.FileMtime).Should().Be((asset.Id, asset.ReadyAt, after.Size, after.Mtime));
+        var updated = Card(await h.Browse.JsonAsync(h.Browse.Adult, "home"));
+        updated["previewUrl"]!.GetValue<string>().Should().Be(url);
+        updated["previewPoster"]!.GetValue<string>().Should().Be(poster);
+        (await (await h.SendAsync(h.Browse.Adult, HttpMethod.Get, url)).Content.ReadAsByteArrayAsync()).Should().Equal(clip);
     }
 
     /// <summary> A ready preview row for <paramref name="fileId"/> (a synthetic file path; the lookup reads the database only). </summary>

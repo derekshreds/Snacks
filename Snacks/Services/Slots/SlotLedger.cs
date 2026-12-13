@@ -12,7 +12,8 @@ namespace Snacks.Services.Slots;
 ///
 ///     <para>Contract:</para>
 ///     <list type="bullet">
-///         <item><description>A reservation is created exactly once via <see cref="TryReserve(string, string, string, string?)"/>.</description></item>
+///         <item><description>New work reserves via <see cref="TryReserve(string, string, string, string?)"/>. Startup can
+///         restore an existing assignment confirmed by its worker via <see cref="TryRestoreBatch"/>.</description></item>
 ///         <item><description>It is removed exactly once via <see cref="Release"/>.</description></item>
 ///         <item><description>Heartbeat reconcile mutates only Phase / Progress through <see cref="UpdateProgress"/>; it never deletes.</description></item>
 ///         <item><description><see cref="Snapshot(string)"/> returns a wire-compatible <see cref="ActiveJobInfo"/> list for serialisation.</description></item>
@@ -238,22 +239,36 @@ public sealed class SlotLedger
                 }
             }
 
-            var now = DateTime.UtcNow;
-            var reservation = new SlotReservation
-            {
-                JobId          = jobId,
-                NodeId         = nodeId,
-                DeviceId       = deviceId,
-                Class          = slotClass,
-                FileName       = fileName,
-                Phase          = SlotPhase.Reserved,
-                Progress       = 0,
-                ReservedAt     = now,
-                PhaseEnteredAt = now,
-            };
-            _reservations[jobId] = reservation;
+            AddLocked(nodeId, deviceId, jobId, fileName, slotClass, SlotPhase.Reserved);
             return true;
         }
+    }
+
+    /// <summary>
+    ///     Account for a persisted assignment the worker confirms is already encoding or finished.
+    ///     The current cap may have shrunk since dispatch. Count all existing work against it so
+    ///     we neither cancel an active encode nor admit another one into its slot.
+    /// </summary>
+    internal bool TryRestoreBatch(string nodeId, string deviceId, string jobId, string? fileName, SlotPhase phase)
+    {
+        if (string.IsNullOrEmpty(nodeId) || string.IsNullOrEmpty(deviceId) || string.IsNullOrEmpty(jobId)
+            || IsPlaybackJobId(jobId) || phase is not (SlotPhase.Encoding or SlotPhase.Downloading)) return false;
+        lock (_writeLock)
+        {
+            if (_reservations.ContainsKey(jobId)) return false;
+            AddLocked(nodeId, deviceId, jobId, fileName, SlotClass.Batch, phase);
+            return true;
+        }
+    }
+
+    private void AddLocked(string nodeId, string deviceId, string jobId, string? fileName, SlotClass slotClass, SlotPhase phase)
+    {
+        var now = DateTime.UtcNow;
+        _reservations[jobId] = new SlotReservation
+        {
+            JobId = jobId, NodeId = nodeId, DeviceId = deviceId, Class = slotClass, FileName = fileName,
+            Phase = phase, ReservedAt = now, PhaseEnteredAt = now,
+        };
     }
 
     /// <summary>

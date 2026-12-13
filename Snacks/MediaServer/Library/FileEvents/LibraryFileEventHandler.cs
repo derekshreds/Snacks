@@ -18,7 +18,8 @@ public sealed record FolderRescanRequest(int LibraryId, string Folder);
 ///     <list type="bullet">
 ///         <item><b>FileReplaced</b>(old, new): the indexed row is rebound <b>in place</b> (same
 ///         <c>LibraryFile.Id</c>, so links, user-state <c>LastFileId</c> and history survive) and re-probed;
-///         old == new is an in-place re-probe. When a scan already indexed the new path, that row is folded
+///         old == new is an in-place re-probe. A finished motion preview follows its source across the
+///         transcode. When a scan already indexed the new path, that row is folded
 ///         into the original. Paths not indexed yet → a targeted rescan of the new folder.</item>
 ///         <item><b>OutputProduced</b>(source, output): the output becomes a version of every item the source
 ///         is linked to, without re-parsing its name; skipped when the source is in no library. Its memberships
@@ -54,6 +55,7 @@ public sealed class LibraryFileEventHandler
     public async Task<IReadOnlyList<FolderRescanRequest>> HandleAsync(MediaFileEvent fileEvent, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(fileEvent);
+        using var pending = fileEvent.PendingWrite;
         using var _ = await _gate.EnterAsync(cancellationToken);
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
         var libraries = await db.Libraries.AsNoTracking().Select(l => new LibraryShape(l.Id, l.Kind, l.FoldersJson)).ToListAsync(cancellationToken);
@@ -62,7 +64,7 @@ public sealed class LibraryFileEventHandler
 
         var rescans = fileEvent.Kind switch
         {
-            MediaFileEventKind.Replaced       => await ReplacedAsync(session, libraries, fileEvent.Path, fileEvent.OtherPath!, cancellationToken),
+            MediaFileEventKind.Replaced       => await ReplacedAsync(session, libraries, fileEvent, cancellationToken),
             MediaFileEventKind.OutputProduced => await OutputProducedAsync(session, libraries, fileEvent.Path, fileEvent.OtherPath!, cancellationToken),
             MediaFileEventKind.Deleted        => await DeletedAsync(session, libraries, fileEvent.Path, cancellationToken),
             _                                 => [],
@@ -93,13 +95,20 @@ public sealed class LibraryFileEventHandler
      ******************************************************************/
 
     private async Task<IReadOnlyList<FolderRescanRequest>> ReplacedAsync(CatalogWriteSession session, List<LibraryShape> libraries,
-                                                                         string oldPath, string newPath, CancellationToken cancellationToken)
+                                                                         MediaFileEvent change, CancellationToken cancellationToken)
     {
         var db = session.Db;
-        var oldKey = PathKeys.Create(oldPath);
+        var newPath = change.OtherPath!;
+        var oldKey = PathKeys.Create(change.Path);
         var newKey = PathKeys.Create(newPath);
-        var row = await db.LibraryFiles.FirstOrDefaultAsync(f => f.PathKey == oldKey, cancellationToken)
-                  ?? await db.LibraryFiles.FirstOrDefaultAsync(f => f.PathKey == newKey, cancellationToken);
+        var row = await db.LibraryFiles.FirstOrDefaultAsync(f => f.PathKey == oldKey, cancellationToken);
+        // A fast Arr rename can remove the intermediate path before the first event can stat it.
+        if (row == null && change.OriginalPath is { } original && !File.Exists(original))
+        {
+            oldKey = PathKeys.Create(original);
+            row = await db.LibraryFiles.FirstOrDefaultAsync(f => f.PathKey == oldKey, cancellationToken);
+        }
+        row ??= await db.LibraryFiles.FirstOrDefaultAsync(f => f.PathKey == newKey, cancellationToken);
         if (row == null)
         {
             return libraries.Where(l => l.Accepts(newPath))
@@ -109,7 +118,22 @@ public sealed class LibraryFileEventHandler
         var stat = LibraryEnumerator.Stat(newPath);
         if (stat == null) return [];
 
-        if (row.PathKey != newKey)
+        // Only a confirmed transcode of the indexed source carries its standalone clip and poster forward.
+        // Advance the validity stamp in the same transaction as the file, keeping the original generation
+        // key and immutable URL. Never adopt a stale clip, a destination-only match or a partial job.
+        // Other extras depend on the original streams/timeline and expire through normal maintenance.
+        var versionChanged = (row.Size, row.Mtime) != stat.Value;
+        var matchesSwap = change.Versions is not { } swap || (swap.Source == (row.Size, row.Mtime) && swap.Output == stat);
+        if (row.Kind == LibraryFileKind.Video && row.PathKey == oldKey && versionChanged && matchesSwap)
+        {
+            var (size, mtime) = stat.Value;
+            await db.MediaAssets.Where(a => a.LibraryFileId == row.Id && a.Kind == MediaAssetKind.Preview
+                                             && a.State == MediaAssetState.Ready && a.UrlKey != null
+                                             && a.FileSize == row.Size && a.FileMtime == row.Mtime)
+                    .ExecuteUpdateAsync(set => set.SetProperty(a => a.FileSize, size).SetProperty(a => a.FileMtime, mtime), cancellationToken);
+        }
+
+        if (row.Path != newPath)
         {
             var other = await db.LibraryFiles.FirstOrDefaultAsync(f => f.PathKey == newKey, cancellationToken);
             if (other != null && other.Id != row.Id)
@@ -123,7 +147,7 @@ public sealed class LibraryFileEventHandler
         row.Mtime        = stat.Value.Mtime;
         row.Fingerprint  = FileFingerprint.TryCompute(newPath) ?? row.Fingerprint;
         row.MissingSince = null;
-        LibraryScanner.QueueProbe(row, session.Now);
+        if (change.OriginalPath == null || versionChanged) LibraryScanner.QueueProbe(row, session.Now);
         await RefreshVideoPathFactsAsync(row, libraries, cancellationToken);
         await SyncMembershipsAsync(session, row, libraries, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);

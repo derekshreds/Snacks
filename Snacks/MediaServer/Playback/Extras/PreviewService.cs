@@ -378,7 +378,7 @@ public sealed class PreviewService : IMediaJobBackfill
                         (itemId, fileId) = (first.Id, first.File);
                     }
                     var row = await db.LibraryFiles.AsNoTracking().FirstOrDefaultAsync(f => f.Id == fileId && f.MissingSince == null).ConfigureAwait(false);
-                    if (row != null && RequestFor(row, itemId) is { } request)
+                    if (row != null && !WaitingForSource(row) && RequestFor(row, itemId) is { } request)
                         await _jobs.RequestAsync(request with { Priority = MediaJobPriority.HomeCandidate }, CancellationToken.None).ConfigureAwait(false);
                 }
             }
@@ -392,6 +392,9 @@ public sealed class PreviewService : IMediaJobBackfill
             }
         });
     }
+
+    // A temporarily parked file and a replacement awaiting new stream facts remain eligible later.
+    private bool WaitingForSource(LibraryFile file) => file.NextProbeAt != null || _jobs.TranscoderBusy(file.Path);
 
     /// <summary>
     ///     The job request of <paramref name="file"/>'s preview, or null when it can have none: not on disk, or no window (too short,
@@ -472,6 +475,7 @@ public sealed class PreviewService : IMediaJobBackfill
         {
             if (requests.Count >= take) break;
             if (!byCard.TryGetValue(cardId, out var card) || !files.Remove(card.FileId, out var file)) continue;
+            if (WaitingForSource(file)) continue;
             // A version that cannot have a window (its chapters leave none) or is not on disk is skipped from now on (no row is made).
             if (RequestFor(file, card.ItemId, strict: false) is not { } request)
             {

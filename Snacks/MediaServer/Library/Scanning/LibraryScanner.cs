@@ -4,6 +4,7 @@ using Snacks.MediaServer.Data;
 using Snacks.MediaServer.Events;
 using Snacks.MediaServer.Library.Cataloging;
 using Snacks.MediaServer.Library.Classification;
+using Snacks.MediaServer.Library.FileEvents;
 using Snacks.MediaServer.Library.Probing;
 using Snacks.Services;
 using LibraryEntity = Snacks.MediaServer.Data.Library;
@@ -44,6 +45,7 @@ public sealed class LibraryScanner
 
     private readonly IDbContextFactory<MediaServerDbContext> _contextFactory;
     private readonly LibraryMutationGate _gate;
+    private readonly MediaFileActivity _activity;
     private readonly IMediaProbe _probe;
     private readonly CatalogWriter _writer;
     private readonly LibraryStatusService _status;
@@ -57,10 +59,11 @@ public sealed class LibraryScanner
     /// <summary> Creates the scanner. </summary>
     public LibraryScanner(IDbContextFactory<MediaServerDbContext> contextFactory, LibraryMutationGate gate, IMediaProbe probe,
                           CatalogWriter writer, LibraryStatusService status, LibraryChangeNotifier notifier,
-                          MediaServerSettingsStore settings, FileService files, LibraryScanTuning tuning, TimeProvider time)
+                          MediaServerSettingsStore settings, FileService files, LibraryScanTuning tuning, TimeProvider time, MediaFileActivity activity)
     {
         _contextFactory = contextFactory;
         _gate           = gate;
+        _activity       = activity;
         _probe          = probe;
         _writer         = writer;
         _status         = status;
@@ -140,6 +143,7 @@ public sealed class LibraryScanner
         var libraryId = library.Id;
 
         // 1. Enumerate (file system only).
+        using var writes = _activity.BeginScan();
         var walkRoots = scope != null ? new[] { scope } : roots;
         var enumeration = await Task.Run(() => LibraryEnumerator.Enumerate(walkRoots, library.Kind, _files.IsPathAllowed, cancellationToken), cancellationToken);
         if (scope != null && enumeration.UnavailableRoots.Any(r => r.Root == scope) && !Directory.Exists(scope))
@@ -157,15 +161,18 @@ public sealed class LibraryScanner
 
         // 2. Pre-work outside the gate: stability, fingerprints, rule-(2) durations.
         var knownA = await LoadKnownAsync(libraryId, cancellationToken);
-        var pre = await PrepareAsync(enumeration, knownA, library.Kind, cancellationToken);
-        counts.Deferred = pre.Deferred.Count;
+        var pre = await PrepareAsync(enumeration, knownA, writes, cancellationToken);
 
         // 3. Plan and apply under the gate.
         bool guardTripped;
         using (await _gate.EnterAsync(cancellationToken))
         {
             var known = await LoadKnownAsync(libraryId, cancellationToken);
+            // A replacement may already have committed while we were fingerprinting other files. Ignore
+            // both sides of the swap in this snapshot, including a parked source absent from the walk.
+            writes.AddTo(pre.DeferredKeys);
             var plan  = await BuildPlanAsync(library, roots, scope, enumeration, pre, known, cancellationToken);
+            counts.Deferred = pre.Deferred.Count;
             foreach (var folder in plan.ProtectedEmptyFolders.Take(20))
                 warnings.Add($"'{folder}': folder is empty (offline or unmounted?); files under it were not marked missing.");
 
@@ -253,19 +260,21 @@ public sealed class LibraryScanner
         public ConcurrentDictionary<string, double?> Durations { get; } = new(StringComparer.Ordinal);
     }
 
-    private async Task<PreWork> PrepareAsync(EnumerationResult enumeration, Dictionary<string, KnownFile> known, LibraryKind kind,
+    private async Task<PreWork> PrepareAsync(EnumerationResult enumeration, Dictionary<string, KnownFile> known, MediaFileActivity.Scan writes,
                                              CancellationToken cancellationToken)
     {
         var pre = new PreWork();
+        writes.AddTo(pre.DeferredKeys);
         var now = Now().Ticks;
         var young = new List<SeenFile>();
         var work = new List<SeenFile>();
         foreach (var seen in enumeration.Files)
         {
+            if (pre.DeferredKeys.Contains(seen.PathKey)) continue;
             known.TryGetValue(seen.PathKey, out var k);
             if (k != null && k.Size == seen.Size && k.Mtime == seen.Mtime) continue;
             if (now - seen.Mtime < _tuning.StabilityAge.Ticks) young.Add(seen);
-            else if (k == null && IsQuietSnacksOutput(seen, now)) Defer(pre, seen);
+            else if (k == null && IsQuietSnacksOutput(seen, now)) pre.DeferredKeys.Add(seen.PathKey);
             else work.Add(seen);
         }
 
@@ -276,8 +285,8 @@ public sealed class LibraryScanner
             foreach (var seen in young)
             {
                 var stat = LibraryEnumerator.Stat(seen.Path);
-                if (stat == null || stat.Value.Size != seen.Size || stat.Value.Mtime != seen.Mtime) Defer(pre, seen);
-                else if (!known.ContainsKey(seen.PathKey) && IsQuietSnacksOutput(seen, Now().Ticks)) Defer(pre, seen);
+                if (stat == null || stat.Value.Size != seen.Size || stat.Value.Mtime != seen.Mtime) pre.DeferredKeys.Add(seen.PathKey);
+                else if (!known.ContainsKey(seen.PathKey) && IsQuietSnacksOutput(seen, Now().Ticks)) pre.DeferredKeys.Add(seen.PathKey);
                 else work.Add(seen);
             }
         }
@@ -292,7 +301,7 @@ public sealed class LibraryScanner
 
         // Rebind rule (2) needs the new file's duration: probe only new files that have a missing namesake.
         var seenKeys = enumeration.Files.Select(f => f.PathKey).ToHashSet(StringComparer.Ordinal);
-        var vacated = known.Values.Where(k => (k.MissingSince != null || !seenKeys.Contains(k.PathKey)) && k.DurationSeconds != null)
+        var vacated = known.Values.Where(k => !pre.DeferredKeys.Contains(k.PathKey) && (k.MissingSince != null || !seenKeys.Contains(k.PathKey)) && k.DurationSeconds != null)
                            .Select(k => (Dir: PathKeys.Create(k.Directory), Base: NormalizedBase(k.FileName), k.Kind, k.Fingerprint)).ToList();
         if (vacated.Count > 0)
         {
@@ -314,11 +323,6 @@ public sealed class LibraryScanner
 
         bool IsQuietSnacksOutput(SeenFile seen, long nowTicks)
             => TranscoderTags.IsSnacksOutput(seen.FileName) && nowTicks - seen.Mtime < _tuning.SnacksOutputQuietAge.Ticks;
-    }
-
-    private static void Defer(PreWork pre, SeenFile seen)
-    {
-        if (pre.DeferredKeys.Add(seen.PathKey)) pre.Deferred.Add(seen);
     }
 
     /// <summary> Rebind rule (2) key: normalized base name without transcoder tags. </summary>
@@ -355,7 +359,8 @@ public sealed class LibraryScanner
         var sidecarsByDirectory = new Dictionary<string, IReadOnlyDictionary<string, IReadOnlyList<SidecarSubtitle>>>(StringComparer.Ordinal);
         var seen = new Dictionary<string, SeenFile>(StringComparer.Ordinal);
         foreach (var file in enumeration.Files)
-            if (!pre.DeferredKeys.Contains(file.PathKey)) seen[file.PathKey] = file;
+            if (pre.DeferredKeys.Contains(file.PathKey)) pre.Deferred.Add(file);
+            else seen[file.PathKey] = file;
 
         var vacated = new List<KnownFile>();
         var outside = new List<KnownFile>();

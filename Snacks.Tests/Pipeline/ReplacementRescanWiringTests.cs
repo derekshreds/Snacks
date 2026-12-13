@@ -5,6 +5,7 @@ using FluentAssertions;
 using Snacks.Models;
 using Snacks.Services;
 using Snacks.Tests.Fixtures;
+using Snacks.Tests.MediaServer.MediaLibrary;
 using Xunit;
 
 namespace Snacks.Tests.Pipeline;
@@ -40,7 +41,7 @@ public sealed class ReplacementRescanWiringTests : IDisposable
         try { Directory.Delete(_root, recursive: true); } catch { }
     }
 
-    private (TranscodingService svc, RecordingArrs arrs) NewService(bool rename = false)
+    private (TranscodingService svc, RecordingArrs arrs) NewService(bool rename = false, IMediaFileEvents? events = null)
     {
         var arrs        = new RecordingArrs(Path.Combine(_root, "library", "TV", "Some Show (2020)"));
         var integration = new IntegrationService(new ConfigFileService(new FileService()), new StubFactory(arrs));
@@ -53,7 +54,7 @@ public sealed class ReplacementRescanWiringTests : IDisposable
         integration.ArrCommandPollInterval = TimeSpan.FromMilliseconds(20);
 
         using var svc = new TranscodingService(new FileService(), new FfprobeService(), new NullHubContext(),
-                                         _db.CreateRepository(), integrationService: integration);
+                                         _db.CreateRepository(), integrationService: integration, mediaFileEvents: events);
         return (svc, arrs);
     }
 
@@ -136,7 +137,8 @@ public sealed class ReplacementRescanWiringTests : IDisposable
     public async Task An_episode_sonarr_renames_after_its_rescan_keeps_its_completed_record_under_the_new_name()
     {
         // Without the move, the renamed file is a path Snacks never saw, and "already completed" (by path) misses it.
-        var (svc, arrs)    = NewService(rename: true);
+        var events = new RecordingFileEvents();
+        var (svc, arrs)    = NewService(rename: true, events: events);
         var (item, output) = Stage("TV/Some Show (2020)/Season 01/Some Show - S01E01.mp4", ".mkv", MediaKind.Video);
         var repo           = _db.CreateRepository();
         var original       = Path.GetFullPath(item.Path);
@@ -155,6 +157,8 @@ public sealed class ReplacementRescanWiringTests : IDisposable
             "sonarr.test {\"name\":\"RescanSeries\",\"seriesId\":7}",
             "sonarr.test {\"name\":\"RenameFiles\",\"seriesId\":7,\"files\":[101]}");
         File.Exists(renamed).Should().BeTrue();
+        var placed = Path.ChangeExtension(original, ".mkv");
+        events.Events.Should().Equal($"replaced|{original}|{placed}", $"renamed|{original}|{placed}|{renamed}");
         (await repo.GetByPathAsync(original)).Should().BeNull();
         var moved = (await repo.GetByPathAsync(renamed))!;
         moved.Status.Should().Be(MediaFileStatus.Completed);

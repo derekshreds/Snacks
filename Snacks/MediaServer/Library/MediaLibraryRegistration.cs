@@ -73,6 +73,7 @@ public static class MediaLibraryRegistration
          *  Transcoder file events
          ******************************************************************/
 
+        services.TryAddSingleton<MediaFileActivity>();
         services.TryAddSingleton<MediaFileEventSink>();
         services.Replace(ServiceDescriptor.Singleton<IMediaFileEvents>(sp => sp.GetRequiredService<MediaFileEventSink>()));
 
