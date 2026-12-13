@@ -60,7 +60,7 @@ public sealed class MediaServerDocsTests
         foreach (var name in features.Where(n => n != "pinRenewal"))
             row.Should().Contain($"<code>{name}</code>", "the /server row says what each flag means");
 
-        row.Should().Contain("<code>cluster</code> is <code>true</code> only while this server is the cluster master and at least one compatible node (same Snacks version) is ready");
+        row.Should().Contain("<code>cluster</code> is <code>true</code> only while this server is the cluster master and at least one compatible node (same snacks version) is ready");
         row.Should().Contain("accepts playback chunks and is not unreachable or offline");
         row.Should().Contain("<code>cluster</code> is read on every answer, so it follows the live cluster, not only the build");
         row.Should().NotContain("is still <code>false</code>", "cluster is reported whenever the cluster allows it");

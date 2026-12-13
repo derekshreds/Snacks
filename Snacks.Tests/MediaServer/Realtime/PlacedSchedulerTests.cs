@@ -1230,6 +1230,9 @@ public sealed class PlacedSchedulerTests : IDisposable
         await run0.WriteAsync(0);
         (await first).Dispose();
         run0.Complete();
+        // The scheduler marks a job running before it hands the job to the executor on the thread pool: its count of four can come
+        // before the fourth encode-ahead run exists.
+        await fake.WhenStartedAsync(r => r.Work.Start > 0, 4);
         await EngineTestSupport.WaitUntilAsync(() => engine.GetMetrics().Jobs.Count(j => j.Status == "running" && j.NodeId == "node-a") == 4,
                                                "four encode-ahead chunks of the session run on the node: its whole in-flight budget");
         var running = fake.Runs.Where(r => r.Work.Start > 0 && !r.Outcome.IsCompleted).ToList();
