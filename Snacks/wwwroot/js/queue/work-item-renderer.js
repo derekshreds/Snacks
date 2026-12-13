@@ -1,5 +1,5 @@
 /**
- * Pure rendering functions for work-item cards.
+ * Rendering and disclosure behavior for media cards.
  *
  * No module state and no DOM lookups beyond the element passed into
  * {@link updateWorkItemDom}. Keeping this layer stateless means rendering
@@ -61,7 +61,7 @@ export function getStatusString(status) {
 
 /**
  * Friendly display text for a status badge. Single-word statuses (Pending,
- * Completed, …) pass straight through — the badge CSS uppercases them. Compound
+ * Completed, …) pass straight through. Compound
  * enum names get a space inserted so they don't render as a run-on (e.g.
  * "NoSavings" → "No Savings" instead of "NOSAVINGS"). The class still derives
  * from the raw status, so color styling is unaffected.
@@ -74,301 +74,243 @@ export function getStatusLabel(status) {
     return s.replace(/([a-z0-9])([A-Z])/g, '$1 $2');
 }
 
-/**
- * Builds the size/bitrate/duration meta line shown under the filename.
- *
- * For completed items with a known output size we append the post-encode size
- * and reduction percentage so users can see at a glance how much space they
- * saved. `outputSize` is populated by the master/service once the encode
- * finishes; while the job is still running we just show the source size.
- *
- * @param {object} workItem
- * @returns {string}
- */
-function getMetaLineHtml(workItem) {
-    let sizeStr = formatFileSize(workItem.size);
-
-    // NoSavings: encode finished but the output didn't shrink. Show source → encoded so the
-    // user can see exactly how close the encoder came (often within a few %), with a muted
-    // "no savings" label. Same shape as Completed but the percent is +/0 instead of negative.
-    if ((workItem.status === 'Completed' || workItem.status === 'NoSavings')
-        && workItem.outputSize != null && workItem.size > 0) {
-        const delta   = workItem.size - workItem.outputSize;
-        const percent = Math.round((delta / workItem.size) * 100);
-        const sign    = percent > 0 ? '−' : (percent < 0 ? '+' : '');
-        const cls     = percent > 0 ? 'text-success' : (percent < 0 ? 'text-danger' : 'text-muted');
-        sizeStr = `${sizeStr} &rarr; ${formatFileSize(workItem.outputSize)} <span class="${cls}">(${sign}${Math.abs(percent)}%)</span>`;
+/** Pending database rows have less metadata than active or completed jobs.
+ * Only show facts in the payload, without probing files or fetching logs. */
+function workFacts(item) {
+    const codec = item.sourceCodec || (item.isHevc ? 'HEVC' : '');
+    const raster = item.sourceWidth > 0 && item.sourceHeight > 0
+        ? `${item.sourceWidth} × ${item.sourceHeight}` : '';
+    const source = [codec.toUpperCase(), raster, item.sourceIsHdr && 'HDR'].filter(Boolean).join(' · ');
+    const rows = [
+        ['Source path', item.path, 'source-path'],
+        ['Status', getStatusLabel(item.status)],
+        ['Source format', source],
+        ['Source size', item.size > 0 && formatFileSize(item.size)],
+        ['Output size', item.outputSize > 0 && formatFileSize(item.outputSize)],
+        ['Duration', item.length > 0 && formatDuration(item.length)],
+        ['Bitrate', item.bitrate > 0 && formatBitrate(item.bitrate)],
+        ['Profile', item.videoProfileName],
+        ['Rule', item.videoRuleName],
+        ['Encoder', item.videoEncoderName],
+        ['Node', item.assignedNodeName],
+        ['Policy', item.videoPolicyAction !== 'UseSimpleSettings' && item.videoPolicyAction],
+        ['Added', item.createdAt && new Date(item.createdAt).toLocaleString()],
+        ['Started', item.startedAt && new Date(item.startedAt).toLocaleString()],
+        ['Ended', item.completedAt && new Date(item.completedAt).toLocaleString()],
+    ];
+    if (item.startedAt && item.completedAt) {
+        const seconds = (Date.parse(item.completedAt) - Date.parse(item.startedAt)) / 1000;
+        if (seconds >= 0) rows.push(['Run time', formatDuration(seconds)]);
     }
-
-    return `${sizeStr} &bull; ${formatBitrate(workItem.bitrate)} &bull; ${formatDuration(workItem.length)}`;
+    if (getStatusString(item.status) === 'Completed' && item.outputSize > 0 && item.size > item.outputSize) {
+        rows.push(['Space saved', formatFileSize(item.size - item.outputSize), 'saved']);
+    }
+    return rows.filter(([, value]) => value).map(([name, value, cls = '']) =>
+        `<div class="${cls}"><dt>${name}</dt><dd>${escapeHtml(value)}</dd></div>`).join('');
 }
 
-/** Profile/rule/encoder context plus actionable scheduler waiting state. */
-function getVideoPolicyHtml(workItem) {
-    const labels = [];
-    if (workItem.videoProfileName)
-        labels.push(`<span class="badge bg-info text-dark"><i class="fas fa-layer-group me-1"></i>${escapeHtml(workItem.videoProfileName)}</span>`);
-    if (workItem.videoRuleName)
-        labels.push(`<span class="badge bg-light text-dark border"><i class="fas fa-code-branch me-1"></i>${escapeHtml(workItem.videoRuleName)}</span>`);
-    if (workItem.videoEncoderName)
-        labels.push(`<span class="badge bg-dark"><i class="fas fa-microchip me-1"></i>${escapeHtml(workItem.videoEncoderName)}</span>`);
-    if (!labels.length && workItem.videoPolicyAction && workItem.videoPolicyAction !== 'UseSimpleSettings')
-        labels.push(`<span class="badge bg-info text-dark">${escapeHtml(workItem.videoPolicyAction)}</span>`);
-
-    const context = labels.length
-        ? `<div class="video-policy-line d-flex flex-wrap gap-1 mt-2">${labels.join('')}</div>`
-        : '<div class="video-policy-line d-none"></div>';
-    const waiting = workItem.waitReason
-        ? `<div class="wait-reason alert alert-warning alert-sm mb-0 mt-2"><i class="fas fa-hourglass-half me-2"></i>${escapeHtml(workItem.waitReason)}</div>`
-        : '<div class="wait-reason d-none"></div>';
-    return context + waiting;
+// Keep the source name intact. The detail dialog always has the complete
+// path, even when a release name needs to be shortened on a phone.
+function fileHtml(item) {
+    const name = item.fileName || '';
+    const parts = name.match(/^(.+)(\.[a-z0-9]{1,5})$/i);
+    const icon = item.kind === 'Music' || item.kind === 1 ? 'fa-music' : 'fa-file-video';
+    return `<button type="button" class="work-file" title="${escapeHtml(name)}" aria-label="${escapeHtml(name)}"
+                aria-haspopup="dialog" aria-expanded="false" data-action="details" aria-controls="job-facts-${escapeHtml(item.id)}">
+        <i class="fas ${icon}" aria-hidden="true"></i>
+        <span class="file-label"><strong>${escapeHtml(parts ? parts[1] : name)}</strong>${parts ? `<span class="work-extension">${escapeHtml(parts[2])}</span>` : ''}</span>
+        <i class="fas fa-angle-down" aria-hidden="true"></i>
+    </button>`;
 }
 
-/**
- * Returns the HTML markup for the action buttons appropriate to the item's
- * current status (empty string when none are relevant).
- *
- * @param {{ status: string }} workItem
- * @returns {string}
- */
-export function getActionButtons(workItem) {
-    switch (workItem.status) {
+function jobProgress(job) {
+    return getStatusString(job.status) === 'Processing' ? job.progress || 0 : job.transferProgress || 0;
+}
 
+function meterHtml(job) {
+    if (!TRANSFER_STATUSES.includes(job.status)) return '';
+    const pct = jobProgress(job);
+    return `<div class="progress">
+        <div class="progress-bar" role="progressbar"
+             aria-label="${getStatusLabel(job.status)}" style="width:${pct}%"
+             aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"></div>
+    </div><span class="progress-label">${pct}%</span>`;
+}
+
+function metaHtml(item) {
+    const size = item.size > 0 && formatFileSize(item.size);
+    const duration = item.length > 0 && formatDuration(item.length);
+    const bitrate = item.bitrate > 0 && formatBitrate(item.bitrate);
+    let change = '';
+    if (size && item.outputSize > 0 && ['Completed', 'NoSavings'].includes(item.status)) {
+        const pct = Math.round(100 * (item.outputSize - item.size) / item.size);
+        const sign = pct < 0 ? '−' : pct > 0 ? '+' : '';
+        const color = pct < 0 ? 'text-success' : pct > 0 ? 'text-danger' : 'text-muted';
+        change = ` → ${formatFileSize(item.outputSize)} <span class="${color}">${sign}${Math.abs(pct)}%</span>`;
+    }
+    return [
+        size && `<span class="work-size">${size}${change}</span>`,
+        duration && `<span class="work-duration">${duration}</span>`,
+        bitrate && `<span class="work-bitrate">${bitrate}</span>`,
+    ].filter(Boolean).join('');
+}
+
+function jobNotice(job, expanded = false) {
+    const message = job.errorMessage || job.waitReason;
+    const [style, icon] = job.errorMessage ? ['job-error', 'fa-triangle-exclamation'] : ['wait-reason', 'fa-hourglass-half'];
+    if (!message) return '';
+    const text = escapeHtml(message);
+    if (expanded) return `<div class="job-notice ${style}" tabindex="0">${text}</div>`;
+    return `<button type="button" data-action="details" class="job-notice ${style}" aria-haspopup="dialog"
+              title="View full message"><i class="fas ${icon} me-2" aria-hidden="true"></i>${text}</button>`;
+}
+
+function actionButton(action, label, icon) {
+    return `<button type="button" class="${action}-btn" data-action="${action}" title="${label}" aria-label="${label}">
+        <i class="fas fa-${icon}" aria-hidden="true"></i></button>`;
+}
+
+export function getActionButtons(item) {
+    const log = actionButton('log', 'View log', 'terminal');
+    switch (item.status) {
         case 'Pending':
-            return `
-                <div class="btn-group" role="group">
-                    <button class="btn btn-sm btn-outline-primary prioritize-btn" data-action="prioritize" title="Move to front of queue"><i class="fas fa-angles-up"></i></button>
-                    <button class="btn btn-sm btn-outline-danger remove-btn" data-action="remove" title="Remove from queue"><i class="fas fa-times"></i></button>
-                </div>`;
-
+            return actionButton('prioritize', 'Move to front', 'angles-up') + actionButton('remove', 'Remove from queue', 'times');
         case 'Processing':
         case 'Uploading':
         case 'Downloading':
-            return `
-                <div class="btn-group" role="group">
-                    <button class="btn btn-sm btn-outline-danger remove-btn" data-action="remove" title="Stop/Cancel"><i class="fas fa-times"></i></button>
-                    <button class="btn btn-sm btn-outline-info log-btn" data-action="log" title="View Log"><i class="fas fa-terminal"></i></button>
-                </div>`;
-
+            return log + actionButton('remove', 'Stop or cancel', 'times');
         case 'Completed':
         case 'Cancelled':
         case 'Stopped':
-            return '<button class="btn btn-sm btn-outline-info log-btn" data-action="log" title="View Log"><i class="fas fa-terminal"></i></button>';
-
+            return log;
         case 'Failed':
         case 'NoSavings':
-            // Failed: file errored out (often a transient lock — e.g. another process
-            // had the file open). Retry resets the DB row so the next AutoScan
-            // re-queues the file under the current settings.
-            // NoSavings: encode finished but didn't shrink — retry runs it again under
-            // current settings (the bulk "Retry no-savings" toggle covers the library at once).
-            return `
-                <div class="btn-group" role="group">
-                    <button class="btn btn-sm btn-outline-warning retry-btn" data-action="retry" title="Retry under current settings"><i class="fas fa-redo"></i></button>
-                    <button class="btn btn-sm btn-outline-info log-btn" data-action="log" title="View Log"><i class="fas fa-terminal"></i></button>
-                </div>`;
-
+            return log + actionButton('retry', 'Retry', 'rotate-right');
         default:
             return '';
     }
 }
 
-
-// ---------------------------------------------------------------------------
-// Public: full card render
-// ---------------------------------------------------------------------------
-
-/**
- * Returns the full HTML for a work-item card. Used for the first render of
- * an item; subsequent updates go through {@link updateWorkItemDom} to avoid
- * blowing away focus/selection.
- *
- * @param {object}  workItem
- * @param {boolean} clusterEnabled   Whether to render the assigned-node badge.
- * @returns {string}
- */
-export function getWorkItemHtml(workItem, clusterEnabled) {
-    const statusClass = `status-${workItem.status.toLowerCase()}`;
-
-    const progressPct = workItem.progress         || 0;
-    const xferPct     = workItem.transferProgress || 0;
-    const isTransfer  = TRANSFER_STATUSES.includes(workItem.status);
-    const pct         = workItem.status === 'Uploading' || workItem.status === 'Downloading'
-        ? xferPct
-        : progressPct;
-
-    const nodeBadge = clusterEnabled && workItem.assignedNodeName
-        ? `<span class="badge bg-secondary flex-shrink-0" title="Processing on remote node"><i class="fas fa-server me-1"></i>${escapeHtml(workItem.assignedNodeName)}</span>`
-        : '';
-
-    const progressBar = isTransfer ? `
-        <div class="progress mb-2" style="position: relative;">
-            <div class="progress-bar progress-bar-striped progress-bar-animated" role="progressbar"
-                 style="width: ${pct}%" aria-valuenow="${progressPct}" aria-valuemin="0" aria-valuemax="100"></div>
-            <span class="progress-label">${pct}%</span>
-        </div>` : '';
-
-    const errorBlock = workItem.errorMessage ? `
-        <div class="alert alert-danger alert-sm mb-0 mt-2">
-            <i class="fas fa-exclamation-triangle me-2"></i>${escapeHtml(workItem.errorMessage)}
-        </div>` : '';
-
-    return `
-        <div class="d-flex justify-content-between align-items-start mb-2">
-            <div class="flex-grow-1" style="min-width:0;">
-                <div class="d-flex align-items-center flex-wrap gap-1 mb-1" style="min-width:0;">
-                    <div class="d-flex align-items-center" style="min-width:0; max-width:100%;">
-                        <i class="fas fa-file-video me-2 text-primary flex-shrink-0"></i>
-                        <strong style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(workItem.fileName)}</strong>
-                    </div>
-                    <span class="status-badge ${statusClass} flex-shrink-0">${getStatusLabel(workItem.status)}</span>
-                    ${nodeBadge}
-                </div>
-                <small class="text-muted work-meta">
-                    ${getMetaLineHtml(workItem)}
-                </small>
-            </div>
-            <div class="ms-2 flex-shrink-0">${getActionButtons(workItem)}</div>
-        </div>
-        ${progressBar}
-        ${errorBlock}
-        ${getVideoPolicyHtml(workItem)}
-        <div class="text-muted small mt-1">
-            ${new Date(workItem.createdAt).toLocaleString()}${workItem.completedAt ? ` &rarr; ${new Date(workItem.completedAt).toLocaleString()}` : ''}
-        </div>`;
+function context(item) {
+    return item.assignedNodeName || (item.status === 'Processing' ? item.videoProfileName || item.videoEncoderName : '') || '';
 }
 
+function summary(item) {
+    return `<div class="work-summary">
+        ${fileHtml(item)}
+        <div class="work-actions">${getActionButtons(item)}</div>
+        <div class="work-info">
+            <span class="status-badge status-${item.status.toLowerCase()}">${escapeHtml(getStatusLabel(item.status))}</span>
+            <span class="work-node" title="${escapeHtml(context(item))}">${escapeHtml(context(item))}</span>
+            <div class="work-meta">${metaHtml(item)}</div>
+            ${jobNotice(item)}
+        </div>
+        <div class="work-meter">${meterHtml(item)}</div>
+    </div>`;
+}
 
-// ---------------------------------------------------------------------------
-// Public: surgical DOM update
-// ---------------------------------------------------------------------------
+export function getWorkItemHtml(item) {
+    return summary(item) + `
+    <div class="work-facts snacks-modal-backdrop" role="dialog" aria-modal="true"
+         aria-label="${escapeHtml(item.fileName)}" id="job-facts-${escapeHtml(item.id)}" hidden></div>`;
+}
 
-/**
- * Surgically updates an existing card in place, touching only the badge,
- * progress bar, action buttons, error block, node badge, and timestamp.
- *
- * Preserves focus and selection that a full innerHTML rebuild would blow
- * away — important when the user is mid-click on an action button.
- *
- * @param {HTMLElement} element       The card element to update.
- * @param {object}      workItem      The latest work-item payload.
- * @param {boolean}     clusterEnabled Whether to render the assigned-node badge.
- */
-export function updateWorkItemDom(element, workItem, clusterEnabled) {
-    const prevStatus   = element.dataset.status;
-    const statusString = workItem.status;
+function updateFacts(panel, item) {
+    const list = panel.querySelector('dl');
+    const next = workFacts(item);
+    if (list.innerHTML !== next) list.innerHTML = next;
+    const meter = panel.querySelector('.detail-progress');
+    meter.textContent = TRANSFER_STATUSES.includes(getStatusString(item.status))
+        ? getStatusLabel(item.status) + ' · ' + jobProgress(item) + '%'
+        : getStatusLabel(item.status);
+}
 
-
-    // Status badge.
-    const badge = element.querySelector('.status-badge');
-    if (badge) {
-        const newClass = `status-badge status-${statusString.toLowerCase()} flex-shrink-0`;
-        const label    = getStatusLabel(statusString);
-        if (badge.className   !== newClass)  badge.className   = newClass;
-        if (badge.textContent !== label)     badge.textContent = label;
+export function toggleWorkFacts(element, item) {
+    const panel = element.querySelector('.work-facts');
+    const trigger = element.querySelector('.work-file');
+    if (!panel.hidden) {
+        panel.classList.remove('open');
+        return;
     }
+    panel.innerHTML = `<div class="snacks-modal-wrapper">
+        <div class="snacks-modal-dialog">
+            <div class="job-detail-heading">
+                <button class="btn-close" type="button" data-action="details" aria-label="Close job details"></button>
+                <span class="detail-progress"></span>
+                <h2>${escapeHtml(item.fileName)}</h2>
+            </div>
+            <div class="modal-body">
+                <div class="work-actions detail-actions">${getActionButtons({status:getStatusString(item.status)})}</div>
+                ${jobNotice(item, true)}
+                <dl></dl>
+            </div>
+        </div>
+    </div>`;
+    updateFacts(panel, item);
+    const bounds = trigger.getBoundingClientRect();
+    panel.style.setProperty('--origin-x', (bounds.left + bounds.width / 2 - innerWidth / 2) + 'px');
+    panel.style.setProperty('--origin-y', (bounds.top + bounds.height / 2 - innerHeight / 2) + 'px');
+    panel.hidden = false;
+    trigger.setAttribute('aria-expanded','true');
+    panel.classList.add('open');
+    panel.querySelector('.btn-close').focus({preventScroll: true});
+    // The shared controller handles Escape, outside dismissal and the focus trap.
+    const observer = new MutationObserver(() => {
+        if (panel.classList.contains('open')) return;
+        observer.disconnect();
+        panel.hidden = true;
+        panel.replaceChildren();
+        trigger.setAttribute('aria-expanded','false');
+        if (!document.querySelector('.snacks-modal-backdrop.open')) trigger.focus({ preventScroll: true });
+    });
+    observer.observe(panel, { attributes: true, attributeFilter: ['class'] });
+}
 
+function setText(element, text) {
+    if (element.textContent !== text) element.textContent = text;
+}
 
-    // Progress bar (transfer-style or simple encode). Key off status, not
-    // remoteJobPhase — status is always set, phase can be stale/null and would
-    // flip the bar between transferProgress and progress.
-    const isTransfer = statusString === 'Uploading' || statusString === 'Downloading';
-    const pct        = isTransfer ? (workItem.transferProgress || 0) : (workItem.progress || 0);
-    const progressContainer = element.querySelector('.progress');
-
-    if (TRANSFER_STATUSES.includes(statusString)) {
-        if (progressContainer) {
-            const bar = progressContainer.querySelector('.progress-bar');
-            if (bar) bar.style.width = pct + '%';
-
-            const label = progressContainer.querySelector('.progress-label');
-            if (label && label.textContent !== `${pct}%`) label.textContent = `${pct}%`;
-        } else {
-            // Status just transitioned into a transfer — fall back to full rebuild.
-            element.innerHTML = getWorkItemHtml(workItem, clusterEnabled);
-            return;
+// Keep the file and actions mounted through progress and status
+// changes. In particular, never re-trigger the entrance during a heartbeat.
+export function updateWorkItemDom(element, item) {
+    const changed = item.status !== element.dataset.status;
+    const active = TRANSFER_STATUSES.includes(item.status);
+    const facts = element.querySelector('.work-facts');
+    if (changed) {
+        const state = element.querySelector('.status-badge');
+        state.className = 'status-badge status-' + item.status.toLowerCase();
+        setText(state, getStatusLabel(item.status));
+        element.querySelector('.work-actions').innerHTML = getActionButtons(item);
+        if (!facts.hidden) facts.querySelector('.work-actions').innerHTML = getActionButtons(item);
+    }
+    if (changed) {
+        const meter = element.querySelector('.work-meter');
+        const next = meterHtml(item);
+        if (meter.innerHTML !== next) meter.innerHTML = next;
+    } else if (active) {
+        const bar = element.querySelector('.progress-bar');
+        const pct = String(jobProgress(item));
+        if (bar.getAttribute('aria-valuenow') !== pct) {
+            bar.style.width = pct + '%';
+            bar.setAttribute('aria-valuenow', pct);
+            setText(element.querySelector('.progress-label'), pct + '%');
         }
-    } else if (progressContainer) {
-        // Leaving a transfer status — drop the progress bar.
-        progressContainer.remove();
     }
-
-
-    // Action buttons — only repaint when the status actually changed.
-    if (prevStatus !== statusString) {
-        const actions = element.querySelector('.ms-2.flex-shrink-0');
-        if (actions) actions.innerHTML = getActionButtons(workItem);
-    }
-
-
-    // Meta line (size / bitrate / duration) — repaint so the post-encode size
-    // and reduction % appear when an item flips to Completed.
-    const metaEl = element.querySelector('.work-meta');
-    if (metaEl) {
-        const newMeta = getMetaLineHtml(workItem);
-        if (metaEl.innerHTML.trim() !== newMeta.trim()) metaEl.innerHTML = newMeta;
-    }
-
-
-    // Error block.
-    const existingError = element.querySelector('.alert-danger');
-    if (workItem.errorMessage) {
-        const msg = `<i class="fas fa-exclamation-triangle me-2"></i>${escapeHtml(workItem.errorMessage)}`;
-        if (existingError) {
-            if (existingError.innerHTML !== msg) existingError.innerHTML = msg;
-        } else {
-            const err = document.createElement('div');
-            err.className = 'alert alert-danger alert-sm mb-0 mt-2';
-            err.innerHTML = msg;
-            element.querySelector('.text-muted.small.mt-1')?.before(err);
+    const meta = element.querySelector('.work-meta');
+    const nextMeta = metaHtml(item);
+    if (meta.innerHTML !== nextMeta) meta.innerHTML = nextMeta;
+    const node = element.querySelector('.work-node');
+    if (node.textContent !== context(item)) node.title = node.textContent = context(item);
+    const info = element.querySelector('.work-info');
+    const notice = info.querySelector('.job-notice');
+    if (notice?.textContent !== (item.errorMessage || item.waitReason || undefined) ||
+        !!notice?.classList.contains('job-error') !== !!item.errorMessage) {
+        notice?.remove();
+        info.insertAdjacentHTML('beforeend', jobNotice(item));
+        if (!facts.hidden) {
+            facts.querySelector('.job-notice')?.remove();
+            facts.querySelector('dl').insertAdjacentHTML('beforebegin', jobNotice(item, true));
         }
-    } else if (existingError) {
-        existingError.remove();
     }
-
-    // Resolved advanced profile/rule/encoder and scheduler waiting reason can
-    // change while an item remains Pending as workers reconnect or settings change.
-    const policyMarkup = getVideoPolicyHtml(workItem);
-    const policyStart = element.querySelector('.video-policy-line');
-    const waiting = element.querySelector('.wait-reason');
-    if (policyStart && waiting) {
-        const holder = document.createElement('div');
-        holder.innerHTML = policyMarkup;
-        policyStart.replaceWith(holder.children[0]);
-        waiting.replaceWith(holder.children[0]);
-    }
-
-
-    // Assigned-node badge. Create on demand if a card that started without
-    // an assignment later gets dispatched — otherwise the badge would only
-    // appear after a full rebuild and the card stays unlabeled in the meantime.
-    const nodeBadge = element.querySelector('.badge.bg-secondary');
-    if (clusterEnabled && workItem.assignedNodeName) {
-        const inner = `<i class="fas fa-server me-1"></i>${escapeHtml(workItem.assignedNodeName)}`;
-        if (nodeBadge) {
-            if (!nodeBadge.textContent.includes(workItem.assignedNodeName))
-                nodeBadge.innerHTML = inner;
-        } else {
-            // Insert next to the status badge so it sits in the same row the
-            // initial getWorkItemHtml lays out (status-badge then node-badge).
-            const statusBadge = element.querySelector('.status-badge');
-            if (statusBadge) {
-                const span = document.createElement('span');
-                span.className   = 'badge bg-secondary flex-shrink-0';
-                span.title       = 'Processing on remote node';
-                span.innerHTML   = inner;
-                statusBadge.after(span);
-            }
-        }
-    } else if (nodeBadge && !workItem.assignedNodeName) {
-        nodeBadge.remove();
-    }
-
-
-    // Timestamp / completion line.
-    const timeEl = element.querySelector('.text-muted.small.mt-1');
-    if (timeEl) {
-        const newTime = `${new Date(workItem.createdAt).toLocaleString()}${workItem.completedAt ? ` &rarr; ${new Date(workItem.completedAt).toLocaleString()}` : ''}`;
-        if (timeEl.innerHTML !== newTime) timeEl.innerHTML = newTime;
-    }
+    if (!facts.hidden) updateFacts(facts, item);
 }

@@ -41,6 +41,9 @@ public sealed class MediaJobServiceTests
 
         public Func<IMediaJobContext, MediaJobResult>? Result { get; set; }
 
+        /// <summary> Called as each run starts, with its context. </summary>
+        public Action<IMediaJobContext>? Started { get; set; }
+
         /// <summary> Every run's start, shared between handlers of several kinds (the order across kinds). </summary>
         public ConcurrentQueue<(MediaAssetKind Kind, int AssetId)>? Order { get; set; }
 
@@ -50,6 +53,7 @@ public sealed class MediaJobServiceTests
         {
             Runs.Enqueue((context.Asset.Id, context.Asset.Progress));
             Order?.Enqueue((Kind, context.Asset.Id));
+            Started?.Invoke(context);
             Directory.Exists(context.ScratchDirectory).Should().BeTrue("each job gets an empty scratch folder");
             for (var unit = context.Asset.Progress; unit < context.Asset.Units; unit++)
             {
@@ -502,6 +506,28 @@ public sealed class MediaJobServiceTests
         rig.Context.Services.GetRequiredService<MediaFileEventSink>().FileDeleted(deleted.Path);
         await EngineTestSupport.WaitUntilAsync(() => rig.RowAsync(Key(2)).GetAwaiter().GetResult() == null, "the deleted file's asset is dropped");
         clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10), "the event cancels the job mid-step");
+    }
+
+    [Fact]
+    public async Task An_encode_holds_only_its_own_background_job_and_a_rollback_resumes_it_without_an_attempt()
+    {
+        var previews = new ScriptedHandler(MediaAssetKind.Preview);
+        await using var rig = NewRig(extra: previews);
+        await rig.StartAsync();
+        var first = await rig.FileAsync("busy.mkv");
+        var other = await rig.FileAsync("free.mkv");
+        var sink = rig.Context.Services.GetRequiredService<MediaFileEventSink>();
+        using (sink.BeginFileWrite(first.Path))
+        {
+            await rig.Service.RequestAsync(Rig.Request(first, Key(1), MediaJobPriority.HomeCandidate) with { Kind = MediaAssetKind.Preview }, default);
+            await rig.Service.RequestAsync(Rig.Request(other, Key(2), MediaJobPriority.Backfill) with { Kind = MediaAssetKind.Preview }, default);
+            await rig.WaitStateAsync(Key(2), MediaAssetState.Ready);
+            var held = (await rig.RowAsync(Key(1)))!;
+            (held.State, held.Attempts, held.StartedAt).Should().Be((MediaAssetState.Queued, 0, (DateTime?)null));
+            previews.Runs.Should().ContainSingle();
+        }
+        await rig.WaitStateAsync(Key(1), MediaAssetState.Ready);
+        previews.Runs.Should().HaveCount(2);
     }
 
     [Fact]
@@ -1063,11 +1089,15 @@ public sealed class MediaJobServiceTests
                                             ? MediaJobResult.Failure("synthetic read error during the outage")
                                             : MediaJobResult.Done(context.Asset.Units * 100L);
         rig.Handler.UnitDelay = TimeSpan.FromMilliseconds(1500);
+        var started = new TaskCompletionSource<IMediaJobContext>(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Handler.Started = context => { if (context.Asset.ContentKey == Key(3)) started.TrySetResult(context); };
         var deferredBefore = (await rig.Service.SnapshotAsync(default)).Deferred;
         await rig.Service.RequestAsync(Rig.Request(file, Key(3), MediaJobPriority.Interactive, units: 1), default);
-        await EngineTestSupport.WaitUntilAsync(() => rig.Service.SnapshotAsync(default).GetAwaiter().GetResult().Active.Count == 1, "running");
+        var running = await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
         File.Move(file.Path, away);
-        await Task.Delay(400);                                             // a few watch ticks, inside the unit
+        // Back once the job has seen the outage: its watch inside the unit, or a step boundary that waits for the file when a
+        // busy host ran no watch tick while it was away.
+        await EngineTestSupport.WaitUntilAsync(() => running.FileUnreachableSightings() >= 1, "the job saw its file out of reach", TimeSpan.FromSeconds(10));
         File.Move(away, file.Path);
         await rig.WaitStateAsync(Key(3), MediaAssetState.Ready);
         (await rig.RowAsync(Key(3)))!.Attempts.Should().Be(0, "the failure came while the file could not be read");

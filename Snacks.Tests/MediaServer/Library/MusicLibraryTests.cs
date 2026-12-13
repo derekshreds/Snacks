@@ -1,5 +1,8 @@
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Snacks.MediaServer.Accounts;
 using Snacks.MediaServer.Data;
 using Snacks.MediaServer.Library.Classification;
 using Snacks.MediaServer.Library.Identity;
@@ -52,6 +55,82 @@ public sealed class MusicLibraryTests : IDisposable
         (await _h.ItemAsync(artist.Id)).LeafCount.Should().Be(3);
         await using var db = _h.Db();
         (await db.TrackArtists.CountAsync(t => t.ArtistId == artist.Id)).Should().Be(3);
+        (await _h.RecomputeAllAsync()).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Duets_on_different_records_share_the_same_artists_without_changing_album_ownership()
+    {
+        var library = await _h.CreateLibraryAsync(LibraryKind.Music);
+        _h.Write("Lead/First/01.flac", Track("Solo", 1, "Lead", "First"));
+        _h.Write("Lead/First/02.flac", Track("Duet", 2, "Lead & Guest", "First"));
+        _h.Write("Guest/Second/01.flac", Track("Return", 1, "Guest, Lead", "Second", "Guest"));
+        await _h.ScanAndProbeAsync(library);
+
+        var artists = (await _h.ItemsAsync(CatalogItemType.Artist)).ToDictionary(a => a.Title);
+        artists.Keys.Should().BeEquivalentTo("Lead", "Guest");
+        var tracks = (await _h.ItemsAsync(CatalogItemType.Track)).ToDictionary(t => t.Title);
+        tracks["Solo"].ParentId.Should().Be(tracks["Duet"].ParentId);
+        tracks["Duet"].GrandparentId.Should().Be(artists["Lead"].Id);
+        tracks["Return"].GrandparentId.Should().Be(artists["Guest"].Id);
+        tracks["Return"].ArtistName.Should().Be("Guest, Lead");
+        await using var db = _h.Db();
+        foreach (var song in new[] { tracks["Duet"], tracks["Return"] })
+            (await db.TrackArtists.Where(c => c.TrackId == song.Id).Select(c => c.ArtistId).ToListAsync())
+                .Should().BeEquivalentTo(artists.Values.Select(a => a.Id));
+        (await _h.RecomputeAllAsync()).Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_joined_artist_is_reclassified_from_cached_tags_without_reprobing_or_losing_history(bool tagged)
+    {
+        const string credit = "Lead & Guest";
+        const string artistId = "33333333-3333-3333-3333-333333333333";
+        var library = await _h.CreateLibraryAsync(LibraryKind.Music);
+        var duet = Track("Duet", 1, credit, "First", credit);
+        if (tagged)
+            duet = duet with { Tags = duet.Tags! with { MusicBrainzArtistIds = [artistId], MusicBrainzAlbumArtistIds = [artistId] } };
+        _h.Write("Lead/First/01.flac", duet);
+        _h.Write("Other/Second/01.flac", Track("Solo", 1, "Other", "Second"));
+        await _h.ScanAndProbeAsync(library);
+        var song = (await _h.ItemsAsync(CatalogItemType.Track)).Single(t => t.Title == "Duet");
+        var file = await _h.FileAsync("Lead/First/01.flac");
+        await _h.SetStateAsync(await _h.AddUserAsync("listener"), song.Id, playCount: 9, lastFileId: file.Id);
+
+        // An existing library has one combined performer, with the same cache as a fresh probe.
+        await using (var db = _h.Db())
+        {
+            await db.GetService<IMigrator>().MigrateAsync("20261207010639_AddWatchImportMarks");
+            var combined = await db.CatalogItems.SingleAsync(a => a.Id == song.GrandparentId);
+            combined.Title = credit;
+            combined.SortTitle = TitleNormalizer.SortTitle(credit);
+            combined.NormalizedTitle = TitleNormalizer.Normalize(credit);
+            if (!tagged) combined.IdentityKey = IdentityKeys.ArtistName(credit);
+            var album = await db.CatalogItems.SingleAsync(a => a.Id == song.ParentId);
+            album.IdentityKey = IdentityKeys.AlbumLocal(combined.IdentityKey!, album.Title, album.Year);
+            await db.TrackArtists.Where(c => c.TrackId == song.Id && c.ArtistId != combined.Id).ExecuteDeleteAsync();
+            await db.SaveChangesAsync();
+            await db.Database.MigrateAsync();
+            (await db.LibraryFiles.Where(f => f.MusicClassifyDueAt != null).Select(f => f.Id).ToListAsync()).Should().Equal(file.Id);
+        }
+
+        _h.Probe.Calls.Clear();
+        (await _h.Probes.ProbeDueAsync(null, CancellationToken.None)).Should().Be(0);
+        _h.Probe.Calls.Should().BeEmpty();
+        var refreshed = await _h.ItemAsync(song.Id);
+        refreshed.ParentId.Should().Be(song.ParentId);
+        refreshed.ArtistName.Should().Be(credit);
+        (await _h.ItemAsync(refreshed.GrandparentId!.Value)).Title.Should().Be("Lead");
+        if (tagged) refreshed.GrandparentId.Should().Be(song.GrandparentId);
+        await using var check = _h.Db();
+        (await check.CatalogItems.Where(PlayerPolicy.InSomeLibrary(check)).Where(a => a.Type == CatalogItemType.Artist)
+            .Select(a => a.Title).ToListAsync()).Should().BeEquivalentTo("Lead", "Guest", "Other");
+        (await check.TrackArtists.CountAsync(c => c.TrackId == song.Id)).Should().Be(2);
+        (await check.LibraryFiles.AnyAsync(f => f.MusicClassifyDueAt != null)).Should().BeFalse();
+        var state = await check.UserItemStates.SingleAsync();
+        (state.CatalogItemId, state.LastFileId, state.PlayCount).Should().Be((song.Id, file.Id, 9));
         (await _h.RecomputeAllAsync()).Should().Be(0);
     }
 

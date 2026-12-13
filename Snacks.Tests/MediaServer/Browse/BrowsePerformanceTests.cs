@@ -148,7 +148,7 @@ public sealed class BrowsePerformanceTests : IClassFixture<BrowsePerformanceTest
     public async Task Every_request_runs_a_fixed_number_of_statements_whatever_the_page_size()
     {
         var principal = TestPolicies.Principal(1, TestPolicies.Adult);
-        foreach (var query in new[] { "type=movie&sort=title", "type=movie,show&sort=added&watched=false", "type=show&sort=lastPlayed", "type=album&sort=title" })
+        foreach (var query in new[] { "type=movie&sort=title", "type=movie,show&sort=added&watched=false", "type=show&sort=lastPlayed", "type=album&sort=title", "type=artist&sort=title" })
         {
             var small = await CountAsync(db => Items(db, principal, query + "&take=10"));
             var large = await CountAsync(db => Items(db, principal, query + "&take=200"));
@@ -204,6 +204,7 @@ public sealed class BrowsePerformanceTests : IClassFixture<BrowsePerformanceTest
                 ("/items shows lastPlayed", async db => await Items(db, principal, "type=show&sort=lastPlayed&take=60")),
                 ("/items My List", async db => await Items(db, principal, "type=movie,show&inMyList=true&sort=listAdded&order=desc&take=60")),
                 ("/items albums title", async db => await Items(db, principal, "type=album&sort=title&take=60")),
+                ("/items album artists", async db => await Items(db, principal, "type=artist&sort=title&take=60")),
                 ("/items/index (movies)", async db => await ItemsQuery.IndexAsync(db, principal, Filter("type=movie&sort=title", true), default)),
                 ("/search 'movie 01'", async db => await SearchQuery.RunAsync(db, principal, "movie 01", SearchQuery.DefaultTypes, 8, default)),
                 ("/search 'a' (1 letter)", async db => await SearchQuery.RunAsync(db, principal, "a", SearchQuery.DefaultTypes, 8, default)),

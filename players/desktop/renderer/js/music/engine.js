@@ -54,6 +54,7 @@ export function createMusicEngine({
   notify = () => {},
   artworkFor = () => [],
   onVolumeChange = () => {},
+  onCancelPending = () => {},
   random = Math.random,
   now = () => Date.now(),
   setTimer = (fn, ms) => setTimeout(fn, ms),
@@ -539,6 +540,7 @@ export function createMusicEngine({
 
   /** Pauses and releases both elements; keeps the queue (sign-out, profile switch, media.stopAll). */
   function stop() {
+    onCancelPending();
     generation += 1;
     pendingSeek = null;
     slots.forEach(release);
@@ -567,9 +569,9 @@ export function createMusicEngine({
   }
 
   /** Adds tracks after the current one (next) or at the end. Starts playing an empty queue. */
-  function enqueue(tracks, { next: playNext = false } = {}) {
+  function enqueue(tracks, { next: playNext = false, context = null } = {}) {
     const wasEmpty = !queue.current;
-    const added = playNext ? queue.insertNext(tracks) : queue.append(tracks);
+    const added = playNext ? queue.insertNext(tracks, context) : queue.append(tracks, context);
     if (!added.length) return Promise.resolve(added);
     if (wasEmpty) {
       emit('queue');
@@ -595,6 +597,7 @@ export function createMusicEngine({
   }
 
   function clearUpcoming() {
+    onCancelPending();
     queue.clearUpcoming();
     queueChanged();
   }

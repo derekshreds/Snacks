@@ -321,7 +321,7 @@ function alertsHtml(library) {
         const examples = library.probeErrors.map(p =>
             `<li class="text-break"><code>${escapeHtml(fileName(p.path))}</code> — ${escapeHtml(p.error)}</li>`).join('');
         blocks.push(`<div class="alert alert-warning small py-2 mb-2">
-            <div><i class="fas fa-file-circle-exclamation me-1"></i>${plural(library.counts.probeErrors, 'file')} could not be read; Snacks retries automatically.</div>
+            <div><i class="fas fa-file-circle-exclamation me-1"></i>${plural(library.counts.probeErrors, 'file')} could not be read; snacks retries automatically.</div>
             ${examples ? `<ul class="mb-1 mt-1 ps-3">${examples}</ul>` : ''}
             <button type="button" class="btn btn-sm btn-outline-warning mt-1" data-action="retry-probes" data-id="${library.id}">Retry now</button>
         </div>`);
@@ -426,7 +426,7 @@ async function confirmDelete(library) {
     const ok = await showConfirmModal('Delete library',
         `<p>Delete the library <strong>${escapeHtml(library.name)}</strong>?</p>
          <ul class="small mb-0 ps-3">
-            <li>Your files are not touched; Snacks only stops listing them.</li>
+            <li>Your files are not touched; snacks only stops listing them.</li>
             <li>Titles, watch progress, My List and history are kept, so adding the folders again restores everything.</li>
             <li>Files no other library holds become unavailable and are removed from the catalog after the grace period.</li>
          </ul>`,

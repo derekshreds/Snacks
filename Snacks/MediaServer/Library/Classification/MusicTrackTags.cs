@@ -23,6 +23,9 @@ public sealed partial record MusicTrackTags
     /// </summary>
     public IReadOnlyList<string> Artists { get; init; } = [];
 
+    /// <summary> The display credit when a separate ARTISTS list supplies the individual names. </summary>
+    public string? ArtistCredit { get; init; }
+
     /// <summary> Album artists, in tag order (usually one). </summary>
     public IReadOnlyList<string> AlbumArtists { get; init; } = [];
 
@@ -111,12 +114,18 @@ public sealed partial record MusicTrackTags
         var (track, trackTotalInline) = ParseNumberPair(Pick(t => t.Track) ?? Pick(t => t.TrackNumber));
         var (disc, discTotalInline) = ParseNumberPair(Pick(t => t.Disc) ?? Pick(t => t.DiscNumber));
         var date = Pick(t => t.Date) ?? Pick(t => t.Year);
+        var credit = SplitValues(Pick(t => t.Artist));
+        var performers = SplitValues(Pick(t => t.Artists));
+        var albumArtists = SplitValues(Pick(t => t.AlbumArtists) ?? Pick(t => t.AlbumArtistsAlternate));
+        var albumCredit = SplitValues(Pick(t => t.AlbumArtist) ?? Pick(t => t.AlbumArtistAlternate));
+        var usePerformers = performers.Count > 1 || credit.Count == 0;
 
         return new MusicTrackTags
         {
             Title = FirstValue(Pick(t => t.Title)),
-            Artists = SplitValues(Pick(t => t.Artist)),
-            AlbumArtists = SplitValues(Pick(t => t.AlbumArtist) ?? Pick(t => t.AlbumArtistAlternate)),
+            Artists = usePerformers ? performers : credit,
+            ArtistCredit = usePerformers && credit.Count > 0 ? string.Join(", ", credit) : null,
+            AlbumArtists = albumArtists.Count > 1 || albumCredit.Count == 0 ? albumArtists : albumCredit,
             Album = FirstValue(Pick(t => t.Album)),
             Track = track,
             TrackTotal = trackTotalInline ?? ParseNumber(Pick(t => t.TrackTotal) ?? Pick(t => t.TotalTracks)),

@@ -98,9 +98,7 @@ public sealed class ClusterService : IHostedService, IDisposable
     ///     the master's expected output path so <c>HandleRemoteCompletionAsync</c>
     ///     can skip the download phase and finalize from the shared file directly.
     ///     Cleared as part of normal job teardown (completion, cancel, or dispatch
-    ///     failure) — never persisted, since a master crash invalidates the in-flight
-    ///     job and recovery re-dispatches under whichever mode is currently
-    ///     negotiated.
+    ///     failure). Recovery rebuilds it only for jobs the worker confirms use shared output.
     /// </summary>
     private readonly ConcurrentDictionary<string, string> _sharedJobOutputPaths = new();
 
@@ -172,6 +170,11 @@ public sealed class ClusterService : IHostedService, IDisposable
     /// </summary>
     private readonly SemaphoreSlim _heartbeatApply = new(1, 1);
     private TaskCompletionSource     _recoveryComplete = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    // Hold all dispatch just until the saved assignments are indexed, then hold only
+    // workers whose reservations are still being rebuilt.
+    private readonly ConcurrentDictionary<string, byte> _recoveringNodes = new(StringComparer.Ordinal);
+    private volatile bool _recoveryIndexed;
+    private bool RecoveryIndexReady => _recoveryIndexed || _recoveryComplete.Task.IsCompleted;
     private readonly SemaphoreSlim   _dispatchLock = new(1, 1);
 
     /// <summary> Completes when crash recovery of remote jobs has finished on startup. </summary>
@@ -323,7 +326,7 @@ public sealed class ClusterService : IHostedService, IDisposable
     ///     Loads cluster configuration, starts cluster operations if enabled,
     ///     and triggers crash recovery for master nodes.
     /// </summary>
-    public Task StartAsync(CancellationToken cancellationToken)
+    public async Task StartAsync(CancellationToken cancellationToken)
     {
         LoadConfig();
         LoadNodeSettings();
@@ -366,6 +369,11 @@ public sealed class ClusterService : IHostedService, IDisposable
             else
                 _recoveryComplete.TrySetResult();
 
+            if (_config.Role == "node")
+            {
+                _nodeJobs.Config = _config;
+                await _nodeJobs.RestorePendingOutputsAsync();
+            }
             StartClusterOperations();
 
             if (_config.Role == "master")
@@ -378,7 +386,6 @@ public sealed class ClusterService : IHostedService, IDisposable
             Log.Information("Cluster: Not starting — disabled or standalone mode");
         }
 
-        return Task.CompletedTask;
     }
 
     /// <summary> Stops all cluster operations gracefully when the application shuts down. </summary>
@@ -939,6 +946,9 @@ public sealed class ClusterService : IHostedService, IDisposable
     /// <summary> All completed-but-not-downloaded remote job IDs on this node. </summary>
     public List<string> GetCompletedJobIds() => _nodeJobs.GetCompletedJobIds();
 
+    internal string[] SharedOutputJobIds() => _nodeJobs.SharedOutputJobIds();
+    internal string[] VideoCopyJobIds() => _nodeJobs.VideoCopyJobIds();
+
     /// <summary> All job IDs currently receiving chunks on this node. </summary>
     public List<string> GetReceivingJobIds() => _nodeJobs.GetReceivingJobIds();
 
@@ -970,13 +980,15 @@ public sealed class ClusterService : IHostedService, IDisposable
     /// <summary> Returns the output file path for a job, or <see langword="null" /> if none exists. </summary>
     public string? GetOutputFileForJob(string jobId) => _nodeJobs.GetOutputFileForJob(jobId);
 
+    internal ValueTask<bool> IsAwaitingScratchAsync(string jobId) => _nodeJobs.IsAwaitingScratchAsync(jobId);
+
     /// <summary> Cleans up temp files for a completed or cancelled job. </summary>
-    public void CleanupJobFiles(string jobId) => _nodeJobs.CleanupJobFiles(jobId);
+    public Task CleanupJobFilesAsync(string jobId) => _nodeJobs.CleanupJobFilesAsync(jobId);
 
     /// <summary> Deletes remote job temp directories older than the specified hours. </summary>
     public void CleanupOldRemoteJobs(int ttlHours) => _nodeJobs.CleanupOldRemoteJobs(ttlHours);
 
-    /// <summary> Deletes all remote job temp directories unconditionally. </summary>
+    /// <summary> Clears remote job directories of any age except those with saved completions. </summary>
     public void CleanupAllRemoteJobs() => _nodeJobs.CleanupAllRemoteJobs();
 
     /// <summary>
@@ -1125,6 +1137,11 @@ public sealed class ClusterService : IHostedService, IDisposable
     /// <summary> Returns the NodeId the job was dispatched to, or <see langword="null" /> if not tracked. </summary>
     public string? GetRemoteJobAssignedNodeId(string jobId) =>
         _remoteJobs.TryGetValue(jobId, out var w) ? w.AssignedNodeId : null;
+
+    /// <summary>In-memory ownership for startup reconciliation. Final placement removes the
+    /// assignment from _remoteJobs before it finishes writing the result to the database.</summary>
+    internal bool OwnsRemoteJob(string? jobId) => jobId != null &&
+        (_remoteJobs.ContainsKey(jobId) || _activeUploads.ContainsKey(jobId) || _activeDownloads.ContainsKey(jobId));
 
     /// <summary>
     ///     Checks if a file path is currently being handled as a remote job.
@@ -1334,9 +1351,9 @@ public sealed class ClusterService : IHostedService, IDisposable
     ///     pushed healthy nodes past <see cref="ClusterConfig.NodeTimeoutSeconds"/>. Results are
     ///     still applied one at a time.</para>
     /// </summary>
-    private async Task RunHeartbeatAsync()
+    internal async Task RunHeartbeatAsync()
     {
-        if (!_recoveryComplete.Task.IsCompleted) return;
+        if (!RecoveryIndexReady) return;
 
         bool isMaster    = _config.Role == "master";
         var  now         = DateTime.UtcNow;
@@ -1398,7 +1415,7 @@ public sealed class ClusterService : IHostedService, IDisposable
         foreach (var kvp in _nodes)
         {
             var node = kvp.Value;
-            if (kvp.Key == _config.NodeId) continue;
+            if (kvp.Key == _config.NodeId || _recoveringNodes.ContainsKey(kvp.Key)) continue;
             var timeSinceHeartbeat = now - node.LastHeartbeat;
 
             if (timeSinceHeartbeat > removeAfter && node.Status == NodeStatus.Unreachable)
@@ -1741,7 +1758,7 @@ public sealed class ClusterService : IHostedService, IDisposable
         {
             // Master-owned transfers (upload in progress) skip the idle path
             // — the upload codepath will resolve the slot itself.
-            if (_activeUploads.ContainsKey(job.Id)) continue;
+            if (_activeUploads.ContainsKey(job.Id) || _activeDownloads.ContainsKey(job.Id)) continue;
 
             if (reportedActive.FirstOrDefault(r => r.JobId == job.Id) is { } reported)
             {
@@ -1759,7 +1776,8 @@ public sealed class ClusterService : IHostedService, IDisposable
                 Log.Information($"Cluster: Node {node.Hostname} completed job {job.Id} — initiating download");
                 _downloadRetryCounts.TryRemove($"_idle_grace_{job.Id}", out _);
                 var completionBaseUrl = NodeBaseUrl(node);
-                _ = Task.Run(() => HandleRemoteCompletionAsync(job.Id, completionBaseUrl));
+                var videoCopy = ReportsId(heartbeat, "videoCopyJobIds", job.Id);
+                _ = Task.Run(() => HandleRemoteCompletionAsync(job.Id, completionBaseUrl, videoCopy: videoCopy));
                 continue;
             }
 
@@ -1848,7 +1866,7 @@ public sealed class ClusterService : IHostedService, IDisposable
     /// <summary> Dequeues pending work items and dispatches them to the best available worker nodes. </summary>
     private async Task RunDispatchAsync()
     {
-        if (!IsMasterMode) return;
+        if (!IsMasterMode || !RecoveryIndexReady) return;
         if (_transcodingService.IsPaused) return;
         // Winding down for an update: no new job goes to any worker; jobs out on workers finish and come back.
         if (_transcodingService.UpdateHold.IsActive) return;
@@ -2281,30 +2299,15 @@ public sealed class ClusterService : IHostedService, IDisposable
                 var hbBody = await hbResponse.Content.ReadAsStringAsync();
                 var hbData = JsonSerializer.Deserialize<JsonElement>(hbBody);
 
-                static IEnumerable<string> ReadJobIdArray(JsonElement data, string field)
-                {
-                    if (!data.TryGetProperty(field, out var prop) || prop.ValueKind != JsonValueKind.Array)
-                        yield break;
-                    foreach (var item in prop.EnumerateArray())
-                    {
-                        if (item.ValueKind == JsonValueKind.String)
-                            yield return item.GetString()!;
-                        else if (item.ValueKind == JsonValueKind.Object
-                            && item.TryGetProperty("jobId", out var jp)
-                            && jp.ValueKind == JsonValueKind.String)
-                            yield return jp.GetString()!;
-                    }
-                }
-
-                var activeIds    = new HashSet<string>(ReadJobIdArray(hbData, "activeJobs"),      StringComparer.Ordinal);
-                var completedIds = new HashSet<string>(ReadJobIdArray(hbData, "completedJobIds"), StringComparer.Ordinal);
-                var receivingIds = new HashSet<string>(ReadJobIdArray(hbData, "receivingJobIds"), StringComparer.Ordinal);
+                var state = ReadWorkerJob(hbData, workItem.Id);
+                if (state.SharedOutput && (state.Encoding || state.Completed))
+                    _sharedJobOutputPaths[workItem.Id] = SharedOutputPath(workItem, options);
 
                 // Worker is already in some phase for THIS work item. Re-attach
                 // instead of re-uploading; another fresh upload would race with
                 // the in-flight state. Note: with multi-slot we don't care
                 // what *other* jobs the worker has — it has free slots for ours.
-                if (completedIds.Contains(workItem.Id))
+                if (state.Completed)
                 {
                     Log.Information($"Cluster: Node {node.Hostname} already has output for {workItem.FileName} — re-attaching for download");
                     _activeUploads.TryRemove(workItem.Id, out _);
@@ -2312,11 +2315,11 @@ public sealed class ClusterService : IHostedService, IDisposable
                     workItem.AssignedNodeName = node.Hostname;
                     _remoteJobs[workItem.Id]  = workItem;
                     UpdateNodeStatus(node.NodeId, NodeStatus.Busy, workItem.Id, workItem.FileName);
-                    _ = Task.Run(() => HandleRemoteCompletionAsync(workItem.Id, NodeBaseUrl(node)));
+                    _ = Task.Run(() => HandleRemoteCompletionAsync(workItem.Id, NodeBaseUrl(node), videoCopy: state.VideoCopy));
                     return;
                 }
 
-                if (activeIds.Contains(workItem.Id))
+                if (state.Encoding)
                 {
                     Log.Information($"Cluster: Node {node.Hostname} is already encoding {workItem.FileName} — re-attaching, no re-dispatch");
                     _activeUploads.TryRemove(workItem.Id, out _);
@@ -2332,7 +2335,7 @@ public sealed class ClusterService : IHostedService, IDisposable
                     return;
                 }
 
-                if (receivingIds.Contains(workItem.Id))
+                if (state.Receiving)
                 {
                     // Worker still has a partial source file from the previous interrupted
                     // upload. Fall through to the upload path — UploadFileToNodeAsync will
@@ -2358,7 +2361,9 @@ public sealed class ClusterService : IHostedService, IDisposable
         {
             // Check if we can reuse a previous work item ID for upload resume
             var dbFile = await _mediaFileRepo.GetByPathAsync(Path.GetFullPath(workItem.Path));
-            if (dbFile?.RemoteWorkItemId != null)
+            // An item requeued by recovery may already have its persisted id. Re-keying
+            // that id to itself unregisters the very item we need to track.
+            if (dbFile?.RemoteWorkItemId != null && dbFile.RemoteWorkItemId != workItem.Id)
             {
                 // Verify the node still has partial data before committing to the old ID
                 long partialBytes = 0;
@@ -2456,19 +2461,8 @@ public sealed class ClusterService : IHostedService, IDisposable
             {
                 sharedInputPath = Path.GetFullPath(workItem.Path);
 
-                // Per-kind output extension. The previous master assumed video
-                // (.mkv/.mp4) for every job, so a music encode whose worker
-                // produced "track [snacks].m4a" landed at the master as
-                // "track [snacks].mkv" — playable as audio but cosmetically
-                // wrong. The router knows the kind's true extension.
-                var ext = _routers.For(workItem.Kind).ExpectedOutputExtension(clonedOptions);
-                var baseName       = Path.GetFileNameWithoutExtension(workItem.FileName);
-                var outputFileName = $"{baseName} [snacks]{ext}";
-                string outputDir = !string.IsNullOrEmpty(clonedOptions.OutputDirectory)
-                    ? clonedOptions.OutputDirectory!
-                    : _fileService.GetDirectory(workItem.Path);
-                sharedOutputDir  = Path.GetFullPath(outputDir);
-                sharedOutputPath = Path.GetFullPath(Path.Combine(sharedOutputDir, outputFileName));
+                sharedOutputPath = SharedOutputPath(workItem, clonedOptions);
+                sharedOutputDir = Path.GetDirectoryName(sharedOutputPath);
             }
 
             // Build metadata for autonomous encoding on the worker
@@ -2645,8 +2639,12 @@ public sealed class ClusterService : IHostedService, IDisposable
     {
         if (!_remoteJobs.TryGetValue(jobId, out var workItem)) return;
 
-        workItem.Progress       = progress.Progress;
-        workItem.RemoteJobPhase = progress.Phase ?? "Encoding";
+        // A delayed progress/log POST may arrive after the worker's completion.
+        if (workItem.Status != WorkItemStatus.Downloading)
+        {
+            workItem.Progress       = progress.Progress;
+            workItem.RemoteJobPhase = progress.Phase ?? "Encoding";
+        }
         // The worker stamps the encoder it actually chose once FFmpeg starts; a
         // report without one (pre-encode, or an older worker) must not clear a
         // value that is already known.
@@ -2756,14 +2754,11 @@ public sealed class ClusterService : IHostedService, IDisposable
         }
 
         if (!_activeDownloads.TryAdd(jobId, true)) return;
+        if (videoCopy) workItem.OutputUsedVideoCopy = true;
+        videoCopy = workItem.OutputUsedVideoCopy == true;
 
         try
         {
-            // Top-level safety net: every fire-and-forget caller (Task.Run from the
-            // controller, heartbeat re-fire, dispatch retry) would otherwise silently
-            // swallow exceptions thrown anywhere in the pipeline below. Log them so
-            // the failure is observable; the watchdog + worker self-heal recovers the
-            // work item state on the next tick.
             try
             {
                 if (!File.Exists(workItem.Path))
@@ -2792,68 +2787,44 @@ public sealed class ClusterService : IHostedService, IDisposable
                 // file landed and proceed straight to validation).
                 var sharedOutputPath = GetSharedOutputPathForJob(jobId);
                 bool sharedMode      = sharedOutputPath != null;
-                if (sharedMode)
-                {
-                    if (!File.Exists(sharedOutputPath!))
-                    {
-                        Log.Information($"Cluster: Shared-mode completion for {workItem.FileName} but output not yet at {sharedOutputPath} — node atomic-rename may still be settling, will retry");
-                        await RetryDownloadAsync(jobId, nodeBaseUrl, workItem);
-                        return;
-                    }
-                    Log.Information($"Cluster: Shared-mode completion — using node-written output at {sharedOutputPath}");
-                    workItem.TransferProgress = 100;
-                }
-                else
-                {
-                    var downloadSucceeded = await DownloadOutputAsync(jobId, nodeBaseUrl, workItem);
-                    if (!downloadSucceeded) return; // Will retry via pending completions
-                }
-
-                // Phase 2: Validate
                 var options = ResolveJobOptions(jobId);
-                string outputPath;
+                var outputPath = sharedOutputPath ?? DownloadPath(workItem, options);
+                using var writing = _transcodingService.BeginFileWrite(outputPath);
                 if (sharedMode)
                 {
-                    outputPath = sharedOutputPath!;
+                    if (!await WaitForSharedOutputAsync(jobId, nodeBaseUrl, workItem, outputPath)) return;
                 }
-                else
+                else if (!await DownloadOutputAsync(jobId, nodeBaseUrl, workItem, outputPath)) return;
+
+                // A complete transfer is not yet a validated file. The worker keeps its
+                // copy until placement succeeds or we exhaust the validation budget.
+                if (!_remoteJobs.TryGetValue(jobId, out var current) || current != workItem) return;
+                var problem = await CheckDownloadedOutputAsync(workItem, outputPath);
+                if (problem != null)
                 {
-                    // Per-kind extension — see ExpectedOutputExtension. Music
-                    // encodes produce a music container (e.g. .m4a); the
-                    // historical .mkv-or-.mp4 assumption was a video-only hole.
-                    var ext            = _routers.For(workItem.Kind).ExpectedOutputExtension(options);
-                    var baseName       = Path.GetFileNameWithoutExtension(workItem.FileName);
-                    var outputFileName = $"{baseName} [snacks]{ext}";
-                    string outputDir;
-                    if (!string.IsNullOrEmpty(options.EncodeDirectory))
-                        outputDir = options.EncodeDirectory;
-                    else if (!string.IsNullOrEmpty(options.OutputDirectory))
-                        outputDir = options.OutputDirectory;
-                    else
-                        outputDir = _fileService.GetDirectory(workItem.Path);
-                    outputPath = Path.Combine(outputDir, outputFileName);
+                    if (!sharedMode)
+                    {
+                        try { File.Delete(outputPath); }
+                        catch (IOException ex) { Log.Warning(ex, "Cluster: Could not discard invalid download for {JobId}", jobId); }
+                    }
+                    await RetryDownloadAsync(jobId, nodeBaseUrl, workItem, problem);
+                    return;
                 }
-
-                var validation = await ValidateOutputAsync(jobId, workItem, outputPath);
-
-                if (validation == OutputValidation.Success)
-                {
+                if (_remoteJobs.TryGetValue(jobId, out current) && current == workItem)
                     await FinalizeCompletionAsync(jobId, workItem, outputPath, options, nodeBaseUrl, videoCopy);
-                }
-                else if (validation == OutputValidation.DownloadCorrupt)
-                {
-                    // Re-download, NOT re-encode
-                    await RetryDownloadAsync(jobId, nodeBaseUrl, workItem);
-                }
-                else // validation == OutputValidation.EncodeCorrupt
-                {
-                    // Output is fundamentally broken — re-encode
-                    await RequeueForEncodingAsync(jobId, workItem, nodeBaseUrl);
-                }
             }
             catch (Exception ex)
             {
-                Log.Information($"Cluster: HandleRemoteCompletionAsync unhandled exception for {jobId}: {ex}");
+                Log.Warning(ex, "Cluster: Completion failed for {JobId}", jobId);
+                // Finalization owns cleanup once it takes the assignment. Before that,
+                // a probe exception must not leave a tracked job at 100% indefinitely.
+                if (_remoteJobs.TryGetValue(jobId, out var current) && current == workItem)
+                    await RetryDownloadAsync(jobId, nodeBaseUrl, workItem, ex switch
+                    {
+                        HttpRequestException { StatusCode: System.Net.HttpStatusCode.NotFound } => "Worker output unavailable",
+                        InvalidDataException => "Inconsistent download",
+                        _ => "Output check failed",
+                    });
             }
         }
         finally
@@ -3016,11 +2987,27 @@ public sealed class ClusterService : IHostedService, IDisposable
         }
     }
 
-    /// <summary>Result of output validation.</summary>
-    private enum OutputValidation { Success, DownloadCorrupt, EncodeCorrupt }
+
+    private string SharedOutputPath(WorkItem item, EncoderOptions options)
+    {
+        var directory = !string.IsNullOrEmpty(options.OutputDirectory) ? options.OutputDirectory : _fileService.GetDirectory(item.Path);
+        return Path.GetFullPath(Path.Combine(directory, TaggedOutputName(item, options)));
+    }
+
+    private string TaggedOutputName(WorkItem item, EncoderOptions options)
+        => $"{Path.GetFileNameWithoutExtension(item.FileName)} [snacks]{_routers.For(item.Kind).ExpectedOutputExtension(options)}";
+
+    /// <summary>Use the same staging path for the write notification, resumable download, validation and placement.</summary>
+    private string DownloadPath(WorkItem workItem, EncoderOptions options)
+    {
+        var directory = !string.IsNullOrEmpty(options.EncodeDirectory) ? options.EncodeDirectory
+            : !string.IsNullOrEmpty(options.OutputDirectory) ? options.OutputDirectory
+            : _fileService.GetDirectory(workItem.Path);
+        return Path.Combine(directory, TaggedOutputName(workItem, options));
+    }
 
     /// <summary>Downloads the encoded output from the worker node. Returns true on success.</summary>
-    private async Task<bool> DownloadOutputAsync(string jobId, string nodeBaseUrl, WorkItem workItem)
+    private async Task<bool> DownloadOutputAsync(string jobId, string nodeBaseUrl, WorkItem workItem, string outputPath)
     {
         try
         {
@@ -3052,43 +3039,13 @@ public sealed class ClusterService : IHostedService, IDisposable
                 await _hubContext.Clients.All.SendAsync("WorkItemUpdated", workItem);
             }
 
-            var options  = ResolveJobOptions(jobId);
-            // Per-kind extension — music encodes produce a music container
-            // (e.g. .m4a). The previous video-only fallback wrote .m4a bytes
-            // into a .mkv path on download, leaving "track [snacks].mkv"
-            // sitting next to the source.
-            var ext      = _routers.For(workItem.Kind).ExpectedOutputExtension(options);
-            var baseName = Path.GetFileNameWithoutExtension(workItem.FileName);
-            var outputFileName = $"{baseName} [snacks]{ext}";
-
-            string outputDir;
-            if (!string.IsNullOrEmpty(options.EncodeDirectory))
-                outputDir = options.EncodeDirectory;
-            else if (!string.IsNullOrEmpty(options.OutputDirectory))
-                outputDir = options.OutputDirectory;
-            else
-                outputDir = _fileService.GetDirectory(workItem.Path);
-
-            Directory.CreateDirectory(outputDir);
-            var outputPath = Path.Combine(outputDir, outputFileName);
+            Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
 
             _jobCts.TryGetValue(jobId, out var dlCts);
-            var dlClient = _discovery.CreateAuthenticatedClient();
-            // Symmetric gate for the download side. Per-node concurrency cap
-            // means we don't fan out N parallel pulls from the same worker.
+            using var dlClient = _discovery.CreateAuthenticatedClient();
             var dlToken = dlCts?.Token ?? CancellationToken.None;
-            IAsyncDisposable? dlThrottleHandle = (_transferThrottle != null && workItem.AssignedNodeId != null)
-                ? await _transferThrottle.AcquireDownloadAsync(workItem.AssignedNodeId, dlToken)
-                : null;
-            try
-            {
-                await _fileTransfer.DownloadFileFromNodeAsync(
-                    dlClient, nodeBaseUrl, jobId, outputPath, workItem, dlToken);
-            }
-            finally
-            {
-                if (dlThrottleHandle != null) await dlThrottleHandle.DisposeAsync();
-            }
+            if (!await DownloadWhileAvailableAsync(dlClient, nodeBaseUrl, jobId, outputPath, workItem, dlToken))
+                return false;
 
             // Pull subtitle sidecars (.srt/.ass/.vtt) so they ride along with the main output
             // when HandleOutputPlacement → MoveSidecarsAlongsideAsync moves/renames it. Best
@@ -3098,7 +3055,11 @@ public sealed class ClusterService : IHostedService, IDisposable
             {
                 var sidecarDir = Path.GetDirectoryName(outputPath);
                 if (!string.IsNullOrEmpty(sidecarDir))
-                    await DownloadSidecarsFromNodeAsync(jobId, nodeBaseUrl, sidecarDir, dlClient, dlToken);
+                {
+                    using var sidecars = CancellationTokenSource.CreateLinkedTokenSource(dlToken);
+                    sidecars.CancelAfter(TimeSpan.FromSeconds(30));
+                    await DownloadSidecarsFromNodeAsync(jobId, nodeBaseUrl, sidecarDir, dlClient, sidecars.Token);
+                }
             }
             catch (Exception ex)
             {
@@ -3109,6 +3070,13 @@ public sealed class ClusterService : IHostedService, IDisposable
         }
         catch (Exception ex)
         {
+            if (!_remoteJobs.TryGetValue(jobId, out var current) || current != workItem) return false;
+            if (ex is InvalidDataException)
+            {
+                File.Delete(outputPath);
+                throw;
+            }
+            if (ex is HttpRequestException { StatusCode: System.Net.HttpStatusCode.NotFound }) throw;
             Log.Warning($"Cluster: Download failed for {workItem.FileName}: {ex.Message}");
             _log?.LogWarning(
                 ex,
@@ -3148,25 +3116,70 @@ public sealed class ClusterService : IHostedService, IDisposable
             }
             else
             {
+                workItem.TransferProgress = 0;
                 workItem.RemoteJobPhase = "Downloading";
                 workItem.ErrorMessage   = $"Download retry {retryCount}/{MaxDownloadRetries} — {ex.Message}";
                 await _hubContext.Clients.All.SendAsync("WorkItemUpdated", workItem);
                 await _mediaFileRepo.UpdateRemoteJobPhaseAsync(Path.GetFullPath(workItem.Path), "Downloading");
 
-                _ = Task.Run(async () =>
-                {
-                    await Task.Delay(TimeSpan.FromSeconds(60));
-                    if (_jobCts.TryGetValue(jobId, out var retryCts) && retryCts.IsCancellationRequested) return;
-                    if (_remoteJobs.TryGetValue(jobId, out var retryItem) && retryItem.RemoteJobPhase == "Downloading")
-                    {
-                        Log.Information($"Cluster: Retrying download for {retryItem.FileName} (attempt {retryCount + 1})...");
-                        retryItem.ErrorMessage = null;
-                        await HandleRemoteCompletionAsync(jobId, nodeBaseUrl);
-                    }
-                });
+                ScheduleDownloadRetry(jobId, nodeBaseUrl, workItem, TimeSpan.FromSeconds(60));
             }
             return false;
         }
+    }
+
+    /// <summary>
+    ///     A worker that restarted before its disk mounted can return 503 for a known result.
+    ///     Bound that wait here, even for workers that never stop returning 503. A 404 after
+    ///     the wait confirms the result is gone. Neither case enters the transfer retry loop.
+    /// </summary>
+    private async Task<bool> DownloadWhileAvailableAsync(HttpClient client, string nodeBaseUrl, string jobId, string path,
+                                                         WorkItem item, CancellationToken ct)
+    {
+        var dispatch = DispatchAttempt(jobId);
+        var clock = OutputClock;
+        long? waitingSince = null;
+        const string reason = "Waiting for worker storage";
+        while (DispatchAttempt(jobId) == dispatch && _remoteJobs.TryGetValue(jobId, out var current) && current == item)
+        {
+            try
+            {
+                await using var permit = _transferThrottle != null && item.AssignedNodeId != null
+                    ? await _transferThrottle.AcquireDownloadAsync(item.AssignedNodeId, ct)
+                    : null;
+                await _fileTransfer.DownloadFileFromNodeAsync(client, nodeBaseUrl, jobId, path, item, ct);
+                return true;
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.ServiceUnavailable ||
+                                                 (waitingSince.HasValue && ex.StatusCode == System.Net.HttpStatusCode.NotFound))
+            {
+                if (ct.IsCancellationRequested || DispatchAttempt(jobId) != dispatch || _remoteJobs.GetValueOrDefault(jobId) != item)
+                    return false;
+                waitingSince ??= clock.GetTimestamp();
+                var remaining = ClusterFileTransferService.WorkerStorageGrace - clock.GetElapsedTime(waitingSince.Value);
+                if (remaining <= TimeSpan.Zero || ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+                {
+                    Log.Warning("Cluster: Worker output unavailable for {Name}, requeueing", item.FileName);
+                    await RequeueForEncodingAsync(jobId, item, nodeBaseUrl);
+                    return false;
+                }
+
+                item.Touch();
+                item.ErrorMessage = null;
+                item.WaitReason = reason;
+                try
+                {
+                    await _hubContext.Clients.All.SendAsync("WorkItemUpdated", item, ct);
+                    var poll = TimeSpan.FromSeconds(5);
+                    await Task.Delay(remaining < poll ? remaining : poll, clock, ct);
+                }
+                finally
+                {
+                    if (item.WaitReason == reason && DispatchAttempt(jobId) == dispatch) item.WaitReason = null;
+                }
+            }
+        }
+        return false;
     }
 
     /// <summary>
@@ -3219,46 +3232,61 @@ public sealed class ClusterService : IHostedService, IDisposable
         }
     }
 
+    internal TimeProvider OutputClock { get; set; } = TimeProvider.System;
+    internal TimeSpan SharedOutputVisibilityTimeout { get; } = TimeSpan.FromMinutes(2);
+
     /// <summary>
-    ///     Sanity-checks the downloaded output: file present, non-empty, parses as a
-    ///     media container with a video stream and a non-zero duration. The worker is
-    ///     responsible for validating encoding correctness; the master only confirms
-    ///     the upload landed intact.
+    ///     A worker's atomic rename can precede visibility on the master's mount. Hold the
+    ///     existing completion gate while waiting, independently of the corrupt-file retries.
     /// </summary>
-    private async Task<OutputValidation> ValidateOutputAsync(string jobId, WorkItem workItem, string outputPath)
+    private async Task<bool> WaitForSharedOutputAsync(string jobId, string nodeBaseUrl, WorkItem item, string path)
     {
-        if (!File.Exists(outputPath) || new FileInfo(outputPath).Length == 0)
-            return OutputValidation.DownloadCorrupt;
-
-        var outputProbe = await _ffprobeService.ProbeAsync(outputPath);
-        // Required-stream check is per-kind: video jobs must have a video
-        // stream (catches "audio-only file made it through" corruption);
-        // music jobs only need audio (cover art is optional, so a
-        // require-video gate would false-positive on every music encode
-        // without embedded artwork).
-        bool isMusic     = workItem.Kind == MediaKind.Music;
-        bool hasRequired = isMusic
-            ? outputProbe.Streams.Any(s => s.CodecType == "audio")
-            : outputProbe.Streams.Any(s => s.CodecType == "video");
-        bool hasDuration = _ffprobeService.GetVideoDuration(outputProbe) > 0;
-
-        if (!hasRequired || !hasDuration)
+        if (FileService.TryStat(path) is { Size: > 0 }) return true;
+        var dispatch = DispatchAttempt(jobId);
+        var clock = OutputClock;
+        var started = clock.GetTimestamp();
+        var stop = _cts?.Token ?? CancellationToken.None;
+        const string reason = "Waiting for shared storage to show the encoded file";
+        item.Status = WorkItemStatus.Downloading;
+        item.RemoteJobPhase = "Downloading";
+        item.TransferProgress = 0;
+        item.ErrorMessage = null;
+        item.WaitReason = reason;
+        try
         {
-            var failCount = _downloadRetryCounts.AddOrUpdate($"_validation_{jobId}", 1, (_, c) => c + 1);
-            try { File.Delete(outputPath); } catch { }
-
-            if (failCount >= 3)
+            await _hubContext.Clients.All.SendAsync("WorkItemUpdated", item);
+            while (!stop.IsCancellationRequested && DispatchAttempt(jobId) == dispatch &&
+                   _remoteJobs.TryGetValue(jobId, out var current) && current == item)
             {
-                Log.Warning($"Cluster: Sanity probe failed {failCount} times for {workItem.FileName} — uploaded file is broken");
-                return OutputValidation.EncodeCorrupt;
+                if (FileService.TryStat(path) is { Size: > 0 }) return true;
+                var remaining = SharedOutputVisibilityTimeout - clock.GetElapsedTime(started);
+                if (remaining <= TimeSpan.Zero)
+                {
+                    Log.Warning("Cluster: Shared result for {Name} still missing after {Timeout}", item.FileName, SharedOutputVisibilityTimeout);
+                    item.WaitReason = null;
+                    await RequeueForEncodingAsync(jobId, item, nodeBaseUrl);
+                    return false;
+                }
+                item.Touch();
+                await Task.Delay(remaining < TimeSpan.FromSeconds(2) ? remaining : TimeSpan.FromSeconds(2), clock, stop);
             }
-
-            var missing = !hasRequired ? (isMusic ? "audio" : "video") : "duration";
-            Log.Warning($"Cluster: Sanity probe failed ({failCount}) for {workItem.FileName} — file missing {missing}, retrying download");
-            return OutputValidation.DownloadCorrupt;
+            return false;
         }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { return false; }
+        finally
+        {
+            if (item.WaitReason == reason && DispatchAttempt(jobId) == dispatch) item.WaitReason = null;
+        }
+    }
 
-        return OutputValidation.Success;
+    /// <summary>Checks a transferred file or a shared output that became visible.</summary>
+    private async Task<string?> CheckDownloadedOutputAsync(WorkItem workItem, string outputPath)
+    {
+        if (FileService.TryStat(outputPath) is not { Size: > 0 }) return "Output missing or empty";
+        var probe = await _ffprobeService.ProbeAsync(outputPath);
+        var required = workItem.Kind == MediaKind.Music ? "audio" : "video";
+        if (!probe.Streams.Any(s => s.CodecType == required)) return $"Output missing {required}";
+        return _ffprobeService.GetVideoDuration(probe) > 0 ? null : "Output missing duration";
     }
 
     /// <summary>Finalizes a successfully validated output.</summary>
@@ -3359,23 +3387,41 @@ public sealed class ClusterService : IHostedService, IDisposable
             Log.Information($"Cluster: Remote job {workItem.FileName} completed successfully");
     }
 
-    /// <summary>Schedules a re-download of a corrupt output file without deleting the node's copy.</summary>
-    private async Task RetryDownloadAsync(string jobId, string nodeBaseUrl, WorkItem workItem)
+    private void ScheduleDownloadRetry(string jobId, string nodeBaseUrl, WorkItem item, TimeSpan delay)
     {
-        workItem.RemoteJobPhase = "Downloading";
-        workItem.ErrorMessage   = "Output corrupt — re-downloading";
-        await _hubContext.Clients.All.SendAsync("WorkItemUpdated", workItem);
-
-        // Schedule retry after the caller's finally block releases _activeDownloads.
-        // Do NOT delete the node's output — we need it for the re-download.
+        var dispatch = DispatchAttempt(jobId);
+        var attempt = _jobCts.GetValueOrDefault(jobId);
         _ = Task.Run(async () =>
         {
-            await Task.Delay(TimeSpan.FromSeconds(5));
-            await HandleRemoteCompletionAsync(jobId, nodeBaseUrl);
+            await Task.Delay(delay);
+            if (DispatchAttempt(jobId) == dispatch && _jobCts.GetValueOrDefault(jobId) == attempt
+                && attempt?.IsCancellationRequested != true && _remoteJobs.TryGetValue(jobId, out var current)
+                && current == item && item.RemoteJobPhase == "Downloading")
+                await HandleRemoteCompletionAsync(jobId, nodeBaseUrl);
         });
     }
 
-    /// <summary>Re-queues a job for fresh encoding due to corrupt output.</summary>
+    /// <summary>All post-transfer failures have the same bounded retry policy, including a failed probe.</summary>
+    private async Task RetryDownloadAsync(string jobId, string nodeBaseUrl, WorkItem workItem, string problem)
+    {
+        if (!_remoteJobs.TryGetValue(jobId, out var current) || current != workItem) return;
+        var count = _downloadRetryCounts.AddOrUpdate($"_validation_{jobId}", 1, (_, c) => c + 1);
+        Log.Warning("Cluster: {Problem} for {Name} (validation {Count}/3)", problem, workItem.FileName, count);
+        if (count >= 3)
+        {
+            await RequeueForEncodingAsync(jobId, workItem, nodeBaseUrl);
+            return;
+        }
+
+        workItem.Status           = WorkItemStatus.Downloading;
+        workItem.TransferProgress = 0;
+        workItem.RemoteJobPhase   = "Downloading";
+        workItem.ErrorMessage     = $"{problem} — retrying ({count}/3)";
+        ScheduleDownloadRetry(jobId, nodeBaseUrl, workItem, TimeSpan.FromSeconds(5));
+        await _hubContext.Clients.All.SendAsync("WorkItemUpdated", workItem);
+    }
+
+    /// <summary>Re-queues a job for fresh encoding when the result is unusable or unavailable.</summary>
     private async Task RequeueForEncodingAsync(string jobId, WorkItem workItem, string nodeBaseUrl)
     {
         await CompleteActiveTransitionAsync(jobId);
@@ -3387,11 +3433,12 @@ public sealed class ClusterService : IHostedService, IDisposable
         // — the worker's encode succeeded but the master rejected the result.
         if (prevNodeId != null && _nodes.TryGetValue(prevNodeId, out var requeueNode))
             ReleaseActiveSlot(requeueNode, jobId, Snacks.Services.Slots.ReleaseReason.ValidationFailed);
+        else
+            _slotLedger.Release(jobId, Snacks.Services.Slots.ReleaseReason.ValidationFailed);
 
         _remoteJobs.TryRemove(jobId, out _);
-        // Don't clear _dispatchedOptions — RequeueWorkItem puts the item back on the queue
-        // with the same id, and the next dispatch overwrites the entry with fresh options.
-        // (Re-encoding under stale options would mis-match the next dispatch's choice.)
+        _sharedJobOutputPaths.TryRemove(jobId, out _);
+        _dispatchedOptions.TryRemove(jobId, out _);
         _downloadRetryCounts.TryRemove(jobId, out _);
         _downloadRetryCounts.TryRemove($"_validation_{jobId}", out _);
         if (_jobCts.TryRemove(jobId, out var cts))
@@ -3401,6 +3448,8 @@ public sealed class ClusterService : IHostedService, IDisposable
         workItem.AssignedNodeName = null;
         workItem.RemoteJobPhase   = null;
         workItem.ErrorMessage     = null;
+        workItem.TransferProgress = 0;
+        workItem.Progress         = 0;
         _transcodingService.RequeueWorkItem(workItem);
         if (prevNodeId != null) UpdateNodeStatus(prevNodeId, NodeStatus.Online);
     }
@@ -3427,12 +3476,14 @@ public sealed class ClusterService : IHostedService, IDisposable
             try
             {
                 var baseUrl = NodeBaseUrl(node);
-                var checkResponse = await _discovery.CreateAuthenticatedClient()
-                    .GetAsync($"{baseUrl}/api/cluster/files/{jobId}/output");
-                if (checkResponse.IsSuccessStatusCode)
+                // A failed FFmpeg often leaves a playable prefix. Never probe readiness by
+                // downloading it. Only the worker can confirm successful completion.
+                using var response = await _discovery.CreateAuthenticatedClient().GetAsync($"{baseUrl}/api/cluster/heartbeat");
+                response.EnsureSuccessStatusCode();
+                var state = ReadWorkerJob(JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsStringAsync()), jobId);
+                if (state.Completed)
                 {
-                    Log.Information($"Cluster: Node still has output for {workItem.FileName} — attempting download");
-                    await HandleRemoteCompletionAsync(jobId, baseUrl);
+                    await HandleRemoteCompletionAsync(jobId, baseUrl, videoCopy: state.VideoCopy);
                     return;
                 }
             }
@@ -3823,8 +3874,8 @@ public sealed class ClusterService : IHostedService, IDisposable
     ///     pool until then so freshly-joined workers don't get hammered
     ///     before their endpoints are ready.
     /// </summary>
-    private bool IsNodeWarmedUp(ClusterNode node) =>
-        DateTime.UtcNow - node.RegisteredAt >= NodeWarmupGrace;
+    internal bool IsNodeWarmedUp(ClusterNode node) =>
+        RecoveryIndexReady && !_recoveringNodes.ContainsKey(node.NodeId) && DateTime.UtcNow - node.RegisteredAt >= NodeWarmupGrace;
 
     /// <summary>
     ///     Schedule check by NodeId. Useful for the master/self path where
@@ -4093,16 +4144,89 @@ public sealed class ClusterService : IHostedService, IDisposable
      *  Recovery
      ******************************************************************/
 
-    /// <summary>
-    ///     Reserves a slot during master-restart recovery and transitions it to
-    ///     <paramref name="phase"/>. Returns false when the reservation is refused
-    ///     by the ledger — typically because the recovered node has not yet
-    ///     reported capabilities (its <see cref="ClusterNode.Capabilities"/>
-    ///     starts empty and is populated by the first heartbeat). Logs an error
-    ///     so the failure is observable: the caller is expected to abandon the
-    ///     in-flight attach and re-queue the work item from <c>Pending</c>, which
-    ///     also makes the worker drop its straggler copy on next reconcile.
-    /// </summary>
+    // A worker also lists incoming uploads in activeJobs. Encoding takes precedence over a
+    // stale receiving flag or a completion racing a heartbeat, even at 100% encode progress.
+    internal readonly record struct WorkerJob(bool Encoding, bool Receiving, bool Completed, int Progress,
+                                               string? DeviceId, bool SharedOutput, bool VideoCopy);
+
+    private static bool ReportsId(JsonElement heartbeat, string field, string jobId) =>
+        heartbeat.TryGetProperty(field, out var entries) && entries.ValueKind == JsonValueKind.Array &&
+        entries.EnumerateArray().Any(entry => entry.ValueKind == JsonValueKind.String ? entry.GetString() == jobId
+            : entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty("jobId", out var id)
+              && id.ValueKind == JsonValueKind.String && id.GetString() == jobId);
+
+    internal static WorkerJob ReadWorkerJob(JsonElement heartbeat, string jobId)
+    {
+        bool active = false, receiving = ReportsId(heartbeat, "receivingJobIds", jobId);
+        var completed = ReportsId(heartbeat, "completedJobIds", jobId);
+        int progress = 0;
+        string? deviceId = null;
+        if (heartbeat.TryGetProperty("activeJobs", out var jobs) && jobs.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var job in jobs.EnumerateArray())
+            {
+                if (job.ValueKind == JsonValueKind.String && job.GetString() == jobId)
+                {
+                    active = !receiving;
+                    break;
+                }
+                if (job.ValueKind != JsonValueKind.Object || !job.TryGetProperty("jobId", out var id) ||
+                    id.ValueKind != JsonValueKind.String || id.GetString() != jobId) continue;
+                var phase = job.TryGetProperty("phase", out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
+                if (job.TryGetProperty("deviceId", out var device) && device.ValueKind == JsonValueKind.String)
+                    deviceId = device.GetString();
+                if (job.TryGetProperty("progress", out var percent) && percent.ValueKind == JsonValueKind.Number)
+                    percent.TryGetInt32(out progress);
+                if (string.Equals(phase, "Receiving", StringComparison.OrdinalIgnoreCase)) receiving = true;
+                else active = !completed || !string.Equals(phase, "Downloading", StringComparison.OrdinalIgnoreCase);
+                break;
+            }
+        }
+        return new WorkerJob(active, receiving && !active && !completed, completed && !active, Math.Clamp(progress, 0, 100), deviceId,
+                             ReportsId(heartbeat, "sharedOutputJobIds", jobId), ReportsId(heartbeat, "videoCopyJobIds", jobId));
+    }
+
+    // Every assignment on a worker shares the same heartbeat and retry budget.
+    private async Task<JsonElement?> ProbeRecoveryNodeAsync(string nodeId, string baseUrl, CancellationToken ct)
+    {
+        for (int attempt = 0; attempt < 12; attempt++)
+        {
+            try
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(10));
+                using var client = _discovery.CreateAuthenticatedClient();
+                using var response = await client.GetAsync($"{baseUrl}/api/cluster/heartbeat", timeout.Token);
+                response.EnsureSuccessStatusCode();
+                var heartbeat = JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsStringAsync(timeout.Token));
+                if (heartbeat.TryGetProperty("nodeId", out var id) && id.GetString() != nodeId)
+                {
+                    Log.Warning("Cluster: Recovery address {Address} now belongs to a different worker, dropping stale registration for {NodeId}", baseUrl, nodeId);
+                    if (_nodes.TryGetValue(nodeId, out var stale) && NodeBaseUrl(stale) == baseUrl)
+                        _nodes.TryRemove(new KeyValuePair<string, ClusterNode>(nodeId, stale));
+                    return null;
+                }
+                if (heartbeat.TryGetProperty("version", out var version) && version.GetString() is { Length: > 0 } reported
+                    && !ClusterDiscoveryService.IsVersionCompatible(reported)) return null;
+                if (_nodes.TryGetValue(nodeId, out var node))
+                {
+                    if (heartbeat.TryGetProperty("capabilities", out var caps) && caps.ValueKind == JsonValueKind.Object)
+                        node.Capabilities = caps.Deserialize<WorkerCapabilities>(_jsonOptions) ?? node.Capabilities;
+                    node.IsPaused = heartbeat.TryGetProperty("isPaused", out var pause) && pause.ValueKind == JsonValueKind.True;
+                    node.Status = node.IsPaused ? NodeStatus.Paused : NodeStatus.Online;
+                }
+                return heartbeat;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                Log.Warning("Cluster: Recovery heartbeat for {NodeId} failed ({Attempt}/12): {Error}", nodeId, attempt + 1, ex.Message);
+            }
+            if (attempt < 11) await Task.Delay(TimeSpan.FromSeconds(10), ct);
+        }
+        return null;
+    }
+
+    /// <summary>Rebuild the slot for this database assignment before publishing it to callbacks.</summary>
     private bool TryReserveRecoveredSlot(MediaFile mediaFile, WorkItem workItem, Snacks.Services.Slots.SlotPhase phase)
     {
         if (string.IsNullOrEmpty(mediaFile.DispatchedDeviceId) || string.IsNullOrEmpty(mediaFile.AssignedNodeId))
@@ -4110,6 +4234,10 @@ public sealed class ClusterService : IHostedService, IDisposable
             Log.Error($"Cluster: Recovery: missing DispatchedDeviceId / AssignedNodeId for {mediaFile.FileName} — cannot reserve slot, will re-queue from Pending");
             return false;
         }
+
+        // A resumed upload still needs admission. An existing encode already owns its slot.
+        if (phase != Snacks.Services.Slots.SlotPhase.Uploading)
+            return _slotLedger.TryRestoreBatch(mediaFile.AssignedNodeId, mediaFile.DispatchedDeviceId, workItem.Id, mediaFile.FileName, phase);
 
         if (!_slotLedger.TryReserve(mediaFile.AssignedNodeId, mediaFile.DispatchedDeviceId, workItem.Id, mediaFile.FileName))
         {
@@ -4249,7 +4377,7 @@ public sealed class ClusterService : IHostedService, IDisposable
     ///     previous session ended. Attempts to reconnect to nodes and retrieve results,
     ///     or re-queues for fresh dispatch.
     /// </summary>
-    private async Task RecoverRemoteJobsAsync(CancellationToken ct = default)
+    internal async Task RecoverRemoteJobsAsync(CancellationToken ct = default)
     {
         try
         {
@@ -4261,18 +4389,16 @@ public sealed class ClusterService : IHostedService, IDisposable
 
             Log.Information($"Cluster: Recovering {activeJobs.Count} remote job(s) from database...");
 
-            // Phase 0.5: Rebuild node registry from database assignments so that
-            // the master's in-memory _nodes dictionary is restored after a restart.
-            // Nodes are marked Unreachable until heartbeats confirm they're alive.
-            var knownNodeIds = new HashSet<string>();
-            foreach (var mediaFile in activeJobs)
+            var groups = activeJobs.Where(f => !string.IsNullOrEmpty(f.AssignedNodeId))
+                .GroupBy(f => f.AssignedNodeId!, StringComparer.Ordinal).ToArray();
+            foreach (var group in groups)
             {
-                if (string.IsNullOrEmpty(mediaFile.AssignedNodeId) || !knownNodeIds.Add(mediaFile.AssignedNodeId))
-                    continue;
-
+                _recoveringNodes[group.Key] = 0;
+                if (_nodes.ContainsKey(group.Key)) continue; // already handshook at its current address
+                var mediaFile = group.First();
                 var recoveredNode = new ClusterNode
                 {
-                    NodeId        = mediaFile.AssignedNodeId,
+                    NodeId        = group.Key,
                     Hostname      = mediaFile.AssignedNodeName ?? "recovered",
                     IpAddress     = mediaFile.AssignedNodeIp ?? "unknown",
                     Port          = mediaFile.AssignedNodePort ?? 6767,
@@ -4285,7 +4411,32 @@ public sealed class ClusterService : IHostedService, IDisposable
                 Log.Information($"Cluster: Recovered node {recoveredNode.Hostname} ({recoveredNode.IpAddress}:{recoveredNode.Port}) from database");
             }
 
-            foreach (var mediaFile in activeJobs)
+            _recoveryIndexed = true;
+            using var probeSlots = new SemaphoreSlim(4);
+            await Task.WhenAll(groups.Select(group => RecoverNodeAsync(group, probeSlots, ct)));
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Cluster: Error recovering remote jobs");
+        }
+        finally
+        {
+            _recoveringNodes.Clear();
+            _recoveryComplete.TrySetResult();
+            Log.Information("Cluster: Recovery complete");
+        }
+    }
+
+    private async Task RecoverNodeAsync(IGrouping<string, MediaFile> assignments, SemaphoreSlim probeSlots, CancellationToken ct)
+    {
+        var nodeId = assignments.Key;
+        JsonElement? heartbeat = null;
+        try
+        {
+            var baseUrl = NodeBaseUrl(_nodes[nodeId]);
+            heartbeat = await ProbeRecoveryNodeAsync(nodeId, baseUrl, ct);
+            foreach (var mediaFile in assignments)
             {
                 ct.ThrowIfCancellationRequested();
 
@@ -4303,8 +4454,12 @@ public sealed class ClusterService : IHostedService, IDisposable
                     continue;
                 }
 
-                var jobId    = mediaFile.RemoteWorkItemId;
-                var workItem = await _transcodingService.CreateWorkItemWithIdAsync(jobId, mediaFile.FilePath);
+                var jobId = mediaFile.RemoteWorkItemId;
+                // Bound local ffprobe fan-out without letting a network timeout hold a probe slot.
+                WorkItem? workItem;
+                await probeSlots.WaitAsync(ct);
+                try { workItem = await _transcodingService.CreateWorkItemWithIdAsync(jobId, mediaFile.FilePath); }
+                finally { probeSlots.Release(); }
                 if (workItem == null)
                 {
                     Log.Warning($"Cluster: Failed to reconstruct {mediaFile.FileName} — clearing assignment");
@@ -4313,179 +4468,60 @@ public sealed class ClusterService : IHostedService, IDisposable
                 }
                 workItem.ForceMux = mediaFile.ForceMux;
 
-                var baseUrl = ClusterPeerUrl.Base(_config.UseHttps, mediaFile.AssignedNodeIp, mediaFile.AssignedNodePort);
-                bool nodeReachable = false;
-
-                for (int attempt = 0; attempt < 12; attempt++)
+                if (heartbeat == null)
                 {
-                    try
-                    {
-                        var hbResponse = await _discovery.CreateAuthenticatedClient()
-                            .GetAsync($"{baseUrl}/api/cluster/heartbeat");
-                        if (hbResponse.IsSuccessStatusCode) { nodeReachable = true; break; }
-                    }
-                    catch { }
-
-                    if (attempt < 11)
-                    {
-                        Log.Information($"Cluster: Waiting for node at {baseUrl} for {mediaFile.FileName} (attempt {attempt + 1}/12)...");
-                        await Task.Delay(TimeSpan.FromSeconds(10));
-                    }
-                }
-
-                if (!nodeReachable)
-                {
-                    Log.Warning($"Cluster: Node unreachable after 2 minutes for {mediaFile.FileName} — re-queuing");
-                    await _mediaFileRepo.ClearRemoteAssignmentAsync(mediaFile.FilePath, MediaFileStatus.Queued);
-                    _transcodingService.RequeueWorkItem(workItem);
+                    Log.Warning($"Cluster: Could not reconnect to the assigned worker for {mediaFile.FileName} — re-queuing");
+                    await RequeueRecoveredJobAsync(mediaFile, workItem);
                     continue;
                 }
 
-                // Check if node is actively encoding or has completed this job
-                try
+                var state = ReadWorkerJob(heartbeat.Value, jobId);
+                mediaFile.DispatchedDeviceId ??= state.DeviceId;
+                if (state.Encoding || state.Completed)
                 {
-                    var hbBody = await (await _discovery.CreateAuthenticatedClient()
-                        .GetAsync($"{baseUrl}/api/cluster/heartbeat")).Content.ReadAsStringAsync();
-                    var hbData = JsonSerializer.Deserialize<JsonElement>(hbBody);
-
-                    // Read the multi-slot arrays to check whether the worker
-                    // is currently in any phase for *this* job.
-                    bool isCompleted = false, isReceiving = false;
-                    int recoveredProgress = 0;
-                    bool isActive = false;
-                    if (hbData.TryGetProperty("completedJobIds", out var ciProp) && ciProp.ValueKind == JsonValueKind.Array)
+                    var phase = state.Completed ? Snacks.Services.Slots.SlotPhase.Downloading : Snacks.Services.Slots.SlotPhase.Encoding;
+                    var options = ResolveOptionsForJob(mediaFile.FilePath, mediaFile.AssignedNodeId);
+                    if (!TryReserveRecoveredSlot(mediaFile, workItem, phase))
                     {
-                        foreach (var it in ciProp.EnumerateArray())
-                            if (it.ValueKind == JsonValueKind.String && it.GetString() == jobId) { isCompleted = true; break; }
-                    }
-                    if (hbData.TryGetProperty("receivingJobIds", out var riProp) && riProp.ValueKind == JsonValueKind.Array)
-                    {
-                        foreach (var it in riProp.EnumerateArray())
-                            if (it.ValueKind == JsonValueKind.String && it.GetString() == jobId) { isReceiving = true; break; }
-                    }
-                    if (hbData.TryGetProperty("activeJobs", out var ajProp) && ajProp.ValueKind == JsonValueKind.Array)
-                    {
-                        foreach (var entry in ajProp.EnumerateArray())
-                        {
-                            if (entry.ValueKind != JsonValueKind.Object) continue;
-                            if (!entry.TryGetProperty("jobId", out var jp) || jp.ValueKind != JsonValueKind.String) continue;
-                            if (jp.GetString() != jobId) continue;
-                            isActive = true;
-                            if (entry.TryGetProperty("progress", out var pp) && pp.ValueKind == JsonValueKind.Number)
-                                recoveredProgress = pp.GetInt32();
-                            break;
-                        }
-                    }
-
-                    if (isCompleted)
-                    {
-                        Log.Information($"Cluster: Node has completed encoding {mediaFile.FileName} — downloading");
-                        // Reserve the slot first so we can bail cleanly before any
-                        // _remoteJobs / _jobCts side-effects if the ledger refuses
-                        // (e.g. recovered node hasn't reported capabilities yet).
-                        if (!TryReserveRecoveredSlot(mediaFile, workItem, Snacks.Services.Slots.SlotPhase.Downloading))
-                        {
-                            await RequeueRecoveredJobAsync(mediaFile, workItem);
-                            continue;
-                        }
-                        var recDlCts1 = new CancellationTokenSource();
-                        _jobCts[workItem.Id]        = recDlCts1;
-                        workItem.Status             = WorkItemStatus.Downloading;
-                        workItem.AssignedNodeId     = mediaFile.AssignedNodeId;
-                        workItem.AssignedNodeName   = mediaFile.AssignedNodeName ?? "recovered";
-                        workItem.RemoteJobPhase     = "Downloading";
-                        workItem.RemoteFailureCount = mediaFile.RemoteFailureCount;
-                        workItem.ErrorMessage       = null;
-                        workItem.DispatchedDeviceId = mediaFile.DispatchedDeviceId;
-                        _remoteJobs[workItem.Id]    = workItem;
-                        // Snapshot reconstructed options so the completion path uses the same
-                        // folder/node-overridden options as the original dispatch (best
-                        // approximation post-crash; ResolveOptionsForJob rebuilds from current
-                        // settings + the job's persisted folder/node assignment).
-                        _dispatchedOptions[workItem.Id] = ResolveOptionsForJob(mediaFile.FilePath, mediaFile.AssignedNodeId);
-                        if (mediaFile.RemoteFailureCount > 0)
-                            _downloadRetryCounts[workItem.Id] = mediaFile.RemoteFailureCount * 3;
-                        await _hubContext.Clients.All.SendAsync("WorkItemUpdated", workItem);
-                        if (mediaFile.AssignedNodeId != null && _nodes.TryGetValue(mediaFile.AssignedNodeId, out var dlRecNode))
-                        {
-                            dlRecNode.ActiveWorkItemId = workItem.Id;
-                            dlRecNode.Status = NodeStatus.Downloading;
-                        }
-                        await HandleRemoteCompletionAsync(workItem.Id, baseUrl);
+                        await RequeueRecoveredJobAsync(mediaFile, workItem);
                         continue;
                     }
 
-                    // If node is only receiving (not encoding), fall through to the
-                    // partial upload resume path instead of tracking as encoding.
-                    if (!isReceiving && isActive)
+                    workItem.Status             = state.Completed ? WorkItemStatus.Downloading : WorkItemStatus.Processing;
+                    workItem.RemoteJobPhase     = state.Completed ? "Downloading" : "Encoding";
+                    workItem.Progress           = state.Completed ? 100 : state.Progress;
+                    workItem.TransferProgress   = 0;
+                    workItem.AssignedNodeId     = mediaFile.AssignedNodeId;
+                    workItem.AssignedNodeName   = mediaFile.AssignedNodeName ?? "recovered";
+                    workItem.RemoteFailureCount = mediaFile.RemoteFailureCount;
+                    workItem.DispatchedDeviceId = mediaFile.DispatchedDeviceId;
+                    workItem.StartedAt        ??= DateTime.UtcNow;
+                    _slotLedger.UpdateProgress(jobId, state.Completed ? 0 : state.Progress, workItem.RemoteJobPhase);
+                    _jobCts[jobId] = new CancellationTokenSource();
+                    _dispatchedOptions[jobId] = options;
+                    if (state.SharedOutput) _sharedJobOutputPaths[jobId] = SharedOutputPath(workItem, options);
+                    if (mediaFile.RemoteJobPhase != workItem.RemoteJobPhase)
+                        await _mediaFileRepo.UpdateRemoteJobPhaseAsync(mediaFile.FilePath, workItem.RemoteJobPhase);
+                    // Publish last: callbacks must find the reservation, paths and options together.
+                    _remoteJobs[jobId] = workItem;
+                    await _hubContext.Clients.All.SendAsync("WorkItemUpdated", workItem);
+                    Log.Information($"Cluster: Recovered {workItem.FileName} on {workItem.AssignedNodeName} — {workItem.RemoteJobPhase}");
+                    if (state.Completed)
                     {
-                        Log.Information($"Cluster: Node is actively encoding {mediaFile.FileName} at {recoveredProgress}% — tracking");
-                        if (!TryReserveRecoveredSlot(mediaFile, workItem, Snacks.Services.Slots.SlotPhase.Encoding))
-                        {
-                            await RequeueRecoveredJobAsync(mediaFile, workItem);
-                            continue;
-                        }
-                        _slotLedger.UpdateProgress(workItem.Id, recoveredProgress, "Encoding");
-                        var recEncCts = new CancellationTokenSource();
-                        _jobCts[workItem.Id]      = recEncCts;
-                        workItem.Status           = WorkItemStatus.Processing;
-                        workItem.Progress         = recoveredProgress;
-                        workItem.AssignedNodeId   = mediaFile.AssignedNodeId;
-                        workItem.AssignedNodeName = mediaFile.AssignedNodeName ?? "recovered";
-                        workItem.RemoteJobPhase   = "Encoding";
-                        workItem.ErrorMessage     = null;
-                        workItem.DispatchedDeviceId = mediaFile.DispatchedDeviceId;
-                        // Original encode start is unrecoverable here — the worker
-                        // is already mid-encode but its kickoff time wasn't
-                        // persisted. Stamp "now" so EncodeSeconds is at worst a
-                        // lower bound rather than the (much larger) queue age.
-                        workItem.StartedAt      ??= DateTime.UtcNow;
-                        _remoteJobs[workItem.Id]  = workItem;
-                        _dispatchedOptions[workItem.Id] = ResolveOptionsForJob(mediaFile.FilePath, mediaFile.AssignedNodeId);
-                        await _hubContext.Clients.All.SendAsync("WorkItemUpdated", workItem);
-                        continue;
+                        // No file transfer should hold the recovery barrier (heartbeats, other
+                        // workers and the watchdog). The normal completion gate deduplicates callbacks.
+                        _ = Task.Run(() => HandleRemoteCompletionAsync(jobId, baseUrl, videoCopy: state.VideoCopy));
                     }
+                    continue;
                 }
-                catch (Exception ex) { Log.Warning($"Cluster: Recovery heartbeat check failed: {ex.Message}"); }
 
-                // Check if node has completed output
-                try
+                // Never infer success from a file on the worker. A partial upload can be
+                // resumed, while a lost encode must go back through normal dispatch.
+                if (!state.Receiving && mediaFile.RemoteJobPhase != "Uploading")
                 {
-                    var outputResponse = await _discovery.CreateAuthenticatedClient()
-                        .GetAsync($"{baseUrl}/api/cluster/files/{jobId}/output");
-                    if (outputResponse.IsSuccessStatusCode)
-                    {
-                        Log.Information($"Cluster: Node has output for {mediaFile.FileName} — downloading");
-                        if (!TryReserveRecoveredSlot(mediaFile, workItem, Snacks.Services.Slots.SlotPhase.Downloading))
-                        {
-                            await RequeueRecoveredJobAsync(mediaFile, workItem);
-                            continue;
-                        }
-                        var recDlCts2 = new CancellationTokenSource();
-                        _jobCts[workItem.Id]        = recDlCts2;
-                        workItem.Status             = WorkItemStatus.Downloading;
-                        workItem.AssignedNodeId     = mediaFile.AssignedNodeId;
-                        workItem.AssignedNodeName   = mediaFile.AssignedNodeName ?? "recovered";
-                        workItem.RemoteJobPhase     = "Downloading";
-                        workItem.RemoteFailureCount = mediaFile.RemoteFailureCount;
-                        workItem.ErrorMessage       = null;
-                        workItem.DispatchedDeviceId = mediaFile.DispatchedDeviceId;
-                        _remoteJobs[workItem.Id]    = workItem;
-                        _dispatchedOptions[workItem.Id] = ResolveOptionsForJob(mediaFile.FilePath, mediaFile.AssignedNodeId);
-                        if (mediaFile.RemoteFailureCount > 0)
-                            _downloadRetryCounts[workItem.Id] = mediaFile.RemoteFailureCount * 3;
-                        await _hubContext.Clients.All.SendAsync("WorkItemUpdated", workItem);
-                        // Set node to Downloading so heartbeat won't interfere
-                        if (mediaFile.AssignedNodeId != null && _nodes.TryGetValue(mediaFile.AssignedNodeId, out var dlRecNode2))
-                        {
-                            dlRecNode2.ActiveWorkItemId = workItem.Id;
-                            dlRecNode2.Status = NodeStatus.Downloading;
-                        }
-                        await HandleRemoteCompletionAsync(workItem.Id, baseUrl);
-                        continue;
-                    }
+                    await RequeueRecoveredJobAsync(mediaFile, workItem);
+                    continue;
                 }
-                catch (Exception ex) { Log.Warning($"Cluster: Recovery output check failed: {ex.Message}"); }
 
                 // Check for partial source file upload
                 try
@@ -4621,6 +4657,7 @@ public sealed class ClusterService : IHostedService, IDisposable
                                 // WAL: Uploading → Encoding (recovery path)
                                 var recEncScope = await _stateTransitions.BeginAsync(workItem.Id, "Uploading", "Encoding");
 
+                                workItem.Status           = WorkItemStatus.Processing;
                                 workItem.RemoteJobPhase   = "Encoding";
                                 workItem.TransferProgress = 0;
                                 workItem.StartedAt        = DateTime.UtcNow;
@@ -4664,14 +4701,15 @@ public sealed class ClusterService : IHostedService, IDisposable
                 _transcodingService.RequeueWorkItem(workItem);
             }
         }
-        catch (Exception ex)
-        {
-            Log.Warning($"Cluster: Error recovering remote jobs: {ex.Message}");
-        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) { Log.Warning(ex, "Cluster: Failed recovering worker {NodeId}", nodeId); }
         finally
         {
-            _recoveryComplete.TrySetResult();
-            Log.Information("Cluster: Recovery complete — heartbeat and dispatch now active");
+            // Normal heartbeat timeouts start when this node rejoins monitoring, not
+            // when its initial response arrived, possibly many file probes ago.
+            if (heartbeat != null && _nodes.TryGetValue(nodeId, out var recovered))
+                recovered.LastHeartbeat = DateTime.UtcNow;
+            _recoveringNodes.TryRemove(nodeId, out _);
         }
     }
 

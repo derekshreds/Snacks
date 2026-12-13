@@ -86,7 +86,7 @@ export function describeCondition(condition) {
 export function actionPhrase(action, profileName) {
     switch (action) {
         case 'TranscodeWithProfile': return profileName ? `encode with “${profileName}”` : 'encode with a recipe (none selected)';
-        case 'UseSimpleSettings': return 'use the Simple settings above';
+        case 'UseSimpleSettings': return 'use the Simple settings';
         case 'MuxOnly': return 'remux only — video is copied';
         case 'Skip': return 'skip the file entirely';
         default: return String(action);
@@ -584,7 +584,7 @@ function renderDefaults() {
 
 function renderAll(rebuildEditors = true) {
     setInput('advancedVideoEnabled', staged.enabled, true);
-    byId('advancedVideoBody')?.classList.toggle('opacity-50', !staged.enabled);
+    // Templates and editors remain usable while the global policy switch is off.
     renderProfileList();
     if (rebuildEditors) renderProfileEditor();
     renderRuleList();
@@ -1103,7 +1103,7 @@ function renderImpact(result) {
         return;
     }
     if (!result.analyzed) {
-        root.innerHTML = '<div class="small text-muted border rounded p-3">Snacks has not scanned any videos yet. Add a watched folder or run a scan, then check back — meanwhile the hypothetical tester below works without a library.</div>';
+        root.innerHTML = '<div class="small text-muted border rounded p-3">snacks has not scanned any videos yet. Add a watched folder or run a scan, then check back — meanwhile the hypothetical tester below works without a library.</div>';
         return;
     }
 
@@ -1374,6 +1374,15 @@ async function loadCatalog() {
 }
 
 function bindEvents() {
+    byId('advancedVideoWorkspace')?.querySelectorAll('[data-policy-target]').forEach(button => {
+        button.addEventListener('click', () => {
+            const section = byId(button.dataset.policyTarget);
+            if (section.matches('details')) section.open = true;
+            section.tabIndex = -1;
+            section.focus({ preventScroll: true });
+            section.scrollIntoView({ block: 'start' });
+        });
+    });
     byId('advancedVideoEnabled')?.addEventListener('change', event => { staged.enabled = event.target.checked; renderAll(false); });
     byId('advancedVideoCreateProfile')?.addEventListener('click', () => {
         const profile = profileFromSimple(readOptions?.() ?? {});

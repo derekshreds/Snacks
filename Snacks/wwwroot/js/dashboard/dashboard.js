@@ -59,14 +59,19 @@ function fmtBytes(bytes) {
 }
 
 /** Compact duration formatter for encode-seconds totals (e.g. "12h 34m"). */
-function fmtHoursMinutes(seconds) {
+function fmtEncodeTime(seconds) {
     if (!seconds || seconds <= 0) return '0m';
+    if (seconds < 60) return seconds < 1 ? '<1s' : `${Math.floor(seconds)}s`;
     const totalMinutes = Math.floor(seconds / 60);
     const h = Math.floor(totalMinutes / 60);
     const m = totalMinutes % 60;
     if (h === 0) return `${m}m`;
     if (h < 100) return `${h}h ${m}m`;
-    return `${h}h`;
+    return `${h.toLocaleString()}h`;
+}
+
+function fileCount(count) {
+    return `${count.toLocaleString()} ${count === 1 ? 'file' : 'files'}`;
 }
 
 /** Realtime multiplier for an encode (content-seconds / encode-seconds), e.g. "2.4×". */
@@ -124,7 +129,7 @@ function renderSpark(svg, values, color) {
     if (!values || values.length === 0) return;
 
     const W = 120, H = 32;
-    const max = Math.max(1, ...values);
+    const max = Math.max(...values) || 1;
     const step = values.length > 1 ? W / (values.length - 1) : 0;
 
     const points = values.map((v, i) => {
@@ -134,7 +139,7 @@ function renderSpark(svg, values, color) {
     });
 
     // Filled gradient area
-    const gid = `g_${Math.random().toString(36).slice(2)}`;
+    const gid = `${svg.id}-fill`;
     const defs = el('defs');
     const grad = el('linearGradient', { id: gid, x1: 0, x2: 0, y1: 0, y2: 1 });
     grad.appendChild(el('stop', { offset: '0%',   'stop-color': color, 'stop-opacity': '0.55' }));
@@ -146,7 +151,19 @@ function renderSpark(svg, values, color) {
     svg.appendChild(el('path', { d: areaPath, fill: `url(#${gid})` }));
 
     const linePath = `M${points.map(([x, y]) => `${x},${y}`).join(' L')}`;
-    svg.appendChild(el('path', { d: linePath, fill: 'none', stroke: color, 'stroke-width': '1.5' }));
+    svg.appendChild(el('path', {
+        d: linePath, fill: 'none', stroke: color, 'stroke-width': 1.85,
+        'vector-effect': 'non-scaling-stroke', 'stroke-linejoin': 'round',
+    }));
+
+    // Reveal the trend once per filter change. Live refreshes keep their
+    // place instead of replaying the animation for every completed job.
+    const period = currentKind + '-' + currentRange;
+    if (svg.dataset.period !== period && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        svg.animate([{clipPath: 'inset(0 100% 0 0)'}, {clipPath: 'inset(0)'}],
+            {duration: 460, easing: 'cubic-bezier(.22,1,.36,1)'});
+    }
+    svg.dataset.period = period;
 }
 
 
@@ -154,17 +171,17 @@ function renderSpark(svg, values, color) {
 // Savings-over-time area chart
 // ---------------------------------------------------------------------------
 
-/**
- * Hand-rolled area chart for the savings time-series. Points are bytes-saved
- * per UTC day; an animated path stroke keeps the chart feeling alive even
- * when the data is static.
- */
+// Render in CSS pixels so chart labels keep their size when the panel narrows.
+let savingsObserver;
+let savingsDays = [];
 function renderSavingsChart(svg, daily) {
     while (svg.firstChild) svg.removeChild(svg.firstChild);
     if (!daily || daily.length === 0) return;
 
-    const W = 800, H = 280;
-    const padL = 56, padR = 16, padT = 16, padB = 32;
+    const W = svg.clientWidth, H = svg.clientHeight;
+    if (!W || !H) return;
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    const padL = 65, padR = 24, padT = 16, padB = 32;
     const innerW = W - padL - padR;
     const innerH = H - padT - padB;
 
@@ -183,7 +200,8 @@ function renderSavingsChart(svg, daily) {
     const yFor = v => padT + innerH - (v / niceMax) * innerH;
 
     // Gridlines + Y labels
-    const ticks = 4;
+    const empty = !daily.some(d => d.encodes || d.bytesSaved);
+    const ticks = empty ? 2 : 4;
     for (let t = 0; t <= ticks; t++) {
         const y = padT + (t / ticks) * innerH;
         const value = niceMax * (1 - t / ticks);
@@ -192,18 +210,24 @@ function renderSavingsChart(svg, daily) {
             stroke: cssVar('--border-color', '#2a2a2e'), 'stroke-width': 1,
             'stroke-dasharray': t === ticks ? '' : '2,3',
         }));
+        if (empty && t < ticks) continue;
         svg.appendChild(el('text', {
             x: padL - 8, y: y + 4,
             'text-anchor': 'end',
             fill: cssVar('--text-muted', '#5c5c66'),
-            'font-size': 10, 'font-family': 'system-ui',
+            'font-size': 12, 'font-family': 'system-ui',
         })).textContent = fmtBytes(value);
     }
 
-    // X labels — first, last, and ~3 in between
-    const xLabelIndices = daily.length <= 1
-        ? [0]
-        : [0, Math.floor(daily.length * 0.25), Math.floor(daily.length * 0.5), Math.floor(daily.length * 0.75), daily.length - 1];
+    if (empty) {
+        svg.appendChild(el('text', {
+            x: W / 2, y: H / 2, 'text-anchor': 'middle', fill: 'currentColor', 'font-size': 14,
+        })).textContent = 'No encodes in this period';
+    }
+
+    const labels = Math.min(daily.length, innerW < 300 ? 3 : 5);
+    const xLabelIndices = Array.from({length: labels}, (_, i) =>
+        Math.round(i * (daily.length - 1) / Math.max(1, labels - 1)));
     for (const i of xLabelIndices) {
         const date = new Date(daily[i].day);
         const label = date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
@@ -211,7 +235,7 @@ function renderSavingsChart(svg, daily) {
             x: xFor(i), y: H - padB + 18,
             'text-anchor': 'middle',
             fill: cssVar('--text-muted', '#5c5c66'),
-            'font-size': 10, 'font-family': 'system-ui',
+            'font-size': 12, 'font-family': 'system-ui',
         })).textContent = label;
     }
 
@@ -225,8 +249,7 @@ function renderSavingsChart(svg, daily) {
     defs.appendChild(grad);
     svg.appendChild(defs);
 
-    // Area + line built from a smoothed catmull-rom-ish path. With single-day
-    // datasets we degenerate to a flat line at the value.
+    // Draw the recorded daily totals, retaining peaks even over long ranges.
     if (daily.length === 1) {
         const y = yFor(values[0]);
         svg.appendChild(el('rect', { x: padL, y: y, width: innerW, height: padT + innerH - y, fill: `url(#${gid})` }));
@@ -237,7 +260,7 @@ function renderSavingsChart(svg, daily) {
         const areaPath = `${linePath} L${xFor(daily.length - 1)},${padT + innerH} L${padL},${padT + innerH} Z`;
 
         svg.appendChild(el('path', { d: areaPath, fill: `url(#${gid})` }));
-        svg.appendChild(el('path', { d: linePath, fill: 'none', stroke: primary, 'stroke-width': 2 }));
+        svg.appendChild(el('path', { d: linePath, fill: 'none', stroke: primary, 'stroke-width': 2, 'stroke-linejoin': 'round' }));
 
         // Highlight the most recent day
         const last = linePts[linePts.length - 1];
@@ -245,26 +268,50 @@ function renderSavingsChart(svg, daily) {
         svg.appendChild(el('circle', { cx: last[0], cy: last[1], r: 7, fill: primary, 'fill-opacity': '0.25' }));
     }
 
-    // Hover layer — invisible rectangles over each day publish a tooltip.
     const tooltip = ensureTooltip();
+    tooltip.style.display = 'none';
+    if (empty) return;
+
+    // Keep the selected point legible under a pointer or finger.
+    const marker = el('g', { class: 'savings-marker', 'pointer-events': 'none', visibility: 'hidden' });
+    const guide = el('line', { y1: padT, y2: padT + innerH, stroke: primary, 'stroke-opacity': .6, 'stroke-dasharray': '3 3' });
+    const point = el('circle', { r: 4, fill: primary, stroke: '#f4efff', 'stroke-width': 1.5 });
+    marker.append(guide, point);
+    svg.appendChild(marker);
+
+    // Hover layer — invisible rectangles over each day publish a tooltip.
     daily.forEach((d, i) => {
-        const w = innerW / daily.length;
+        const w = innerW / Math.max(1, daily.length - 1);
         const x = xFor(i) - w / 2;
         const hit = el('rect', {
             x, y: padT, width: w, height: innerH, fill: 'transparent',
         });
-        hit.addEventListener('mouseenter', e => {
+        hit.addEventListener('pointerenter', () => {
+            marker.setAttribute('transform', `translate(${xFor(i)},0)`);
+            point.setAttribute('cy', yFor(values[i]));
+            marker.setAttribute('visibility', 'visible');
             const date = new Date(d.day).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
             tooltip.innerHTML = `<strong>${date}</strong><br>` +
                 `Saved: <span style="color: ${primary}">${fmtBytes(d.bytesSaved)}</span><br>` +
                 `Files: ${d.encodes}<br>` +
-                `Encode time: ${fmtHoursMinutes(d.encodeSeconds)}`;
+                `Encode time: ${fmtEncodeTime(d.encodeSeconds)}`;
             tooltip.style.display = 'block';
             const rect = svg.getBoundingClientRect();
-            tooltip.style.left = `${rect.left + window.scrollX + (xFor(i) / W) * rect.width}px`;
-            tooltip.style.top  = `${rect.top  + window.scrollY + (yFor(d.bytesSaved || 0) / H) * rect.height - 60}px`;
+            const px = rect.left + xFor(i);
+            const roomRight = px + tooltip.offsetWidth + 22 <= window.innerWidth;
+            const left = roomRight ? px + 12 : px - tooltip.offsetWidth - 12;
+            const top = rect.top + yFor(values[i]) - tooltip.offsetHeight / 2;
+            const ceiling = document.querySelector('.app-bar')?.offsetHeight ?? 0;
+            const floor = window.innerHeight - tooltip.offsetHeight - 10;
+            tooltip.style.left = `${Math.max(10, left) + window.scrollX}px`;
+            tooltip.style.top = `${Math.max(ceiling, Math.min(top, floor)) + window.scrollY}px`;
         });
-        hit.addEventListener('mouseleave', () => { tooltip.style.display = 'none'; });
+        hit.addEventListener('pointerleave', e => {
+            if (e.pointerType !== 'touch') {
+                marker.setAttribute('visibility', 'hidden');
+                tooltip.style.display = 'none';
+            }
+        });
         svg.appendChild(hit);
     });
 }
@@ -304,15 +351,16 @@ function renderDeviceUtil(container, devices) {
         row.innerHTML = `
             <div class="device-row-head">
                 <span class="device-name"><span class="dot" style="background: ${color}"></span>${escapeHtml(d.deviceId.toUpperCase())}</span>
-                <span class="device-stats">
-                    ${d.encodes} files &middot;
-                    ${fmtHoursMinutes(d.encodeSeconds)} &middot;
-                    ${fmtBytes(d.bytesSaved)} saved &middot;
-                    ${fmtRealtime(d.contentSeconds, d.encodeSeconds)} realtime
-                </span>
+                <span class="device-share" title="Share of total encode time">${Math.round(pct)}%</span>
             </div>
             <div class="device-bar">
                 <div class="device-bar-fill" style="width: ${pct.toFixed(1)}%; background: linear-gradient(90deg, ${color}, ${color}aa)"></div>
+            </div>
+            <div class="device-stats">
+                ${fileCount(d.encodes)} &middot;
+                ${fmtEncodeTime(d.encodeSeconds)} &middot;
+                ${fmtBytes(d.bytesSaved)} saved &middot;
+                ${fmtRealtime(d.contentSeconds, d.encodeSeconds)} realtime
             </div>`;
         container.appendChild(row);
     }
@@ -343,6 +391,16 @@ function renderCodecDonut(svg, legend, codecs) {
         const next = angle + sliceFrac * Math.PI * 2;
         const color = CODEC_COLORS[c.codec.toLowerCase()] || CODEC_COLORS.unknown;
 
+        // A full SVG arc starts and ends at the same point, which draws
+        // nothing. Use a stroked circle for the single-codec case.
+        if (sliceFrac === 1) {
+            svg.appendChild(el('circle', {
+                cx, cy, r: (r + innerR) / 2, fill: 'none',
+                stroke: color, 'stroke-width': r - innerR, 'stroke-opacity': .92,
+            }));
+            break;
+        }
+
         const x0 = cx + Math.cos(angle) * r;
         const y0 = cy + Math.sin(angle) * r;
         const x1 = cx + Math.cos(next)  * r;
@@ -368,13 +426,13 @@ function renderCodecDonut(svg, legend, codecs) {
         x: cx, y: cy - 4,
         'text-anchor': 'middle',
         fill: cssVar('--text-primary', '#e4e4e7'),
-        'font-size': 24, 'font-weight': 600, 'font-family': 'system-ui',
-    })).textContent = total;
+        'font-size': Math.min(24, 150 / total.toLocaleString().length), 'font-weight': 600, 'font-family': 'system-ui',
+    })).textContent = total.toLocaleString();
     svg.appendChild(el('text', {
         x: cx, y: cy + 16,
         'text-anchor': 'middle',
         fill: cssVar('--text-muted', '#5c5c66'),
-        'font-size': 11, 'font-family': 'system-ui',
+        'font-size': 15, 'font-family': 'system-ui',
     })).textContent = total === 1 ? 'encode' : 'encodes';
 
     // Legend
@@ -387,7 +445,7 @@ function renderCodecDonut(svg, legend, codecs) {
             <span class="dot" style="background: ${color}"></span>
             <strong>${escapeHtml(c.codec.toUpperCase())}</strong>
             <span class="codec-legend-pct">${pct.toFixed(0)}%</span>
-            <span class="codec-legend-sub">${c.encodes} files &middot; ${fmtBytes(c.bytesSaved)}</span>`;
+            <span class="codec-legend-sub">${fileCount(c.encodes)} &middot; ${fmtBytes(c.bytesSaved)}</span>`;
         legend.appendChild(item);
     }
 }
@@ -412,7 +470,7 @@ function renderNodeThroughput(container, nodes) {
         row.innerHTML = `
             <div class="node-row-head">
                 <span class="node-name">${escapeHtml(n.hostname || n.nodeId || 'unknown')}</span>
-                <span class="node-stats">${n.encodes} files &middot; ${fmtBytes(n.bytesSaved)} &middot; ${fmtHoursMinutes(n.encodeSeconds)}</span>
+                <span class="node-stats">${fileCount(n.encodes)} &middot; ${fmtBytes(n.bytesSaved)} &middot; ${fmtEncodeTime(n.encodeSeconds)}</span>
             </div>
             <div class="node-bar">
                 <div class="node-bar-fill" style="width: ${pct.toFixed(1)}%"></div>
@@ -504,7 +562,9 @@ function renderHero(summary, daily) {
     document.getElementById('heroBytesSavedSub').textContent =
         `from ${fmtBytes(summary.totalOriginalBytes)} processed`;
 
-    document.getElementById('heroFiles').textContent = summary.totalEncodes.toLocaleString();
+    const files = document.getElementById('heroFiles');
+    files.textContent = summary.totalEncodes.toLocaleString();
+    files.style.setProperty('--digits', files.textContent.length);
     const skipped = summary.noSavingsEncodes || 0;
     const videoCount = summary.videoEncodes || 0;
     const musicCount = summary.musicEncodes || 0;
@@ -513,22 +573,24 @@ function renderHero(summary, daily) {
         filesSub = `${videoCount.toLocaleString()} video · ${musicCount.toLocaleString()} music`;
     } else {
         filesSub = skipped > 0
-            ? `${skipped} no-savings, ${summary.fourKEncodes} were 4K`
-            : `${summary.fourKEncodes} were 4K`;
+            ? `${skipped} with no savings · ${summary.fourKEncodes} in 4K`
+            : `${summary.fourKEncodes} in 4K`;
     }
     document.getElementById('heroFilesSub').textContent = filesSub;
 
-    document.getElementById('heroHours').textContent = fmtHoursMinutes(summary.totalEncodeSeconds);
+    const time = document.getElementById('heroHours');
+    time.textContent = fmtEncodeTime(summary.totalEncodeSeconds);
+    time.style.setProperty('--digits', time.textContent.length);
     document.getElementById('heroHoursSub').textContent =
         `${fmtRealtime(summary.totalContentSeconds, summary.totalEncodeSeconds)} realtime average`;
 
     document.getElementById('heroRatio').textContent = `${ratio}%`;
     document.getElementById('heroRatioSub').textContent =
-        summary.totalEncodes > 0 ? `over ${summary.totalEncodes.toLocaleString()} encodes` : ' ';
+        summary.totalEncodes > 0 ? `over ${fileCount(summary.totalEncodes)}` : ' ';
 
     // Sparklines from the daily data — subtle reinforcement of the hero number.
     renderSpark(document.getElementById('sparkBytesSaved'), daily.map(d => d.bytesSaved), cssVar('--primary', '#8b5cf6'));
-    renderSpark(document.getElementById('sparkFiles'),      daily.map(d => d.encodes),    cssVar('--info-color', '#8b5cf6'));
+    renderSpark(document.getElementById('sparkFiles'),      daily.map(d => d.encodes),    '#38bdf8');
     renderSpark(document.getElementById('sparkHours'),      daily.map(d => d.encodeSeconds / 3600), cssVar('--warning', '#f59e0b'));
 
     const ratioByDay = daily.map(d => d.originalBytes > 0 ? (d.bytesSaved / d.originalBytes) * 100 : 0);
@@ -567,6 +629,9 @@ function kindQS() {
 
 async function refresh() {
     const days = currentRange;
+    const chart = document.getElementById('savingsChart');
+    if (!chart) return;
+    document.getElementById('dashboardPeriod').textContent = `${days}-day trends`;
     document.getElementById('savingsChartCaption').textContent = `last ${days} days`;
     try {
         const [summary, daily, devices, codecs, nodes, recent, top] = await Promise.all([
@@ -579,15 +644,18 @@ async function refresh() {
             fetchJson(`/api/dashboard/top-savings?limit=10&days=${days}${kindQS()}`),
         ]);
 
+        if (!chart.isConnected) return;
+        chart.closest('.dashboard-page').classList.toggle('no-activity', !daily.some(d => d.encodes || d.bytesSaved));
         renderHero(summary, daily);
-        renderSavingsChart(document.getElementById('savingsChart'), daily);
+        savingsDays = daily;
+        renderSavingsChart(chart, daily);
         renderDeviceUtil(document.getElementById('deviceUtilContainer'), devices);
         renderCodecDonut(document.getElementById('codecDonut'), document.getElementById('codecLegend'), codecs);
         renderNodeThroughput(document.getElementById('nodeThroughputContainer'), nodes);
         renderRecentTable(recent);
         renderTopSavingsTable(top);
         document.getElementById('recentCount').textContent =
-            `${recent.length} most recent`;
+            fileCount(recent.length);
     } catch (err) {
         console.error('Dashboard refresh failed', err);
     }
@@ -646,6 +714,13 @@ function syncKindButtons() {
     });
 }
 
+function dismissTooltip(event) {
+    if (event.target.closest?.('#savingsChart')) return;
+    const tip = document.getElementById('dashTooltip');
+    if (tip) tip.style.display = 'none';
+    document.querySelector('#savingsChart .savings-marker')?.setAttribute('visibility', 'hidden');
+}
+
 registerPage('dashboard', {
     mount: () => {
         // The dashboard root receives the delegated range-click listener.
@@ -655,13 +730,22 @@ registerPage('dashboard', {
         root?.addEventListener('click', onRangeClick);
         root?.addEventListener('click', onKindClick);
 
+        const chart = root.querySelector('#savingsChart');
+        savingsObserver = new ResizeObserver(() => renderSavingsChart(chart, savingsDays));
+        savingsObserver.observe(chart);
+        document.addEventListener('pointerdown', dismissTooltip);
         syncKindButtons();
+        root.querySelectorAll('.range-btn').forEach(button =>
+            button.classList.toggle('active', Number(button.dataset.range) === currentRange));
         window.addEventListener('snacks:encode-history-changed', onHistoryChanged);
 
         refresh();
     },
     unmount: () => {
         window.removeEventListener('snacks:encode-history-changed', onHistoryChanged);
+        document.removeEventListener('pointerdown', dismissTooltip);
+        savingsObserver?.disconnect();
+        savingsDays = [];
         if (refreshTimer) {
             clearTimeout(refreshTimer);
             refreshTimer = null;

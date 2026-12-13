@@ -324,6 +324,99 @@ public sealed class MusicClassificationTests
     }
 
     [Fact]
+    public void Separate_artist_tags_supply_identities_while_the_printed_credit_stays_on_the_track()
+    {
+        var tags = MusicTrackTags.FromProbe(Probe($$"""
+            { "streams":[{"codec_type":"audio","tags":{
+              "ARTIST":"North & South with Special Guest", "ARTISTS":"North & South;Special Guest",
+              "ALBUMARTIST":"North & South featuring Special Guest","ALBUMARTISTS":"North & South;Special Guest",
+              "MUSICBRAINZ_ARTISTID":"{{ArtistMbid}};{{AlbumArtistMbid}}", "ALBUM":"Record"
+            } } ] }
+            """));
+        var album = Classify("/music/North & South/Record",
+            new MusicTrackInput("/music/North & South/Record/song.flac", tags)).Albums.Single();
+        album.AlbumArtist.Name.Should().Be("North & South");
+        var song = album.Tracks.Single();
+        song.ArtistName.Should().Be("North & South with Special Guest");
+        song.Artists.Select(a => (a.Name, a.MusicBrainzId)).Should().Equal(("North & South", ArtistMbid), ("Special Guest", AlbumArtistMbid));
+    }
+
+    [Theory]
+    [InlineData("Lead Artist & Guest")]
+    [InlineData("Lead Artist and Guest")]
+    [InlineData("Lead Artist, Guest")]
+    [InlineData("Lead Artist/Guest")]
+    [InlineData("Lead Artist + Guest")]
+    [InlineData("Lead Artist x Guest")]
+    [InlineData("Lead Artist vs. Guest")]
+    [InlineData("Lead Artist with Guest")]
+    [InlineData("Lead Artist (with Guest)")]
+    [InlineData("Lead Artist ft Guest")]
+    [InlineData("Lead Artist [featuring Guest]")]
+    public void Collaborations_keep_the_album_together_and_credit_both_performers(string display)
+    {
+        var album = Classify("/music/Folder/Record",
+            Track("/music/Folder/Record/01.mp3", "Solo", "Lead Artist", "Record", track: 1),
+            Track("/music/Folder/Record/02.mp3", "Duet", display, "Record", track: 2)).Albums.Single();
+        album.AlbumArtist.Name.Should().Be("Lead Artist");
+        album.IsCompilation.Should().BeFalse();
+        album.Tracks[1].ArtistName.Should().Be(display);
+        album.Tracks[1].Artists.Select(a => a.Name).Should().Equal("Lead Artist", "Guest");
+    }
+
+    [Fact]
+    public void An_album_of_duets_can_share_a_lead_even_without_a_solo_track()
+    {
+        var album = Classify("/music/Record",
+            Track("/music/Record/01.mp3", "One", "Lead Artist & First Guest", "Record", track: 1),
+            Track("/music/Record/02.mp3", "Two", "Lead Artist, Second Guest", "Record", track: 2)).Albums.Single();
+        album.AlbumArtist.Name.Should().Be("Lead Artist");
+        album.Tracks[0].Artists.Select(a => a.Name).Should().Equal("Lead Artist", "First Guest");
+        album.Tracks[1].Artists.Select(a => a.Name).Should().Equal("Lead Artist", "Second Guest");
+    }
+
+    [Fact]
+    public void A_guest_listed_first_on_one_song_does_not_turn_the_record_into_a_compilation()
+    {
+        var album = Classify("/music/Misc/Record",
+            Track("/music/Misc/Record/01.mp3", "Solo", "Lead Artist", "Record", track: 1),
+            Track("/music/Misc/Record/02.mp3", "Duet", "Guest, Lead Artist", "Record", track: 2)).Albums.Single();
+        album.AlbumArtist.Name.Should().Be("Lead Artist");
+        album.Tracks[1].Artists.Select(a => a.Name).Should().Equal("Guest", "Lead Artist");
+    }
+
+    [Theory]
+    [InlineData("North & South")]
+    [InlineData("East, West & North")]
+    [InlineData("ABC/XYZ")]
+    [InlineData("Bright + Early")]
+    [InlineData("Bright and Early")]
+    [InlineData("Running With Scissors")]
+    public void A_group_name_is_not_a_list_of_solo_artists(string name)
+    {
+        var album = Classify("/music/Group/Record",
+            Track("/music/Group/Record/01.mp3", "One", name, "Record", name, 1),
+            Track("/music/Group/Record/02.mp3", "Two", name + " & Guest", "Record", name, 2)).Albums.Single();
+        album.AlbumArtist.Name.Should().Be(name);
+        album.Tracks[0].Artists.Single().Name.Should().Be(name);
+        album.Tracks[1].Artists.Select(a => a.Name).Should().Equal(name, "Guest");
+    }
+
+    [Fact]
+    public void Multiple_ids_disambiguate_a_joined_album_and_track_credit()
+    {
+        var tags = new MusicTrackTags
+        {
+            Album = "Record", AlbumArtists = ["Lead & Guest"], Artists = ["Lead & Guest"],
+            MusicBrainzAlbumArtistIds = [ArtistMbid, AlbumArtistMbid], MusicBrainzArtistIds = [ArtistMbid, AlbumArtistMbid],
+        };
+        var album = Classify("/music/Record", new MusicTrackInput("/music/Record/one.flac", tags)).Albums.Single();
+        album.AlbumArtist.Name.Should().Be("Lead");
+        album.AlbumArtist.MusicBrainzId.Should().Be(ArtistMbid);
+        album.Tracks.Single().Artists.Select(a => (a.Name, a.MusicBrainzId)).Should().Equal(("Lead", ArtistMbid), ("Guest", AlbumArtistMbid));
+    }
+
+    [Fact]
     public void Missing_tags_fall_back_to_artist_and_album_folders_and_file_names()
     {
         var result = Classify("/music/Artist Name/2015 - Album Name [FLAC]",

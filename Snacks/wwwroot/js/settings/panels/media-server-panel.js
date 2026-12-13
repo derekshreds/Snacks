@@ -245,11 +245,11 @@ function renderStatus(status) {
 }
 
 function describeState(status) {
-    if (status.nodeRole)            return 'This Snacks instance is a cluster worker node. The media server only runs on the master or a standalone install.';
-    if (status.state === 'on')      return 'Players can connect. Libraries, accounts and playback pages appear in the Media Server menu as they become available.';
+    if (status.nodeRole)            return 'This snacks instance is a cluster worker node. The media server only runs on the master or a standalone install.';
+    if (status.state === 'on')      return 'Players can connect. Manage libraries and accounts under Media server.';
     if (status.state === 'starting') return 'Preparing storage and the media database…';
     if (status.state === 'error')   return 'The media server could not start. Fix the problem below and save again.';
-    return 'Off. Snacks runs as a transcoder only.';
+    return 'Off. snacks runs as a transcoder only.';
 }
 
 function renderStorageLine(id, entry) {
@@ -304,6 +304,8 @@ function setFieldError(el, message) {
         feedback?.remove();
         return;
     }
+    const section = el.closest('details');
+    if (section) section.open = true;
     el.classList.add('is-invalid');
     el.setAttribute('aria-invalid', 'true');
     if (!feedback) {

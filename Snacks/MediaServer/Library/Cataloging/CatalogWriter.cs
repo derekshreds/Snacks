@@ -297,7 +297,22 @@ public sealed class CatalogWriter
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(artist);
         var found = await FindRootAsync(session, artist.Key, cancellationToken);
-        if (found != null) return found;
+        if (found != null)
+        {
+            // A joined credit may already have been filed under its first performer's MusicBrainz
+            // id. Correct only that exact credit, keeping the artist's id, artwork and manual edits.
+            if (artist.JoinedCredit != null && found.Title == artist.JoinedCredit && found.MusicBrainzId == artist.MusicBrainzId
+                && !found.MatchLocked && found.MatchState != MatchState.Manual)
+            {
+                (found.Title, found.SortTitle) = CleanTitle(artist.Name);
+                found.NormalizedTitle = TitleNormalizer.Normalize(found.Title);
+                found.UpdatedAt = session.Now;
+                if (found.PosterKey == null) found.NextMatchAttemptAt = session.Now;
+                session.ChangedItems.Add(found.Id);
+                await session.Db.SaveChangesAsync(cancellationToken);
+            }
+            return found;
+        }
 
         if (artist.Key != artist.NameKey)
         {

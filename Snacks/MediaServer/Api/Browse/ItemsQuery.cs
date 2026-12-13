@@ -275,7 +275,21 @@ public static class ItemsQuery
         var states = db.UserItemStates.AsNoTracking().Where(s => s.PlayerUserId == userId);
         var query  = PlayerPolicy.Items(db, principal).Where(item => types.Contains(item.Type));
         // A title of a deleted library leaves browse, the index and facets — but My List keeps it (greyed).
-        if (filter.InMyList != true) query = query.Where(PlayerPolicy.InSomeLibrary(db));
+        if (filter.InMyList != true)
+        {
+            query = query.Where(PlayerPolicy.InSomeLibrary(db));
+            // The Artists grid, shelves, A–Z index and facets all describe album artists.
+            // A credit alone still gives a performer a searchable page and an Appears on section.
+            if (types.Contains(CatalogItemType.Artist))
+            {
+                var albums = PlayerPolicy.Items(db, principal).Where(a => a.Type == CatalogItemType.Album)
+                    .Where(PlayerPolicy.InSomeLibrary(db));
+                if (filter.LibraryId is { } musicLibrary)
+                    albums = albums.Where(a => db.CatalogItemLibraries.Any(m => m.CatalogItemId == a.Id && m.LibraryId == musicLibrary));
+                var owners = albums.Where(a => a.ParentId != null).Select(a => a.ParentId!.Value);
+                query = query.Where(item => item.Type != CatalogItemType.Artist || owners.Contains(item.Id));
+            }
+        }
 
         if (filter.LibraryId is { } libraryId)
         {

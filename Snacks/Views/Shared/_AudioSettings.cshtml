@@ -13,7 +13,7 @@
                     <div class="chip-list"></div>
                     <input type="text" class="chip-new" placeholder="Type a language (e.g. en, eng, English)">
                 </div>
-                <div class="form-text">Empty list keeps all audio tracks. Codes are stored as 2-letter ISO (e.g. <code>en</code>). Drag chips to reorder &mdash; the top language plays first. Add <code>und</code> (Undetermined) to also keep tracks with a missing or unknown language tag.</div>
+                <div class="form-text">Leave empty to keep all tracks. Drag language codes to set playback order. Include <code>und</code> for untagged or unknown tracks.</div>
             </div>
 
             <div class="form-check mb-3">
@@ -25,7 +25,7 @@
             <div class="form-check mb-3">
                 <input class="form-check-input" type="checkbox" id="@(formPrefix)AutoSetDefaultTrack" name="AutoSetDefaultTrack">
                 <label class="form-check-label" for="@(formPrefix)AutoSetDefaultTrack">Auto-set first kept audio/subtitle as default track</label>
-                <div class="form-text ms-4">After reordering, flags the top-priority audio and subtitle output as the default track so players auto-select it on playback.</div>
+                <div class="form-text ms-4">Players select the first audio and subtitle tracks automatically.</div>
             </div>
 
             <div class="mb-3">
@@ -52,19 +52,10 @@
                 <div class="form-text">Pass every kept source track through with <code>-c:a copy</code> alongside any added outputs below.</div>
             </div>
 
-            <div class="mb-2">
-                <label class="form-label mb-1"><i class="fas fa-plus-circle me-1"></i> Output formats to add</label>
-                <div class="form-text mb-2">For each kept language, the planner emits one stream per row, picking the best matching source track and downmixing higher channel layouts when needed. Rows that already exist in the source as-is are deduped to a copy automatically.</div>
-                <div id="@(formPrefix)AudioOutputs" class="audio-outputs"></div>
-                <button type="button" class="btn btn-sm btn-outline-primary mt-2" id="@(formPrefix)AudioOutputsAdd">
-                    <i class="fas fa-plus"></i> Add output
-                </button>
-            </div>
-
             <div class="form-check mt-3 mb-3">
                 <input class="form-check-input" type="checkbox" id="@(formPrefix)ReencodeMatchingAudioAboveBitrate" name="ReencodeMatchingAudioAboveBitrate">
                 <label class="form-check-label" for="@(formPrefix)ReencodeMatchingAudioAboveBitrate"><i class="fas fa-compress-alt me-1"></i> Re-encode above the output bitrate</label>
-                <div class="form-text">A source track that already matches a row (same codec and layout) is copied at any bitrate. With this on, one whose known bitrate is more than 5% above the row's is re-encoded to it instead. Tracks of unknown bitrate (most MKVs) are still copied.</div>
+                <div class="form-text">Matching tracks normally copy as-is. Enable to re-encode tracks more than 5% above the target. Unknown bitrates still copy.</div>
             </div>
 
             <div class="mb-2">
@@ -85,6 +76,16 @@
                 </div>
                 <div class="form-text">Leave all unchecked to copy any matching AAC track. Check LC to re-encode matching HE-AAC tracks instead of copying them.</div>
             </div>
+        </div>
+    </div>
+    <div class="col-12">
+        <div class="encoder-panel rounded">
+            <h6 class="fw-bold mb-3"><i class="fas fa-plus-circle me-2 text-success"></i>Output formats to add</h6>
+            <div class="form-text mb-2">For each language, snacks picks the best track for each row, downmixes when needed and copies exact matches.</div>
+            <div id="@(formPrefix)AudioOutputs" class="audio-outputs"></div>
+            <button type="button" class="btn btn-sm btn-outline-primary mt-2" id="@(formPrefix)AudioOutputsAdd">
+                <i class="fas fa-plus"></i> Add output
+            </button>
         </div>
     </div>
 </div>

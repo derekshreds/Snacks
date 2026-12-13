@@ -1,15 +1,8 @@
 namespace Snacks.Models;
 
 /// <summary>
-///     Tracks a completed job on a worker node that hasn't been acknowledged by the master yet.
-///     Persisted to disk (pending-completions.json) so it survives node restarts.
-///
-///     When a node finishes encoding, it retries the completion POST up to 10 times.
-///     If all retries fail (e.g., master is down), the completion is persisted here
-///     and retried on every subsequent heartbeat until the master acknowledges receipt.
-///
-///     This ensures that completed output files are never lost due to transient
-///     network failures or master downtime.
+///     A finished encode the worker holds for the master. Persisted until the master
+///     deletes the result or confirms that it no longer owns the job.
 /// </summary>
 public sealed class PendingCompletion
 {
@@ -33,6 +26,10 @@ public sealed class PendingCompletion
     ///     Used for diagnostics and potential TTL-based cleanup.
     /// </summary>
     public DateTime Timestamp { get; set; } = DateTime.UtcNow;
+
+    /// <summary>The master accepted the notification. The download may still be in progress.
+    /// Older records default to false and keep retrying the notification.</summary>
+    public bool Acknowledged { get; set; }
 
     /// <summary>
     ///     Whether the encode used <c>-c:v copy</c> (mux pass or HEVC-at-target copy).

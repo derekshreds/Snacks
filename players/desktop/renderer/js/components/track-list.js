@@ -10,7 +10,7 @@
 //
 // Rows are buttons in one focus column (Enter plays from that track; on the current track it
 // toggles play/pause). Entering the column lands on the playing track when it is in the list. The
-// "more" button is pointer-only; keyboard and remote open the same menu with the context-menu key or
+// row actions are pointer-only; keyboard and remote open the same menu with the context-menu key or
 // a long press of OK. Only engine track/status changes re-render (the equalizer marks the current
 // track), never time updates.
 //
@@ -24,7 +24,7 @@ import { formatClock, joinMeta } from '../core/format.js';
 import { pickArtwork } from '../core/images.js';
 import { currentElement } from '../core/focus.js';
 import { platterFor } from '../core/platter.js';
-import { music, playTracks } from '../music/player.js';
+import { music, playTracks, queueItem } from '../music/player.js';
 import { openTrackMenu } from '../music/menus.js';
 import { artwork } from './artwork.js';
 import { icon } from './icons.js';
@@ -119,8 +119,14 @@ class SnacksTrackList extends Component {
         ${variant === 'top' ? html`<span class="track-album">${track.parent?.title ?? ''}</span>` : nothing}
         <span class="track-duration">${duration}</span>
       </button>
-      <button class="btn btn-ghost btn-icon track-more" tabindex="-1" data-focus-skip aria-label="More options for ${track.title}"
-          @click=${(event) => this.#menu(track, index, event.currentTarget)}>${icon('more')}</button>
+      <div class="track-more">
+        <button class="btn btn-ghost btn-icon" tabindex="-1" data-focus-skip title="Play next" aria-label="Play next: ${track.title}"
+            ?disabled=${track.available === false} @click=${() => queueItem(track, { next: true })}>${icon('next')}</button>
+        <button class="btn btn-ghost btn-icon" tabindex="-1" data-focus-skip title="Add to queue" aria-label="Add to queue: ${track.title}"
+            ?disabled=${track.available === false} @click=${() => queueItem(track)}>${icon('plus')}</button>
+        <button class="btn btn-ghost btn-icon" tabindex="-1" data-focus-skip aria-haspopup="menu" aria-label="More options for ${track.title}"
+            @click=${(event) => this.#menu(track, index, event.currentTarget)}>${icon('more')}</button>
+      </div>
     </div>`;
   }
 

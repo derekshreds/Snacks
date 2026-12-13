@@ -48,18 +48,24 @@ function render() {
     destinations.forEach((d, idx) => {
         const row = document.createElement('div');
         row.className = 'notification-dest-row';
-        const isWebhook = (d.type || 'webhook') === 'webhook';
-        const secretPlaceholder = d.hasSecret ? '(secret set — leave blank to keep)' : 'Secret (optional)';
+        const type = d.type || 'webhook';
+        const name = d.name?.trim();
+        const label = escapeHtml(name || type);
+        const secretPlaceholder = d.hasSecret ? 'Leave blank to keep secret' : 'Secret (optional)';
         row.innerHTML = `
-            <span class="badge bg-secondary">${escapeHtml(d.type || 'webhook')}</span>
-            <div class="form-check form-switch m-0">
-                <input class="form-check-input" type="checkbox" ${d.enabled !== false ? 'checked' : ''} data-idx="${idx}" data-toggle-dest>
+            <label class="dest-switch form-check form-switch m-0 p-0">
+                <input class="form-check-input m-0" type="checkbox" aria-label="Enable ${label}" ${d.enabled !== false ? 'checked' : ''} data-idx="${idx}" data-toggle-dest>
+            </label>
+            <strong class="dest-name text-truncate" title="${label}">${label}</strong>
+            <div class="dest-address">
+                ${name ? `<span class="badge bg-secondary">${escapeHtml(type)}</span>` : ''}
+                <span class="dest-url text-muted text-truncate" title="${escapeHtml(d.url)}">${escapeHtml(d.url)}</span>
             </div>
-            <strong class="small">${escapeHtml(d.name || '')}</strong>
-            <span class="dest-url text-muted" title="${escapeHtml(d.url)}">${escapeHtml(d.url)}</span>
-            ${isWebhook ? `<input class="form-control form-control-sm dest-secret" type="password" placeholder="${escapeHtml(secretPlaceholder)}" data-secret="${idx}" autocomplete="new-password">` : ''}
-            <button class="btn btn-sm btn-outline-primary" data-test-dest="${idx}" title="Send test"><i class="fas fa-vial"></i></button>
-            <button class="btn btn-sm btn-outline-danger"  data-remove-dest="${idx}" title="Remove"><i class="fas fa-trash"></i></button>`;
+            ${type === 'webhook' ? `<input class="form-control form-control-sm dest-secret" type="password" aria-label="Secret for ${label}" placeholder="${secretPlaceholder}" data-secret="${idx}" autocomplete="new-password">` : ''}
+            <div class="dest-actions">
+                <button type="button" class="btn btn-sm btn-outline-primary" data-test-dest="${idx}" title="Send test" aria-label="Send test to ${label}"><i class="fas fa-vial"></i></button>
+                <button type="button" class="btn btn-sm btn-outline-danger" data-remove-dest="${idx}" title="Remove" aria-label="Remove ${label}"><i class="fas fa-trash"></i></button>
+            </div>`;
         container.appendChild(row);
     });
 

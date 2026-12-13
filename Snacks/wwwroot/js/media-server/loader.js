@@ -15,7 +15,7 @@
  *    while it is off.
  */
 
-import { registerPageLoader } from '../core/navigation.js';
+import { registerPageLoader, updateCurrentLink } from '../core/navigation.js';
 
 
 // ---------------------------------------------------------------------------
@@ -53,7 +53,8 @@ export function initMediaServerLoader() {
     registerPageLoader((name) => (PAGE_MODULES[name] ? import(PAGE_MODULES[name]) : null));
 
     // Every way into the pane (a click, the pages' "open settings" links) shows the tab.
-    document.querySelector('[data-bs-target="#mediaServerTab"]')?.addEventListener('show.bs.tab', () => {
+    document.querySelector('[data-bs-target="#mediaServerTab"]')?.addEventListener('show.bs.tab', (event) => {
+        if (event.defaultPrevented) return;
         loadPanel().catch((err) => showPanelError(err));
     });
 }
@@ -68,7 +69,7 @@ export function refreshMediaServerPanel() {
 
 /**
  * Shows or hides the navbar's "Media Server" menu. A page rendered while the
- * media server was off has none: showing it inserts it after the "Health"
+ * media server was off has none: showing it inserts it after the Health
  * link (workers have neither: they never run the media server).
  *
  * @param {boolean} enabled
@@ -86,7 +87,8 @@ export async function setMediaServerNavVisible(enabled) {
             const fresh = doc.getElementById('mediaServerNav');
             if (!fresh) return;
             nav = document.importNode(fresh, true);
-            anchor.after(nav);
+            anchor.before(nav);
+            updateCurrentLink();
         }
     }
     if (nav) nav.hidden = !enabled;

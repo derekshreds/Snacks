@@ -244,10 +244,53 @@ public sealed class BrowsePolicyTests
     }
 
     [Fact]
+    public async Task Artist_browse_counts_album_owners_while_search_and_appears_on_keep_guest_credits()
+    {
+        await using var h = await BrowseHarness.StartAsync();
+        var album = h.Catalog.OfType(CatalogItemType.Album).First();
+        var track = h.Catalog.OfType(CatalogItemType.Track).First(t => t.ParentId == album.Id);
+        var owners = h.Catalog.OfType(CatalogItemType.Album).Select(a => a.ParentId!.Value).Distinct().ToArray();
+        var music = h.Catalog.MusicLibraryId;
+        int guest;
+        await using (var db = h.Db())
+        {
+            var singer = new CatalogItem { Type = CatalogItemType.Artist, Title = "Guest Singer", SortTitle = "guest singer", NormalizedTitle = "guest singer" };
+            db.CatalogItems.Add(singer);
+            await db.SaveChangesAsync();
+            guest = singer.Id;
+            db.TrackArtists.Add(new TrackArtist { TrackId = track.Id, ArtistId = guest });
+            await db.SaveChangesAsync();
+            // Credit-only artists have no album memberships of their own.
+            var allowed = TestPolicies.Principal(1, TestPolicies.KidsLibrary(music));
+            (await PlayerPolicy.Items(db, allowed).AnyAsync(i => i.Id == guest)).Should().BeTrue();
+            (await PlayerPolicy.Items(db, TestPolicies.Principal(1, TestPolicies.KidsLibrary(h.Catalog.KidsLibraryId)))
+                .AnyAsync(i => i.Id == guest)).Should().BeFalse();
+        }
+
+        var page = await h.JsonAsync(h.Adult, "items?type=artist&take=100");
+        Ids(page["items"]).Should().BeEquivalentTo(owners);
+        page["total"]!.GetValue<int>().Should().Be(owners.Length);
+        var index = await h.JsonAsync(h.Adult, "items/index?type=artist");
+        index["letters"]!.AsArray().Sum(l => l!["count"]!.GetValue<int>()).Should().Be(owners.Length);
+        var libraries = await h.JsonAsync(h.Adult, "libraries");
+        var library = libraries["items"]!.AsArray().Single(l => l!["id"]!.GetValue<int>() == music);
+        library!["itemCounts"]!["artist"]!.GetValue<int>().Should().Be(owners.Length);
+
+        var search = await h.JsonAsync(h.Adult, "search?q=Guest%20Singer&types=artist");
+        Ids(search["groups"]![0]!["items"]).Should().Contain(guest);
+        search["groups"]![0]!["items"]![0]!["available"]!.GetValue<bool>().Should().BeTrue("the guest's song can be queued from search");
+        var detail = await h.JsonAsync(h.Adult, $"items/{guest}");
+        Ids(detail["albums"]).Should().BeEmpty();
+        Ids(detail["appearsOn"]).Should().Equal(album.Id);
+        Ids(detail["topTracks"]).Should().Equal(track.Id);
+        (await h.GetAsync(h.Library, $"items/{guest}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
     public async Task Shows_seasons_albums_artists_and_guest_artists_follow_the_libraries_of_their_files()
     {
         // The season/album and show/artist walks of InSomeLibrary each need a test (turning either off must fail one), and a guest
-        // artist known only from a track credit must stay in browse and search.
+        // artist known only from a track credit must stay searchable.
         await using var h = await BrowseHarness.StartAsync();
         var show   = h.Catalog.OfType(CatalogItemType.Show).First(s => s.Id != h.Catalog.LongShowId).Id;
         var season = h.Catalog.OfType(CatalogItemType.Season).First(s => s.ParentId == show).Id;
@@ -275,6 +318,8 @@ public sealed class BrowsePolicyTests
             return await db.CatalogItems.Where(PlayerPolicy.InSomeLibrary(db)).Where(i => all.Contains(i.Id)).Select(i => i.Id).ToListAsync();
         }
         (await Kept()).Should().BeEquivalentTo(all, "an offline share keeps them: the show and season through their episodes, the album and artist through their tracks, the guest through its credit");
+        var artists = Ids((await h.JsonAsync(h.Adult, "items?type=artist"))["items"]);
+        artists.Should().Contain(artist).And.NotContain(guest, "an offline album still belongs to its album artist");
         var search = await h.JsonAsync(h.Adult, "search?q=" + Uri.EscapeDataString("Synthetic Guest") + "&types=artist&take=10");
         Ids(search["groups"]![0]!["items"]).Should().Contain(guest, "a guest artist whose tracks are in a library is found");
 

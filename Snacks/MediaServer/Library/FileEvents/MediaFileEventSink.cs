@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using Snacks.MediaServer.Library.Classification;
 using Snacks.Services;
 
 namespace Snacks.MediaServer.Library.FileEvents;
@@ -21,11 +22,20 @@ public enum MediaFileEventKind
 /// <param name="Path"> Old path (Replaced), source path (OutputProduced) or the deleted path. </param>
 /// <param name="OtherPath"> New path (Replaced) or output path (OutputProduced); <see langword="null"/> for Deleted. </param>
 /// <param name="ReceivedAt"> UTC time the sink accepted it. </param>
-public sealed record MediaFileEvent(MediaFileEventKind Kind, string Path, string? OtherPath, DateTime ReceivedAt);
+public sealed record MediaFileEvent(MediaFileEventKind Kind, string Path, string? OtherPath, DateTime ReceivedAt)
+{
+    /// <summary>For a post-encode rename, the pre-encode name in case the placed name was never indexed.</summary>
+    public string? OriginalPath { get; init; }
+
+    internal ReplacementVersions? Versions { get; init; }
+
+    // The consumer releases the paths after commit or failure, even if the transcoder finished long ago.
+    internal IDisposable? PendingWrite { get; init; }
+}
 
 /// <summary>
 ///     The media server's <see cref="IMediaFileEvents"/> (replaces the transcoder's no-op in
-///     <c>AddMediaLibrary</c>). It only enqueues into a bounded channel and returns: events are dropped
+///     <c>AddMediaLibrary</c>). It tracks active writes and enqueues completed changes. Events are dropped
 ///     (and counted) while the media server is off or when the queue is full, and nothing here can throw
 ///     into or block the transcoder. <see cref="MediaFileEventProcessor"/> applies them; the next scan's
 ///     fingerprint / base-name rules recover anything dropped.
@@ -37,6 +47,8 @@ public sealed class MediaFileEventSink : IMediaFileEvents
 
     private readonly MediaServerFeature _feature;
     private readonly TimeProvider _time;
+    private readonly MediaFileActivity _activity;
+    private readonly TranscoderServices? _transcoder;
     private readonly Channel<MediaFileEvent> _channel = Channel.CreateBounded<MediaFileEvent>(new BoundedChannelOptions(Capacity)
     {
         FullMode     = BoundedChannelFullMode.Wait,   // TryWrite fails fast when full; nobody ever waits
@@ -50,13 +62,22 @@ public sealed class MediaFileEventSink : IMediaFileEvents
     /// <summary> Creates the sink. </summary>
     /// <param name="feature"> The media server switch (events are dropped while off). </param>
     /// <param name="time"> Clock. </param>
-    public MediaFileEventSink(MediaServerFeature feature, TimeProvider time)
+    /// <param name="activity"> Paths shared with scans and background jobs. </param>
+    /// <param name="transcoder"> Lazy access to active local and remote work, when hosted with the transcoder. </param>
+    public MediaFileEventSink(MediaServerFeature feature, TimeProvider time, MediaFileActivity activity, TranscoderServices? transcoder = null)
     {
         ArgumentNullException.ThrowIfNull(feature);
         ArgumentNullException.ThrowIfNull(time);
-        _feature = feature;
-        _time    = time;
+        ArgumentNullException.ThrowIfNull(activity);
+        _feature    = feature;
+        _time       = time;
+        _activity   = activity;
+        _transcoder = transcoder;
     }
+
+    /// <summary>Active inputs stay readable while encoding. Background work yields until placement has settled.</summary>
+    internal bool IsBusy(string path)
+        => _activity.IsWriting(PathKeys.Create(path)) || _transcoder?.Transcoding?.IsEncoding(path) == true;
 
     /// <summary> The consumer side. </summary>
     public ChannelReader<MediaFileEvent> Reader => _channel.Reader;
@@ -78,7 +99,23 @@ public sealed class MediaFileEventSink : IMediaFileEvents
     public long DroppedFull => Interlocked.Read(ref _droppedFull);
 
     /// <inheritdoc/>
+    public IDisposable? BeginFileWrite(params string[] paths)
+    {
+        if (!_feature.IsEnabled) return null;
+        try { return _activity.BeginWrite(paths); }
+        catch (ArgumentException) { return null; }
+    }
+
+    /// <inheritdoc/>
     public void FileReplaced(string oldPath, string newPath) => Enqueue(MediaFileEventKind.Replaced, oldPath, newPath);
+
+    /// <inheritdoc/>
+    public void FileReplaced(string oldPath, string newPath, ReplacementVersions versions)
+        => Enqueue(MediaFileEventKind.Replaced, oldPath, newPath, versions: versions);
+
+    /// <inheritdoc/>
+    public void ReplacementRenamed(string originalPath, string placedPath, string renamedPath)
+        => Enqueue(MediaFileEventKind.Replaced, placedPath, renamedPath, originalPath);
 
     /// <inheritdoc/>
     public void OutputProduced(string sourcePath, string outputPath) => Enqueue(MediaFileEventKind.OutputProduced, sourcePath, outputPath);
@@ -86,7 +123,7 @@ public sealed class MediaFileEventSink : IMediaFileEvents
     /// <inheritdoc/>
     public void FileDeleted(string path) => Enqueue(MediaFileEventKind.Deleted, path, null);
 
-    private void Enqueue(MediaFileEventKind kind, string? path, string? otherPath)
+    private void Enqueue(MediaFileEventKind kind, string? path, string? otherPath, string? originalPath = null, ReplacementVersions? versions = null)
     {
         try
         {
@@ -96,11 +133,25 @@ public sealed class MediaFileEventSink : IMediaFileEvents
                 Interlocked.Increment(ref _droppedDisabled);
                 return;
             }
-            var item = new MediaFileEvent(kind, path, otherPath, _time.GetUtcNow().UtcDateTime);
+            var item = new MediaFileEvent(kind, path, otherPath, _time.GetUtcNow().UtcDateTime)
+            {
+                OriginalPath = originalPath,
+                Versions = versions,
+                PendingWrite = kind switch
+                {
+                    MediaFileEventKind.Replaced when originalPath != null => _activity.BeginWrite(originalPath, path, otherPath!),
+                    MediaFileEventKind.Replaced => _activity.BeginWrite(path, otherPath!),
+                    MediaFileEventKind.OutputProduced => _activity.BeginWrite(otherPath!),
+                    _ => _activity.BeginWrite(path),
+                },
+            };
             if (_channel.Writer.TryWrite(item))
                 Interlocked.Increment(ref _accepted);
             else
+            {
+                item.PendingWrite.Dispose();
                 Interlocked.Increment(ref _droppedFull);
+            }
             try { Observed?.Invoke(item); }
             catch { /* an observer must never fail the transcoder */ }
         }

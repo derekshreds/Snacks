@@ -44,11 +44,14 @@ public static class LibrariesQuery
         if (libraries.Count == 0) return new ItemsView<PlayerLibraryView>([]);
 
         var ids    = libraries.Select(l => l.Id).ToArray();
+        var albums = PlayerPolicy.Items(db, principal).Where(item => item.Type == CatalogItemType.Album);
         var counts = await (from member in db.CatalogItemLibraries.AsNoTracking()
                             where ids.Contains(member.LibraryId)
                             join item in PlayerPolicy.Items(db, principal) on member.CatalogItemId equals item.Id
                             where item.Type == CatalogItemType.Movie || item.Type == CatalogItemType.Show
-                                  || item.Type == CatalogItemType.Album || item.Type == CatalogItemType.Artist
+                                  || item.Type == CatalogItemType.Album
+                                  || (item.Type == CatalogItemType.Artist && albums.Any(a => a.ParentId == item.Id
+                                      && db.CatalogItemLibraries.Any(m => m.CatalogItemId == a.Id && m.LibraryId == member.LibraryId)))
                             group item by new { member.LibraryId, item.Type } into g
                             select new
                             {

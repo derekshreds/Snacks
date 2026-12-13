@@ -54,7 +54,7 @@ function autoUpdateHint(status) {
 
 /** "Snacks 3.0.0 · latest 3.1.0, checked 2 hours ago". */
 function versionLine(status) {
-    const parts = [`Snacks ${status.currentVersion}`];
+    const parts = [`snacks ${status.currentVersion}`];
     if (status.role === 'worker') {
         if (status.targetVersion) parts.push(`the master runs v${status.masterVersion ?? status.targetVersion}`);
     } else if (status.latestVersion) {

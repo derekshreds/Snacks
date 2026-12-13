@@ -1,57 +1,8 @@
 @{
-    ViewData["Title"] = "Video Transcoding Service";
+    ViewData["Title"] = "Encode queue";
     ViewData["Page"]  = "queue";
     Layout = "~/Views/Shared/_Layout.cshtml";
 }
-
-<!-- Mobile Stats Strip -->
-<div class="stats-strip d-md-none mb-3">
-    <div class="stats-strip-item"><i class="fas fa-clock" style="color: var(--warning-color);"></i><span id="pendingCountMobile">0</span></div>
-    <div class="stats-strip-item"><i class="fas fa-cog" style="color: var(--info-color);"></i><span id="processingCountMobile">0</span></div>
-    <div class="stats-strip-item"><i class="fas fa-check-circle" style="color: var(--success-color);"></i><span id="completedCountMobile">0</span></div>
-    <div class="stats-strip-item"><i class="fas fa-times-circle" style="color: var(--danger-color);"></i><span id="failedCountMobile">0</span></div>
-</div>
-
-<!-- Desktop Stats Cards -->
-<div class="row mb-3 g-2 d-none d-md-flex">
-    <div class="col-3">
-        <div class="card hover-lift stats-card">
-            <div class="card-body text-center">
-                <div class="mb-3"><i class="fas fa-clock fa-3x" style="color: var(--warning-color);"></i></div>
-                <h5 class="card-title mb-1" id="pendingCount">0</h5>
-                <p class="card-text text-muted mb-0">Pending</p>
-            </div>
-        </div>
-    </div>
-    <div class="col-3">
-        <div class="card hover-lift stats-card">
-            <div class="card-body text-center">
-                <div class="mb-3"><i class="fas fa-cog fa-spin fa-3x" style="color: var(--info-color);"></i></div>
-                <h5 class="card-title mb-1" id="processingCount">0</h5>
-                <p class="card-text text-muted mb-0">Processing</p>
-            </div>
-        </div>
-    </div>
-    <div class="col-3">
-        <div class="card hover-lift stats-card">
-            <div class="card-body text-center">
-                <div class="mb-3"><i class="fas fa-check-circle fa-3x" style="color: var(--success-color);"></i></div>
-                <h5 class="card-title mb-1" id="completedCount">0</h5>
-                <p class="card-text text-muted mb-0">Completed</p>
-            </div>
-        </div>
-    </div>
-    <div class="col-3">
-        <div class="card hover-lift stats-card">
-            <div class="card-body text-center">
-                <div class="mb-3"><i class="fas fa-exclamation-circle fa-3x" style="color: var(--danger-color);"></i></div>
-                <h5 class="card-title mb-1" id="failedCount">0</h5>
-                <p class="card-text text-muted mb-0">Failed</p>
-            </div>
-        </div>
-    </div>
-</div>
-
 
 <!-- Node Mode Banner (hidden by default, shown via JS when in node mode) -->
 <div class="row mb-3" id="nodeBanner" style="display: none;">
@@ -70,68 +21,78 @@
     </div>
 </div>
 
-<!-- Cluster Status Panel (hidden by default, shown when cluster enabled) -->
-<div class="row mb-3" id="clusterPanel" style="display: none;">
-    <div class="col-12">
-        <div class="card">
-            <div class="card-header d-flex justify-content-between align-items-center" style="cursor: pointer;" data-bs-toggle="collapse" data-bs-target="#clusterPanelBody">
-                <h6 class="mb-0">
-                    <i class="fas fa-network-wired me-2"></i>
-                    Cluster
-                    <span class="badge bg-secondary ms-2" id="clusterNodeCount">0 nodes</span>
-                </h6>
-                <i class="fas fa-chevron-down" id="clusterCollapseIcon"></i>
+<section class="queue-panel" aria-label="Queue" data-view="">
+    <div class="queue-overview">
+        <div class="queue-summary">
+            <div id="queueFilterTabs" role="group" aria-label="Filter jobs by status">
+                <button type="button" data-filter="Active" aria-pressed="false" aria-controls="processingSection">
+                    <i class="fas fa-cog" aria-hidden="true"></i>
+                    <span class="metric-value" id="processingCount">0</span><span>Active</span>
+                </button>
+                <button type="button" data-filter="Pending" aria-pressed="false" aria-controls="workItemsContainer">
+                    <i class="fas fa-clock" aria-hidden="true"></i>
+                    <span class="metric-value" id="pendingCount">0</span><span>Pending</span>
+                </button>
+                <button type="button" data-filter="Completed" aria-pressed="false" aria-controls="workItemsContainer">
+                    <i class="fas fa-circle-check" aria-hidden="true"></i>
+                    <span class="metric-value" id="completedCount">0</span><span>Completed</span>
+                </button>
+                <button type="button" data-filter="Failed" aria-pressed="false" aria-controls="workItemsContainer">
+                    <i class="fas fa-circle-exclamation" aria-hidden="true"></i>
+                    <span class="metric-value" id="failedCount">0</span><span>Failed</span>
+                </button>
             </div>
-            <div class="collapse show" id="clusterPanelBody">
-                <div class="card-body">
-                    <div class="d-flex flex-wrap gap-3" id="clusterNodesContainer">
-                        <div class="text-muted"><i class="fas fa-search me-1"></i>Discovering nodes...</div>
-                    </div>
+            <button id="clusterToggle" type="button" class="collapsed" data-bs-toggle="collapse" data-bs-target="#clusterPanelBody" aria-controls="clusterPanelBody" aria-expanded="false" hidden>
+                <svg class="panel-icon" aria-hidden="true"><use href="#sn-cluster"/></svg>
+                <span class="cluster-label">Cluster</span>
+                <span id="clusterNodeCount"></span>
+                <span id="clusterSummary"></span>
+                <svg class="panel-icon" aria-hidden="true"><use href="#sn-down"/></svg>
+            </button>
+        </div>
+        <div id="clusterPanel" style="display:none">
+            <div class="collapse" id="clusterPanelBody">
+                <div class="cluster-tools">
+                    <div id="nodeStates" role="group" aria-label="Filter nodes by status"></div>
+                    <label class="list-search cluster-search">
+                        <svg class="panel-icon" aria-hidden="true"><use href="#sn-search"/></svg><input id="nodeFilter" type="search" autocomplete="off" placeholder="Find a node" aria-label="Find a node">
+                    </label>
                 </div>
+                <div id="clusterNodesContainer" tabindex="0" role="region" aria-label="Cluster nodes"></div>
+                <p class="empty-list" id="noMatchingNodes" hidden>No matching nodes</p>
             </div>
         </div>
     </div>
-</div>
 
-<!-- Now Processing Section -->
-<div class="row mb-4" id="processingSection" style="display: none;">
-    <div class="col-md-12">
-        <div class="card border-info">
-            <div class="card-header">
-                <h5 class="mb-0">
-                    <i class="fas fa-cog fa-spin me-2 text-info"></i>
-                    Now Processing
-                </h5>
-            </div>
-            <div class="card-body" id="processingContainer">
-            </div>
-        </div>
+    <div class="page-heading work-heading">
+        <h1 id="queueTitle">Queue</h1>
+        <span class="queue-paused"><i class="fas fa-pause me-1"></i>Paused</span>
+        <button type="button" class="filter-clear" data-filter="" aria-label="Show all jobs"><i class="fas fa-arrow-left"></i>All jobs</button>
+        <label class="list-search active-search">
+            <svg class="panel-icon" aria-hidden="true"><use href="#sn-search"/></svg><input id="activeFilter" type="search" autocomplete="off" spellcheck="false" aria-label="Filter active jobs by file, node or encoder" placeholder="Find an active job">
+        </label>
     </div>
-</div>
+    <section id="processingSection" aria-label="Now processing" style="display: none;">
+        <div id="processingContainer" class="job-grid"></div>
+    </section>
+    <p id="activeEmpty" class="empty-list" role="status">No active jobs</p>
+    <section id="waitingSection" aria-label="Queue and recent history">
+        <h2>Queue</h2>
+        <div id="workItemsContainer" class="job-grid">
+            <div class="empty-list" role="status">Loading queue…</div>
+        </div>
+        <div id="queuePagination"></div>
+    </section>
+</section>
 
-<!-- Work Queue Section -->
-<div class="row">
-    <div class="col-md-12">
-        <div class="card">
-            <div class="card-header">
-                <div class="d-flex justify-content-between align-items-center flex-wrap">
-                    <h5 class="mb-0">
-                        <i class="fas fa-list-ul me-2"></i>
-                        Queue
-                    </h5>
-                    <div id="queueFilterTabs" class="btn-group btn-group-sm mt-2 mt-md-0"></div>
-                </div>
-            </div>
-            <div class="card-body">
-                <div id="workItemsContainer" style="min-height: 100px;">
-                    <div class="text-center text-muted py-5">
-                        <i class="fas fa-inbox fa-4x mb-3" style="opacity: 0.3;"></i>
-                        <h5>No work items yet</h5>
-                        <p>Click "Browse Library" to add videos to the transcoding queue</p>
-                    </div>
-                </div>
-                <div id="queuePagination"></div>
-            </div>
-        </div>
+<div class="encoding-panel">
+    <div class="encoding-idle" data-role-visible="master standalone">
+        <button type="button" data-onboard="preset" aria-label="Quality preset">
+            <svg class="panel-icon" aria-hidden="true"><use href="#sn-settings"/></svg><span id="queuePreset">Choose a preset</span>
+        </button>
+        <button type="button" data-onboard="watch">
+            <svg class="panel-icon" aria-hidden="true"><use href="#sn-folder"/></svg><span>Auto-scan</span><span id="queueScan">Manage watched folders</span>
+        </button>
     </div>
+    <div class="worker-idle" data-role-visible="node" style="display: none;">Waiting for jobs from the master.</div>
 </div>

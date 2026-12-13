@@ -1,28 +1,23 @@
-<div class="settings-section-title mt-4"><i class="fas fa-code-branch me-2"></i>Advanced Video Policies</div>
-
 <div class="encoder-panel rounded" id="advancedVideoWorkspace">
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
         <div class="form-check form-switch mb-0">
             <input class="form-check-input" type="checkbox" id="advancedVideoEnabled">
             <label class="form-check-label fw-bold" for="advancedVideoEnabled">Enable advanced video policies</label>
-            <div class="form-text">Off by default. When disabled, the Simple settings above behave exactly as before.</div>
-        </div>
-        <div class="d-flex align-items-center gap-2">
-            <span class="badge bg-warning text-dark d-none" id="advancedVideoDirty">Unapplied changes</span>
-            <button type="button" class="btn btn-sm btn-outline-secondary d-none" id="advancedVideoRestorePrevious" title="Stage the previously applied policy (this session) as the current draft"><i class="fas fa-clock-rotate-left me-1"></i>Restore previous</button>
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="advancedVideoCancel" disabled>Cancel</button>
-            <button type="button" class="btn btn-sm btn-primary" id="advancedVideoApply" disabled>
-                <i class="fas fa-check me-1"></i>Validate &amp; Apply
-            </button>
+            <div class="form-text">Off by default. When disabled, the Simple settings in General and Video apply.</div>
         </div>
     </div>
 
     <div class="alert alert-info py-2 mb-3">
         <i class="fas fa-shield-halved me-1"></i>
-        Policies affect video only — container, audio, subtitles, paths, and file handling stay in the normal settings.
-        Nothing below is saved until you press <strong>Validate &amp; Apply</strong>.
+        Policies only change video encoding. Preview their effect on your library before using <strong>Validate &amp; Apply</strong>.
     </div>
 
+    <div class="policy-jumps" role="group" aria-label="Jump to a policy section">
+        <button type="button" data-policy-target="advancedVideoQuickStart">Templates</button>
+        <button type="button" data-policy-target="policyRules">Rules</button>
+        <button type="button" data-policy-target="policyRecipes">Recipes</button>
+        <button type="button" data-policy-target="policyImpact">Impact</button>
+    </div>
     <div id="advancedVideoBody">
         <details class="mb-4" id="advancedVideoQuickStart" open>
             <summary class="fw-semibold"><i class="fas fa-wand-magic-sparkles me-1 text-primary"></i>Start from a template</summary>
@@ -34,7 +29,7 @@
                 <div class="btn-group btn-group-sm">
                     <button type="button" class="btn btn-outline-secondary" id="advancedVideoSaveTemplate" title="Save the current draft as a reusable template"><i class="fas fa-bookmark me-1"></i>Save as template</button>
                     <button type="button" class="btn btn-outline-secondary" id="advancedVideoExportPolicy" title="Download the current draft as a shareable policy file"><i class="fas fa-file-export"></i></button>
-                    <button type="button" class="btn btn-outline-secondary" id="advancedVideoImportPolicy" title="Import a policy file shared by another Snacks user"><i class="fas fa-file-import"></i></button>
+                    <button type="button" class="btn btn-outline-secondary" id="advancedVideoImportPolicy" title="Import a policy file shared by another snacks user"><i class="fas fa-file-import"></i></button>
                 </div>
                 <input type="file" id="advancedVideoImportFile" accept=".json,application/json" hidden>
             </div>
@@ -49,7 +44,7 @@
         <!-- ============================================================ -->
         <!-- 1. Decision flow                                             -->
         <!-- ============================================================ -->
-        <div class="av-section-head">
+        <div class="av-section-head" id="policyRules">
             <span class="av-step">1</span>
             <div class="flex-grow-1">
                 <h6 class="mb-0">Decision flow</h6>
@@ -67,7 +62,7 @@
                 <div class="d-flex flex-wrap align-items-center gap-2">
                     <span class="fw-semibold me-1"><i class="fas fa-arrow-turn-down me-2"></i>Everything else</span>
                     <select class="form-select form-select-sm w-auto" id="advancedVideoDefaultAction">
-                        <option value="UseSimpleSettings">uses the Simple settings above</option>
+                        <option value="UseSimpleSettings">uses the Simple settings</option>
                         <option value="TranscodeWithProfile">is encoded with a recipe</option>
                         <option value="MuxOnly">is remuxed only (video copied)</option>
                         <option value="Skip">is skipped entirely</option>
@@ -93,7 +88,7 @@
             <div class="mt-2" id="advancedVideoConditions"></div>
             <button type="button" class="btn btn-sm btn-outline-secondary mt-1" id="advancedVideoAddCondition"><i class="fas fa-plus me-1"></i>Add condition</button>
             <div class="row g-2 align-items-end mt-2">
-                <div class="col-md-6"><label class="form-label">Then</label><select class="form-select form-select-sm" id="advancedVideoRuleAction"><option value="TranscodeWithProfile">Encode with a recipe</option><option value="UseSimpleSettings">Use the Simple settings above</option><option value="MuxOnly">Remux only (copy video)</option><option value="Skip">Skip the file entirely</option></select></div>
+                <div class="col-md-6"><label class="form-label">Then</label><select class="form-select form-select-sm" id="advancedVideoRuleAction"><option value="TranscodeWithProfile">Encode with a recipe</option><option value="UseSimpleSettings">Use the Simple settings</option><option value="MuxOnly">Remux only (copy video)</option><option value="Skip">Skip the file entirely</option></select></div>
                 <div class="col-md-6"><label class="form-label">Recipe</label><select class="form-select form-select-sm" id="advancedVideoRuleProfile"></select></div>
             </div>
             <div class="d-flex gap-2 mt-3">
@@ -107,7 +102,7 @@
         <!-- ============================================================ -->
         <!-- 2. Encoding recipes                                          -->
         <!-- ============================================================ -->
-        <div class="av-section-head">
+        <div class="av-section-head" id="policyRecipes">
             <span class="av-step">2</span>
             <div class="flex-grow-1">
                 <h6 class="mb-0">Encoding recipes</h6>
@@ -195,11 +190,11 @@
         <!-- ============================================================ -->
         <!-- 3. Library impact                                            -->
         <!-- ============================================================ -->
-        <div class="av-section-head">
+        <div class="av-section-head" id="policyImpact">
             <span class="av-step">3</span>
             <div class="flex-grow-1">
-                <h6 class="mb-0">What would happen to your library</h6>
-                <div class="small text-muted">The staged flow above, run against every video Snacks knows about — before you apply anything.</div>
+                <h6 class="mb-0">Library impact</h6>
+                <div class="small text-muted">See how these rules would affect every known video before you apply them.</div>
             </div>
             <input type="search" class="form-control form-control-sm" id="advancedVideoImpactSearch" placeholder="What happens to… (file name)" style="max-width: 240px;" aria-label="Find a file in the impact preview">
             <button type="button" class="btn btn-sm btn-outline-info" id="advancedVideoImpactRefresh"><i class="fas fa-rotate me-1"></i>Refresh</button>
@@ -231,5 +226,13 @@
             </div>
             <pre class="bg-dark text-light rounded p-2 mt-2 mb-0 small text-wrap" id="advancedVideoPreview">Select a recipe or enter sample facts to preview.</pre>
         </details>
+    </div>
+    <div class="settings-save-bar">
+        <span class="badge bg-warning text-dark d-none" id="advancedVideoDirty">Unapplied changes</span>
+        <button type="button" class="btn btn-sm btn-outline-secondary d-none" id="advancedVideoRestorePrevious" title="Stage the previously applied policy (this session) as the current draft"><i class="fas fa-clock-rotate-left me-1"></i>Restore previous</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" id="advancedVideoCancel" disabled>Cancel</button>
+        <button type="button" class="btn btn-sm btn-primary" id="advancedVideoApply" disabled>
+            <i class="fas fa-check me-1"></i>Validate &amp; Apply
+        </button>
     </div>
 </div>

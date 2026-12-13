@@ -6,31 +6,26 @@
 
 @*
     Media Server overview (optional module). Filled by wwwroot/js/media-server/overview.js from
-    GET /api/media-server/status. Later phases add their own pages next to this one.
+    GET /api/media-server/status.
 *@
-<div class="media-server-page">
+<div class="media-server-page server-overview">
 
-    <div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
+    <div class="page-heading">
         <div>
-            <h3 class="mb-0"><i class="fas fa-circle-play me-2 text-primary"></i>Media Server</h3>
-            <small class="text-muted">Serves your libraries to the Snacks Player app. Optional; transcoding works the same either way.</small>
+            <h1><i class="fas fa-circle-play"></i>Media Server</h1>
+            <div class="server-status" role="status">
+                <span class="badge text-bg-secondary" id="mediaServerOverviewState">Loading…</span>
+                <span id="mediaServerOverviewSummary"></span>
+            </div>
         </div>
         <div class="d-flex gap-2">
+            <a href="/media-server/now-playing" data-spa-link id="mediaServerOverviewLive" class="btn btn-sm btn-outline-primary" hidden><i class="fas fa-tower-broadcast me-1"></i>Now playing</a>
             <button id="mediaServerOverviewSettingsBtn" class="btn btn-sm btn-outline-secondary"><i class="fas fa-cog me-1"></i>Settings</button>
             <button id="mediaServerOverviewRefreshBtn" class="btn btn-sm btn-outline-secondary"><i class="fas fa-arrows-rotate me-1"></i>Refresh</button>
         </div>
     </div>
 
-    <div class="card mb-3">
-        <div class="card-header d-flex justify-content-between align-items-center">
-            <h6 class="mb-0"><i class="fas fa-power-off me-2"></i>Status</h6>
-            <span class="badge text-bg-secondary" id="mediaServerOverviewState">Loading…</span>
-        </div>
-        <div class="card-body">
-            <div id="mediaServerOverviewSummary" class="mb-2"></div>
-            <div id="mediaServerOverviewError" class="alert alert-danger small d-none mb-0" role="alert"></div>
-        </div>
-    </div>
+    <div id="mediaServerOverviewError" class="alert alert-danger small d-none" role="alert"></div>
 
     <div class="row g-3">
         <div class="col-12 col-lg-6">

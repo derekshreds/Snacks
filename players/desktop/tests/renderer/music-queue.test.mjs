@@ -199,6 +199,22 @@ test('serialize/restore round-trips order, shuffle, repeat and the original orde
   assert.equal(restored.current.track.id, 2);
 });
 
+test('each occurrence keeps its source across queue edits and restore', () => {
+  const queue = createQueue();
+  const artist = { type: 'artist', id: 700, title: 'Artist' };
+  const album = { type: 'album', id: 900, title: 'Album' };
+  queue.replace(tracks(1, 2), { context: artist });
+  queue.insertNext(tracks(1, 2), { ...album, tracks: tracks(1, 2) });
+  queue.append(tracks(1));
+  queue.move(queue.entries.at(-1).key, 1);
+  const restored = createQueue();
+  assert.ok(restored.restore(JSON.parse(JSON.stringify(queue.serialize()))));
+  for (const source of [artist, album, null, album, artist]) {
+    assert.deepEqual(restored.context, source);
+    restored.advance();
+  }
+});
+
 test('restore rejects malformed data and keeps nothing', () => {
   const queue = createQueue();
   assert.equal(queue.restore(null), false);

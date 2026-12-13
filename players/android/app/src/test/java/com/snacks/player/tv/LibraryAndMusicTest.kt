@@ -97,6 +97,14 @@ class LibraryAndMusicTest {
     }
 
     @Test
+    fun playNextAndAppendPreserveTheRemainingShuffleOrder() {
+        val shuffled = listOf(2, 1, 3, 0)
+        assertEquals(listOf(4, 1, 2, 3, 5, 0), MusicRules.insertOrder(shuffled, current = 1, count = 2, next = true))
+        assertEquals(listOf(2, 1, 3, 0, 4, 5), MusicRules.insertOrder(shuffled, current = 1, count = 2, next = false))
+        assertEquals(listOf(3, 0, 1, 2, 4), MusicRules.insertOrder(listOf(1, 0, 2), current = 0, count = 2, next = true))
+    }
+
+    @Test
     fun repeatCyclesOffAllOneAndBack() {
         val p = androidx.media3.common.Player.REPEAT_MODE_OFF
         val all = MusicRules.nextRepeat(p)

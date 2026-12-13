@@ -71,6 +71,15 @@ public sealed partial class MediaJobService
             var now = Now;
             if (row == null)
             {
+                // A replacement may have kept a finished clip with its original generation key. A fresh
+                // plan for the new streams must not queue a second clip, even before the index warms.
+                if (request.Kind == MediaAssetKind.Preview &&
+                    await db.MediaAssets.AnyAsync(a => a.Kind == MediaAssetKind.Preview && a.LibraryFileId == request.LibraryFileId
+                                                       && a.State == MediaAssetState.Ready && a.UrlKey != null
+                                                       && a.GeneratorVersion == request.GeneratorVersion
+                                                       && a.FileSize == request.FileSize && a.FileMtime == request.FileMtime, cancellationToken).ConfigureAwait(false))
+                    return MediaJobRequestOutcome.Ready;
+
                 row = new MediaAsset
                 {
                     Kind = request.Kind, LibraryFileId = request.LibraryFileId, CatalogItemId = request.CatalogItemId, PlayerUserId = request.PlayerUserId,

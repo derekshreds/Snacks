@@ -32,10 +32,21 @@
                 <span class="small text-success ms-2" id="authSaveStatus" style="display:none;"><i class="fas fa-check me-1"></i>Saved</span>
             </div>
         </div>
+
+        <div class="encoder-panel rounded">
+            <h6 class="fw-bold mb-3"><i class="fas fa-shield-alt me-2 text-warning"></i>Notes</h6>
+            <ul class="small text-muted mb-0">
+                <li>When enabled, every browser request must present a valid session cookie.</li>
+                <li>Cluster traffic between master and nodes uses the shared secret configured in the Cluster tab — it is independent of this login.</li>
+                <li>Disabling auth rotates the session secret, invalidating all existing cookies.</li>
+                <li>API keys grant full API access — treat them like a password.</li>
+                <li>Iframe tokens are read-only, but may reveal queue filenames to an allowed embedding site.</li>
+            </ul>
+        </div>
     </div>
 
     <div class="col-md-6">
-        <div class="encoder-panel rounded mb-4">
+        <div class="encoder-panel rounded">
             <h6 class="fw-bold mb-3"><i class="fas fa-key me-2 text-primary"></i>API Access</h6>
             <p class="small text-muted">
                 Lets scripts, orchestrators, and external dashboards (Homarr, Glance, …) call the API when
@@ -65,11 +76,11 @@
             </div>
         </div>
 
-        <div class="encoder-panel rounded mb-4">
+        <div class="encoder-panel rounded">
             <h6 class="fw-bold mb-3"><i class="fas fa-window-restore me-2 text-primary"></i>Iframe Access</h6>
             <p class="small text-muted">
                 Generate a credential scoped to the read-only <code>/iframe/*</code> pages. Use this URL in
-                Homarr's iframe widget; it cannot call the Snacks API or change settings. See the
+                Homarr's iframe widget; it cannot call the snacks API or change settings. See the
                 <a href="/docs/#homarr-iframe" target="_blank" rel="noopener">compact tile setup guide</a>.
             </p>
 
@@ -87,18 +98,7 @@
             <label for="iframeAllowedOrigins" class="form-label small">Allowed Homarr origins</label>
             <textarea class="form-control mb-2" id="iframeAllowedOrigins" rows="2" placeholder="https://homarr.example.com (one origin per line)"></textarea>
             <button class="btn btn-outline-primary btn-sm" id="saveEmbedOriginsBtn" type="button"><i class="fas fa-save me-1"></i>Save origins</button>
-            <div class="form-text">When empty, only this Snacks origin may embed the page. Paths and trailing slashes are normalized to the origin.</div>
-        </div>
-
-        <div class="encoder-panel rounded">
-            <h6 class="fw-bold mb-3"><i class="fas fa-shield-alt me-2 text-warning"></i>Notes</h6>
-            <ul class="small text-muted mb-0">
-                <li>When enabled, every browser request must present a valid session cookie.</li>
-                <li>Cluster traffic between master and nodes uses the shared secret configured in the Cluster tab — it is independent of this login.</li>
-                <li>Disabling auth rotates the session secret, invalidating all existing cookies.</li>
-                <li>API keys grant full API access — treat them like a password.</li>
-                <li>Iframe tokens are read-only, but may reveal queue filenames to an allowed embedding site.</li>
-            </ul>
+            <div class="form-text">When empty, only this snacks origin may embed the page. Paths and trailing slashes are normalized to the origin.</div>
         </div>
     </div>
 </div>

@@ -1,13 +1,13 @@
 // Music queue model (pure, DOM-free; unit-tested in tests/renderer/music-queue.test.mjs).
 //
-// Entries are { key, track } in play order. Keys are unique per entry (the same track may appear
+// Entries are { key, track, context } in play order. Keys are unique per entry (the same track may appear
 // twice), so every operation addresses entries by key, never by track id.
 //
 //   index        the current entry (-1 when empty)
 //   original     entry keys in the order they were added (what "un-shuffle" restores)
 //   shuffle      upcoming entries are in a random order; the current entry never moves
 //   repeat       'off' | 'all' | 'one'
-//   context      where playback started ({ type: 'album'|'artist'|…, id, title }) for "Playing from …"
+//   context      where the current entry came from ({ type, id, title }) for "Playing from …"
 //
 // Semantics (ported from the retired .NET host's tested music-player.mjs and extended):
 //   - Shuffling keeps the current track and shuffles only what comes next.
@@ -55,17 +55,23 @@ export function slimTrack(track) {
   };
 }
 
+function sourceOf(item) {
+  return item && typeof item === 'object' ? { type: item.type ?? null, id: item.id ?? null, title: item.title ?? null } : null;
+}
+
 export function createQueue({ random = Math.random } = {}) {
   let entries = [];
   let index = -1;
   let original = [];
   let shuffle = false;
   let repeat = 'off';
-  let context = null;
   let sequence = 0;
   let version = 0;
 
-  const newEntry = (track) => ({ key: ++sequence, track });
+  function newEntries(tracks, source) {
+    const context = sourceOf(source);
+    return (tracks ?? []).filter((track) => track && typeof track.id === 'number').map((track) => ({ key: ++sequence, track, context }));
+  }
   const changed = () => {
     version += 1;
   };
@@ -84,11 +90,9 @@ export function createQueue({ random = Math.random } = {}) {
    * Replaces the queue. With shuffle on (already, or requested), the start track plays first and the
    * rest follow in random order. `randomStart` picks the start track at random (album "Shuffle").
    */
-  function replace(tracks, { startIndex = 0, shuffle: wantShuffle, randomStart = false, context: nextContext = null } = {}) {
-    const list = (tracks ?? []).filter((track) => track && typeof track.id === 'number');
+  function replace(tracks, { startIndex = 0, shuffle: wantShuffle, randomStart = false, context = null } = {}) {
     if (typeof wantShuffle === 'boolean') shuffle = wantShuffle;
-    context = nextContext;
-    entries = list.map(newEntry);
+    entries = newEntries(tracks, context);
     original = entries.map((entry) => entry.key);
     if (!entries.length) {
       index = -1;
@@ -109,10 +113,9 @@ export function createQueue({ random = Math.random } = {}) {
   }
 
   /** Inserts right after the current entry (in the given order). Empty queue → becomes the queue. */
-  function insertNext(tracks) {
-    const list = (tracks ?? []).filter((track) => track && typeof track.id === 'number');
-    if (!list.length) return [];
-    const added = list.map(newEntry);
+  function insertNext(tracks, context = null) {
+    const added = newEntries(tracks, context);
+    if (!added.length) return [];
     if (index < 0) {
       entries = [...entries, ...added];
       index = entries.length - added.length;
@@ -128,10 +131,9 @@ export function createQueue({ random = Math.random } = {}) {
   }
 
   /** Appends to the end. Empty queue → the first added entry becomes current. */
-  function append(tracks) {
-    const list = (tracks ?? []).filter((track) => track && typeof track.id === 'number');
-    if (!list.length) return [];
-    const added = list.map(newEntry);
+  function append(tracks, context = null) {
+    const added = newEntries(tracks, context);
+    if (!added.length) return [];
     entries = [...entries, ...added];
     original = [...original, ...added.map((entry) => entry.key)];
     if (index < 0) index = entries.length - added.length;
@@ -251,13 +253,13 @@ export function createQueue({ random = Math.random } = {}) {
     entries = [];
     original = [];
     index = -1;
-    context = null;
     changed();
   }
 
   /** Plain JSON for persistence (tracks slimmed; the original order as positions). */
   function serialize() {
     const position = new Map(entries.map((entry, at) => [entry.key, at]));
+    const context = current()?.context ?? null;
     return {
       v: 1,
       tracks: entries.map((entry) => slimTrack(entry.track)),
@@ -265,7 +267,9 @@ export function createQueue({ random = Math.random } = {}) {
       original: original.map((key) => position.get(key)).filter((at) => at !== undefined),
       shuffle,
       repeat,
-      context: context ? { type: context.type ?? null, id: context.id ?? null, title: context.title ?? null } : null,
+      context,
+      // A single album or artist still needs only one source in storage.
+      ...(entries.some((entry) => entry.context !== context) ? { contexts: entries.map((entry) => entry.context) } : {}),
     };
   }
 
@@ -274,7 +278,10 @@ export function createQueue({ random = Math.random } = {}) {
     if (!data || data.v !== 1 || !Array.isArray(data.tracks)) return false;
     const tracks = data.tracks.filter((track) => track && typeof track.id === 'number');
     if (tracks.length !== data.tracks.length || !tracks.length) return false;
-    entries = tracks.map(newEntry);
+    entries = newEntries(tracks, data.context);
+    if (Array.isArray(data.contexts) && data.contexts.length === entries.length) {
+      entries.forEach((entry, at) => { entry.context = sourceOf(data.contexts[at]); });
+    }
     index = Number.isInteger(data.index) && data.index >= 0 && data.index < entries.length ? data.index : 0;
     const positions = Array.isArray(data.original) ? data.original : [];
     const valid = positions.length === entries.length && new Set(positions).size === entries.length
@@ -282,7 +289,6 @@ export function createQueue({ random = Math.random } = {}) {
     original = valid ? positions.map((at) => entries[at].key) : entries.map((entry) => entry.key);
     shuffle = Boolean(data.shuffle);
     repeat = REPEAT_MODES.includes(data.repeat) ? data.repeat : 'off';
-    context = data.context && typeof data.context === 'object' ? { ...data.context } : null;
     changed();
     return true;
   }
@@ -327,7 +333,7 @@ export function createQueue({ random = Math.random } = {}) {
       return repeat;
     },
     get context() {
-      return context;
+      return current()?.context ?? null;
     },
     /** Increments on every change (cheap change detection for the UI). */
     get version() {

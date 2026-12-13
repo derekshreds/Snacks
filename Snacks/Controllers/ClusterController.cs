@@ -167,6 +167,8 @@ public sealed class ClusterController : ControllerBase
             activeJobs      = _clusterService.GetActiveJobs(),
             completedJobIds = _clusterService.GetCompletedJobIds(),
             receivingJobIds = _clusterService.GetReceivingJobIds(),
+            sharedOutputJobIds = _clusterService.SharedOutputJobIds(),
+            videoCopyJobIds = _clusterService.VideoCopyJobIds(),
             diskSpace       = capabilities.AvailableDiskSpaceBytes,
             capabilities
         });
@@ -448,7 +450,8 @@ public sealed class ClusterController : ControllerBase
         return Ok(new
         {
             jobId,
-            tracked    = phase != null,
+            tracked    = _clusterService.OwnsRemoteJob(jobId),
+            assignedNodeId = _clusterService.GetRemoteJobAssignedNodeId(jobId),
             phase      = phase,
             recovering = !_clusterService.RecoveryCompleteTask.IsCompleted,
         });
@@ -483,6 +486,16 @@ public sealed class ClusterController : ControllerBase
 
         if (node == null)
             return Unauthorized(new { error = "Unknown node" });
+
+        // Acknowledge only after the recovered assignment is ready to accept this callback.
+        if (assignedNodeId == null && !_clusterService.RecoveryCompleteTask.IsCompleted)
+            return StatusCode(503, new { error = "Restoring remote jobs" });
+
+        // A late completion can belong to an abandoned assignment, even when two
+        // workers share an IP. The worker checks ownership before reclaiming its file.
+        if (assignedNodeId == null || node.NodeId != assignedNodeId ||
+            (body.TryGetProperty("nodeId", out var sender) && sender.GetString() != assignedNodeId))
+            return Ok(new { tracked = false });
 
         bool noSavings = false;
         bool videoCopy = false;
@@ -900,6 +913,8 @@ public sealed class ClusterController : ControllerBase
     [HttpGet("files/{jobId}/output")]
     public async Task<IActionResult> DownloadOutput(string jobId)
     {
+        if (await _clusterService.IsAwaitingScratchAsync(jobId))
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "Waiting for worker storage" });
         var outputPath = _clusterService.GetOutputFileForJob(jobId);
         if (outputPath == null || !System.IO.File.Exists(outputPath))
             return NotFound(new { error = "Output file not found" });
@@ -1035,7 +1050,7 @@ public sealed class ClusterController : ControllerBase
     [HttpDelete("files/{jobId}")]
     public async Task<IActionResult> CleanupFiles(string jobId)
     {
-        _clusterService.CleanupJobFiles(jobId);
+        await _clusterService.CleanupJobFilesAsync(jobId);
 
         await _hubContext.Clients.All.SendAsync("WorkItemUpdated", new
         {

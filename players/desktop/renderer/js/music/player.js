@@ -132,6 +132,22 @@ export function musicAnalyser() {
   return tap.analyser;
 }
 
+// A new selection, closing the player, clearing Up next or changing profile supersedes any
+// outstanding lookups. A slow response must never restart playback or refill a cleared queue.
+let request = 0;
+let additions = Promise.resolve();
+function cancelPending() {
+  request += 1;
+  additions = Promise.resolve();
+}
+
+// Commit selections in click order. Once the caller has its list, it updates the queue
+// synchronously. Further selections needn't wait for audio to buffer or a failed lookup to retry.
+function pendingSelection(selection) {
+  additions = selection.then(() => {}, () => {});
+  return selection;
+}
+
 export const music = createMusicEngine({
   elements,
   api,
@@ -143,6 +159,7 @@ export const music = createMusicEngine({
   notify: (message, { kind = 'info' } = {}) => toast(message, { kind, id: 'music-status' }),
   artworkFor: mediaArtwork,
   onVolumeChange: saveVolume,
+  onCancelPending: cancelPending,
 });
 
 /** Re-reads volume from the shell prefs cache (after boot or a profile switch loaded them). */
@@ -172,7 +189,6 @@ music.setProfile(profileFor(session.current));
 // ---- Public API ---------------------------------------------------------------------------------------
 
 const resolver = createResolver({ loadItem: (id, signal) => store.item(id).load({ signal }) });
-let request = 0; // newest playItem/playTracks wins (overlapping selections)
 
 /**
  * Replaces the queue and plays.
@@ -182,7 +198,7 @@ let request = 0; // newest playItem/playTracks wins (overlapping selections)
  */
 export function playTracks(tracks, { startIndex, shuffle, context = null } = {}) {
   stopWarmStart('music'); // a play: the warm-ups stop now (player/warm-start.js; views/playback.js stops them first on its paths)
-  request += 1;
+  cancelPending();
   const list = (tracks ?? []).filter((track) => track && typeof track.id === 'number');
   if (!list.length) return Promise.resolve();
   syncVolume();
@@ -199,7 +215,8 @@ export async function playItem(item, { shuffle } = {}) {
   stopWarmStart('music'); // as playTracks: from the album / artist pages, track lists, menus — before the tracks resolve
   const token = ++request;
   try {
-    const { tracks, startIndex, context } = await resolver.forItem(item, { all: shuffle === true && item?.type === 'artist' });
+    const all = shuffle === true && item?.type === 'artist';
+    const { tracks, startIndex, context } = await pendingSelection(resolver.forItem(item, { all }));
     if (token !== request) return;
     if (!tracks.length) {
       toast("There's nothing to play here yet.", { kind: 'info', id: 'music-status' });
@@ -223,25 +240,34 @@ function quoted(text) {
 }
 
 /** Adds tracks to the queue (next = right after the current track) and confirms with a toast. */
-export async function enqueue(tracks, { next = false, label } = {}) {
-  const list = (tracks ?? []).filter((track) => track && typeof track.id === 'number');
-  if (!list.length) return;
+export async function enqueue(tracks, { next = false, label, context = null } = {}) {
+  const list = (tracks ?? []).filter((track) => track && typeof track.id === 'number' && track.available !== false);
+  if (!list.length) {
+    toast('No playable songs.', { kind: 'info', id: 'music-queue' });
+    return;
+  }
   const startsPlayback = !music.current;
-  if (startsPlayback) syncVolume();
-  await music.enqueue(list, { next });
+  if (startsPlayback) {
+    stopWarmStart('music');
+    syncVolume();
+  }
+  await music.enqueue(list, { next, context });
   if (startsPlayback) return;
   const what = label ?? (list.length === 1 ? quoted(list[0].title) : `${list.length} songs`);
   const plural = !label && list.length > 1;
   toast(next ? `${what} ${plural ? 'play' : 'plays'} next` : `Added ${what} to the queue`, { kind: 'success', id: 'music-queue' });
 }
 
-/** Resolves an album/artist/track and enqueues all of it. */
+/** Preserve click order when an album needs loading. A new Play or profile invalidates old requests. */
 export async function queueItem(item, { next = false } = {}) {
+  const token = request;
   try {
-    const { tracks } = await resolver.forItem(item.type === 'track' ? { ...item, parent: null } : item);
-    await enqueue(tracks, { next, label: item.type === 'track' ? undefined : quoted(item.title) });
+    const tracks = await pendingSelection(additions.then(() => token === request ? resolver.forQueue(item) : null));
+    if (token !== request || !item || (!music.current && media.active?.kind === 'video')) return;
+    const context = item.type === 'track' ? null : item;
+    await enqueue(tracks, { next, context, label: context ? quoted(item.title) : undefined });
   } catch (error) {
-    if (!isAbortError(error)) toastError(error, "Couldn't add to the queue.");
+    if (token === request && !isAbortError(error)) toastError(error, "Couldn't add to the queue.");
   }
 }
 

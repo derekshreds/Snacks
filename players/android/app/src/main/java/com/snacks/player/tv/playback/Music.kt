@@ -6,19 +6,29 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ShuffleOrder
 import com.snacks.player.tv.api.Item
 import com.snacks.player.tv.api.MediaApi
 import com.snacks.player.tv.api.ServerAddress
 import com.snacks.player.tv.data.Artwork
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlin.random.Random
 
 /** Music rules from the desktop player (renderer/js/music/engine.js, codecs.js). Pure: unit-tested. */
 object MusicRules {
@@ -55,10 +65,24 @@ object MusicRules {
         val playable = tracks.filter { it.available }
         return playable to playable.indexOfFirst { it.id == startId }.coerceAtLeast(0)
     }
+
+    /** Media3 addresses the unshuffled playlist by index. Keep the same neighbours in
+     * play order when an insertion shifts those indices, even for duplicate songs. */
+    fun insertOrder(order: List<Int>, current: Int, count: Int, next: Boolean): List<Int> {
+        val at = if (next) current + 1 else order.size
+        val position = if (next) order.indexOf(current) + 1 else order.size
+        return buildList(order.size + count) {
+            order.forEachIndexed { index, value ->
+                if (index == position) addAll(at until at + count)
+                add(if (value >= at) value + count else value)
+            }
+            if (position == order.size) addAll(at until at + count)
+        }
+    }
 }
 
 /**
- * Album playback for the whole app (it keeps playing while the viewer browses): a queue in one ExoPlayer, play/pause,
+ * Music playback for the whole app (it keeps playing while the viewer browses): a queue in one ExoPlayer, play/pause,
  * next and previous (the remote's media keys), and the listening count the server keeps (`/played` once half a track,
  * at most 240 s, was heard). Main thread only.
  */
@@ -78,24 +102,33 @@ class MusicController(
     /** The music's decoded sound for Now Playing's visuals (inert until a visual shows: MusicTap.active). */
     val tap = MusicTap()
 
+    /** A song can occur several times, each with its own place and album context. */
+    data class Entry(val key: Long, val track: Item, val album: Item?, val from: Item?)
+
     data class State(
-        val queue: List<Item> = emptyList(),
+        val entries: List<Entry> = emptyList(),
+        val order: List<Int> = entries.indices.toList(),
         val index: Int = -1,
         val playing: Boolean = false,
         val positionMs: Long = 0,
         val durationMs: Long = 0,
-        val album: Item? = null,
-        /** Where it plays from ("Playing from"): the album, or the artist whose songs these are (the desktop's context). */
-        val from: Item? = null,
         val error: String? = null,
         val shuffle: Boolean = false,
         /** Player.REPEAT_MODE_OFF / _ALL / _ONE. */
         val repeat: Int = Player.REPEAT_MODE_OFF,
     ) {
-        val current: Item? get() = queue.getOrNull(index)
-        val active: Boolean get() = queue.isNotEmpty()
+        val current: Item? get() = entries.getOrNull(index)?.track
+        val album: Item? get() = entries.getOrNull(index)?.album
+        val from: Item? get() = entries.getOrNull(index)?.from
+        val active: Boolean get() = entries.isNotEmpty()
     }
 
+    private var sequence = 0L
+    // Cancelling a pending album load also releases the queue for the next selection.
+    private val queueRequests = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
+    private val additions = Mutex()
+    private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val notices = _notices.asSharedFlow()
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
@@ -137,9 +170,13 @@ class MusicController(
 
     /** Plays [tracks] of [album] from [startIndex]; played from [from] (the album itself, or an artist). */
     fun play(album: Item?, tracks: List<Item>, startIndex: Int, from: Item? = album) {
-        val base = serverBase() ?: return
         if (tracks.isEmpty()) return
-        val codecs = CapabilityProbe.capabilities(context).audioCodecs
+        queueRequests.coroutineContext.cancelChildren()
+        start(tracks.map { Entry(++sequence, it, album, from) }, startIndex)
+    }
+
+    private fun start(entries: List<Entry>, startIndex: Int) {
+        val base = serverBase() ?: return
         val exo = player ?: PlayerFactory.create(context, base, token, audioTap = tap).also {
             it.addListener(listener)
             // Music: audio focus (another app's sound pauses it), a network wake lock to keep streaming when the TV shows
@@ -156,34 +193,99 @@ class MusicController(
             session = runCatching { androidx.media3.session.MediaSession.Builder(context, it).setId("snacks-music").build() }.getOrNull()
             player = it
         }
-        val items = tracks.map { track ->
+        val index = startIndex.coerceIn(entries.indices)
+        exo.shuffleModeEnabled = false
+        exo.setMediaItems(mediaItems(base, entries), index, 0L)
+        exo.prepare()
+        exo.play()
+        _state.value = State(entries = entries, index = index, playing = true, repeat = exo.repeatMode)
+        startTicker()
+    }
+
+    private fun mediaItems(base: String, entries: List<Entry>): List<MediaItem> {
+        val codecs = CapabilityProbe.capabilities(context).audioCodecs
+        return entries.map { (key, track, album) ->
             MediaItem.Builder()
-                .setMediaId(track.id.toString())
+                .setMediaId("${track.id}:$key")
                 .setUri(ServerAddress.resolve(base, MusicRules.streamPath(track.id, codecs)))
                 .setMediaMetadata(
                     MediaMetadata.Builder()
                         .setTitle(track.title)
-                        .setArtist(track.artistName ?: album?.artistName ?: album?.artist?.title)
+                        .setArtist(track.artistName ?: track.artist?.title ?: track.grandparent?.title ?: album?.artistName ?: album?.artist?.title)
                         .setAlbumTitle(album?.title ?: track.album?.title ?: track.parent?.title)
                         .setArtworkUri(Artwork.url(base, album?.artwork?.poster ?: MusicRules.albumCover(track) ?: track.artwork.thumb, 500)?.let(Uri::parse))
                         .build(),
                 )
                 .build()
         }
-        exo.setMediaItems(items, startIndex.coerceIn(0, items.size - 1), 0L)
-        exo.prepare()
-        exo.play()
-        _state.value = State(queue = tracks, index = startIndex, playing = true, album = album, from = from)
-        startTicker()
     }
+
+    /** Queue actions can be issued from cards as well as already-loaded detail pages.
+     * Resolve them in press order and discard stale results after a new Play or profile change. */
+    fun queueItem(item: Item, next: Boolean, source: Item? = null) {
+        queueRequests.launch(com.snacks.player.tv.LaunchFailures.handler) {
+            additions.withLock {
+                try {
+                    val detail = when (item.type) {
+                        "album" -> if (item.tracks.isEmpty()) media.item(item.id) else item
+                        "artist" -> if (item.topTracks.isEmpty()) media.item(item.id) else item
+                        else -> item
+                    }
+                    ensureActive()
+                    val tracks = when (detail.type) {
+                        "album" -> detail.tracks
+                        "artist" -> detail.topTracks
+                        "track" -> listOf(detail)
+                        else -> emptyList()
+                    }
+                    val origin = source ?: detail.takeUnless { it.type == "track" }
+                    val empty = !_state.value.active
+                    val added = enqueue(origin?.takeIf { it.type == "album" }, tracks, next, origin)
+                    val label = if (detail.type == "artist") "Top songs by ${detail.title}" else detail.title
+                    _notices.tryEmit(when {
+                        added == 0 -> "No playable songs"
+                        empty -> "Now playing · $label"
+                        next -> "Up next · $label"
+                        else -> "Added to queue · $label"
+                    })
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    if (isActive) _notices.tryEmit("Couldn't add to the queue")
+                }
+            }
+        }
+    }
+
+    /** Edit the live Media3 playlist without seeking, preparing, or changing play/pause. */
+    fun enqueue(album: Item?, tracks: List<Item>, next: Boolean, from: Item? = album): Int {
+        val base = serverBase() ?: return 0
+        val added = tracks.filter { it.available }.map { Entry(++sequence, it, album, from) }
+        if (added.isEmpty()) return 0
+        val exo = player
+        val before = _state.value
+        if (exo == null || !before.active) {
+            start(added, 0)
+            return added.size
+        }
+        val current = exo.currentMediaItemIndex
+        val at = if (next) current + 1 else before.entries.size
+        val entries = before.entries.toMutableList().apply { addAll(at, added) }
+        val order = MusicRules.insertOrder(before.order, current, added.size, next)
+        exo.addMediaItems(at, mediaItems(base, added))
+        // Media3 otherwise distributes additions randomly under shuffle.
+        if (exo.shuffleModeEnabled) exo.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(order.toIntArray(), Random.nextLong()))
+        _state.update { it.copy(entries = entries, order = order, index = current) }
+        return added.size
+    }
+
+    /** Whether playback is asked for (playing, or about to; tests). */
+    internal val playRequested: Boolean get() = player?.playWhenReady == true
 
     /**
      * The queue played to its end (repeat off): back to its first track, paused, so Play starts it again and Next and
      * Previous move from there (an ended player ignored all three).
      */
-    /** Whether playback is asked for (playing, or about to; tests). */
-    internal val playRequested: Boolean get() = player?.playWhenReady == true
-
     internal fun queueEnded() {
         val exo = player ?: return
         val first = exo.currentTimeline.takeIf { !it.isEmpty }?.getFirstWindowIndex(exo.shuffleModeEnabled) ?: 0
@@ -201,8 +303,13 @@ class MusicController(
     /** Shuffle on / off (the desktop's Now Playing control). */
     fun toggleShuffle() {
         val exo = player ?: return
-        exo.shuffleModeEnabled = !exo.shuffleModeEnabled
-        _state.update { it.copy(shuffle = exo.shuffleModeEnabled) }
+        val enabled = !exo.shuffleModeEnabled
+        val order = _state.value.entries.indices.toList()
+        val split = exo.currentMediaItemIndex + 1
+        val playOrder = if (enabled) order.take(split) + order.drop(split).shuffled() else order
+        if (enabled) exo.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(playOrder.toIntArray(), Random.nextLong()))
+        exo.shuffleModeEnabled = enabled
+        _state.update { it.copy(shuffle = enabled, order = playOrder) }
     }
 
     /** Repeat: off, the whole queue, this track (MusicRules.nextRepeat). */
@@ -241,6 +348,7 @@ class MusicController(
 
     /** Stops and forgets the queue (a video starting, a sign-out). */
     fun stop() {
+        queueRequests.coroutineContext.cancelChildren()
         surround.follow(false)
         ticker?.cancel()
         ticker = null

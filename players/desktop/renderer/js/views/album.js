@@ -16,10 +16,9 @@ import { artwork } from '../components/artwork.js';
 import { icon } from '../components/icons.js';
 import { errorState } from '../components/empty-state.js';
 import { skeletonLines } from '../components/skeleton.js';
-import { openMenu } from '../components/menu.js';
 import { albumCard, coverImage, heroCoverBox, redrawOnResize } from '../components/album-card.js';
-import { playTracks, enqueue } from '../music/player.js';
-import { openAlbumMenu } from '../music/menus.js';
+import { playTracks } from '../music/player.js';
+import { openAlbumMenu, openQueueMenu } from '../music/menus.js';
 import '../components/track-list.js';
 import '../components/shelf.js';
 
@@ -28,19 +27,6 @@ const VARIOUS = 'Various Artists';
 function totalDuration(album) {
   if (typeof album.totalDurationSeconds === 'number') return album.totalDurationSeconds;
   return (album.tracks ?? []).reduce((sum, track) => sum + (track.durationSeconds ?? 0), 0);
-}
-
-function queueMenu(album, anchor) {
-  const context = { label: `“${album.title}”` };
-  openMenu({
-    anchor,
-    label: 'Queue',
-    items: [
-      { label: 'Play next', icon: 'next', onSelect: () => enqueue(album.tracks, { next: true, label: context.label }) },
-      { label: 'Add to queue', icon: 'queue', onSelect: () => enqueue(album.tracks, { label: context.label }) },
-    ],
-    align: 'start',
-  });
 }
 
 function heroSkeleton() {
@@ -85,7 +71,7 @@ function hero(album) {
           <button class="btn btn-secondary btn-lg" data-look="platter" data-focus-key="album:shuffle" ?disabled=${!tracks.length}
               @click=${() => playTracks(tracks, { shuffle: true, context })}>${icon('shuffle')}<span>Shuffle</span></button>
           <button class="btn btn-secondary btn-lg" data-look="platter" data-focus-key="album:queue" aria-haspopup="menu" ?disabled=${!tracks.length}
-              @click=${(event) => queueMenu(album, event.currentTarget)}>${icon('queue')}<span>Queue</span>${icon('chevron-down')}</button>
+              @click=${(event) => openQueueMenu(album, event.currentTarget)}>${icon('queue')}<span>Queue</span>${icon('chevron-down')}</button>
           <button class="btn btn-secondary btn-lg btn-icon" data-look="platter" data-focus-key="album:more" aria-label="More options" aria-haspopup="menu"
               @click=${(event) => openAlbumMenu(album, event.currentTarget)}>${icon('more')}</button>
         </div>

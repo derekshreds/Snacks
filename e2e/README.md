@@ -56,6 +56,18 @@ publishes only when `e2e/.build` is missing. Every scenario refuses a port that 
 not). The whole default run took 13 m 33 s at a 1-minute load of 1.5–3.9. Run the
 scenarios directly (below) to pass a port as the script's own variable (`PORT=7031 ./scenarios/05-streaming.sh`).
 
+## Control panel browser check
+
+Run `node e2e/control-panel.mjs http://127.0.0.1:6767` against a standalone test instance with control panel
+sign-in off. The script uses the desktop player's `playwright-core` and Playwright Chromium. Set
+`E2E_PLAYWRIGHT_CORE` to a different package path or `E2E_CHROMIUM` to a browser executable if needed.
+
+It visits each available page at desktop and phone widths, opens the settings sections, checks keyboard and touch
+search, and simulates worker visibility in the browser. Queue fixtures check the transition from a pending file
+to an active job, progress changes, and filtering 120 active jobs by worker. It blocks API writes and fails if
+navigation tries to save.
+Run with the media server off to cover lazy loading and with it on to include all nine server pages.
+
 ## Scenarios
 
 | Script | What it proves | Default scale |

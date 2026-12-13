@@ -4,20 +4,20 @@
 
 <!-- Quality presets: one-click profiles for non-technical users, plus named
      snapshots with import/export for sharing. Managed by settings/presets.js. -->
-<div class="encoder-panel rounded mb-4">
+<div class="encoder-panel rounded mb-3 preset-panel">
     <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
         <h6 class="fw-bold mb-0"><i class="fas fa-wand-magic-sparkles me-2 text-primary"></i>Quality Presets</h6>
         <div class="d-flex align-items-center gap-2">
             <button type="button" class="btn btn-sm btn-outline-secondary" id="presetSaveBtn" title="Save the current settings as a named preset">
                 <i class="fas fa-floppy-disk me-1"></i>Save current…
             </button>
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="presetImportBtn" title="Import a preset file shared by another Snacks user">
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="presetImportBtn" title="Import a preset file shared by another snacks user">
                 <i class="fas fa-file-import me-1"></i>Import
             </button>
             <input type="file" id="presetImportFile" accept=".json,application/json" hidden>
         </div>
     </div>
-    <div class="row g-2" id="presetBuiltinRow"></div>
+    <div class="preset-grid" id="presetBuiltinRow"></div>
     <div id="presetSaveRow" class="align-items-center gap-2 mt-2" style="display: none;">
         <input type="text" class="form-control form-control-sm" id="presetNameInput" placeholder="Preset name…" maxlength="80" style="max-width: 280px;">
         <button type="button" class="btn btn-sm btn-primary" id="presetSaveConfirmBtn">Save</button>
@@ -41,13 +41,13 @@
                     <option value="mp4">MP4</option>
                     <option value="webm">WebM (AV1 + Opus)</option>
                 </select>
-                <div class="form-text">MKV preserves every stream; MP4 is more broadly compatible but drops some subtitle types. WebM plays natively in browsers and forces AV1 video + Opus audio (subtitles stripped).</div>
+                <div class="form-text">MKV keeps all streams. MP4 supports more devices but drops some subtitles. WebM uses AV1 and Opus for browsers and strips subtitles.</div>
             </div>
 
             <div class="form-check mb-3">
                 <input class="form-check-input" type="checkbox" id="@(formPrefix)TagHevcAsHvc1" name="TagHevcAsHvc1">
                 <label class="form-check-label" for="@(formPrefix)TagHevcAsHvc1"><i class="fas fa-tag me-1"></i> Tag HEVC as hvc1 for Apple devices</label>
-                <div class="form-text">MP4 output: an HEVC file tagged <code>hev1</code> (no picture on Apple TV, iPhone, Safari) gets a quick retag-only remux to <code>hvc1</code>, even when nothing else needs doing; the video is copied, not re-encoded. Checked when a file is scanned or processed: run Process Directory on an existing library to retag it.</div>
+                <div class="form-text">Retags MP4 video from <code>hev1</code> to <code>hvc1</code> for Apple TV, iPhone and Safari without re-encoding. Run Process Directory to retag existing files.</div>
             </div>
 
             <div class="mb-3">
@@ -57,7 +57,7 @@
                     <option value="h264">H.264/AVC (Faster)</option>
                     <option value="av1">AV1 (Best Compression)</option>
                 </select>
-                <div class="form-text">H.265 is a good default; AV1 gives the smallest files but encodes more slowly.</div>
+                <div class="form-text">AV1 saves more space but takes longer to encode.</div>
             </div>
 
             <div class="mb-3">
@@ -71,33 +71,34 @@
                     <option value="rockchip">Rockchip MPP (experimental)</option>
                     <option value="none">Software Only</option>
                 </select>
-                <div class="form-text">Use the GPU when available for faster encodes. Auto-detect uses every GPU found at startup in parallel — open the cluster device panel to enable, disable, or cap individual cards.</div>
+                <div class="form-text">Auto Detect uses all GPUs. Set per-device limits in Cluster.</div>
             </div>
 
-            <div class="mb-3">
-                <label for="@(formPrefix)TargetBitrate" class="form-label"><i class="fas fa-tachometer-alt me-1"></i> Target Bitrate (kbps)</label>
-                <input type="number" class="form-control" id="@(formPrefix)TargetBitrate" name="TargetBitrate" value="3500" min="500" max="50000" step="100">
-                <div class="form-text">Average video bitrate for 1080p content; higher resolutions scale via the 4K multiplier below.</div>
+            <div class="row g-3 mb-3">
+                <div class="col-sm-6">
+                    <label for="@(formPrefix)TargetBitrate" class="form-label"><i class="fas fa-tachometer-alt me-1"></i> Target Bitrate (kbps)</label>
+                    <input type="number" class="form-control" id="@(formPrefix)TargetBitrate" name="TargetBitrate" value="3500" min="500" max="50000" step="100">
+                    <div class="form-text">Average bitrate for 1080p.</div>
+                </div>
+                <div class="col-sm-6">
+                    <label for="@(formPrefix)FourKBitrateMultiplier" class="form-label"><i class="fas fa-expand me-1"></i> 4K Bitrate Multiplier</label>
+                    <select class="form-select" id="@(formPrefix)FourKBitrateMultiplier" name="FourKBitrateMultiplier">
+                        <option value="1">1x</option>
+                        <option value="2">2x</option>
+                        <option value="3">3x</option>
+                        <option value="4" selected>4x (Default)</option>
+                        <option value="5">5x</option>
+                        <option value="6">6x</option>
+                        <option value="8">8x</option>
+                    </select>
+                    <div class="form-text">Scales the target for 4K if Skip 4K is off.</div>
+                </div>
             </div>
 
             <div class="form-check mb-2">
                 <input class="form-check-input" type="checkbox" id="@(formPrefix)StrictBitrate" name="StrictBitrate">
                 <label class="form-check-label" for="@(formPrefix)StrictBitrate"><i class="fas fa-lock me-1"></i> Strict Bitrate Control</label>
-                <div class="form-text">Caps peak bitrate close to the target (CBR-like) instead of allowing variable peaks.</div>
-            </div>
-
-            <div class="mb-3 mt-3">
-                <label for="@(formPrefix)FourKBitrateMultiplier" class="form-label"><i class="fas fa-expand me-1"></i> 4K Bitrate Multiplier</label>
-                <select class="form-select" id="@(formPrefix)FourKBitrateMultiplier" name="FourKBitrateMultiplier">
-                    <option value="1">1x</option>
-                    <option value="2">2x</option>
-                    <option value="3">3x</option>
-                    <option value="4" selected>4x (Default)</option>
-                    <option value="5">5x</option>
-                    <option value="6">6x</option>
-                    <option value="8">8x</option>
-                </select>
-                <div class="form-text">4K sources get Target Bitrate × this value. Only applied when Skip 4K is off.</div>
+                <div class="form-text">Keep peak bitrate close to the target.</div>
             </div>
         </div>
     </div>
@@ -124,7 +125,7 @@
             <div class="form-check mb-3">
                 <input class="form-check-input" type="checkbox" id="@(formPrefix)DeleteOriginalFile" name="DeleteOriginalFile">
                 <label class="form-check-label" for="@(formPrefix)DeleteOriginalFile"><i class="fas fa-exchange-alt me-1 text-danger"></i> Replace Original Files</label>
-                <div class="form-text ms-4 text-danger"><strong>Warning:</strong> Deletes original and moves encoded file to its location.</div>
+                <div class="form-text ms-4 text-danger"><strong>Deletes the original</strong> and moves the encoded file into its place.</div>
             </div>
 
             <div class="form-check mb-3">
@@ -136,7 +137,7 @@
             <div class="form-check mb-3">
                 <input class="form-check-input" type="checkbox" id="@(formPrefix)CheckOutputDuration" name="CheckOutputDuration" checked>
                 <label class="form-check-label" for="@(formPrefix)CheckOutputDuration"><i class="fas fa-stopwatch me-1"></i> Check Output Duration</label>
-                <div class="form-text">Before an output replaces or joins its original, its duration must match the source within 0.5% (2 seconds for short files). A failing output is deleted, the original is kept, and the job fails with the reason.</div>
+                <div class="form-text">Reject and delete the output if duration differs by more than 0.5% (2 seconds for short files). The original stays safe and the job reports why it failed.</div>
             </div>
 
             <div class="form-check mb-2">
@@ -154,29 +155,35 @@
             <div class="form-check mb-3">
                 <input class="form-check-input" type="checkbox" id="@(formPrefix)QueueNewestFirst" name="QueueNewestFirst">
                 <label class="form-check-label" for="@(formPrefix)QueueNewestFirst"><i class="fas fa-arrow-down-1-9 me-1"></i> Newest Files First</label>
-                <div class="form-text">Convert recently added files before the backlog — ideal when new downloads should never wait behind a deep library conversion. Off = biggest files first (maximum space savings early).</div>
+                <div class="form-text">Process new downloads first. Turn off to start with the largest files.</div>
             </div>
-
-            <div class="mb-3">
-                <label for="@(formPrefix)OutputDirectory" class="form-label"><i class="fas fa-folder me-1"></i> Output Directory</label>
-                <div class="input-group">
-                    <input type="text" class="form-control" id="@(formPrefix)OutputDirectory" name="OutputDirectory" placeholder="Leave blank to output next to originals">
-                    <button class="btn btn-outline-secondary folder-picker-btn" type="button" data-target="@(formPrefix)OutputDirectory" title="Browse folders">
-                        <i class="fas fa-folder-open"></i>
-                    </button>
+        </div>
+    </div>
+    <div class="col-12">
+        <div class="encoder-panel rounded">
+            <h6 class="fw-bold mb-3"><i class="fas fa-folder-tree me-2 text-info"></i>Output paths</h6>
+            <div class="row g-3">
+                <div class="col-md-6">
+                    <label for="@(formPrefix)OutputDirectory" class="form-label"><i class="fas fa-folder me-1"></i> Output Directory</label>
+                    <div class="input-group">
+                        <input type="text" class="form-control" id="@(formPrefix)OutputDirectory" name="OutputDirectory" placeholder="Leave blank to output next to originals">
+                        <button class="btn btn-outline-secondary folder-picker-btn" type="button" data-target="@(formPrefix)OutputDirectory" title="Browse folders">
+                            <i class="fas fa-folder-open"></i>
+                        </button>
+                    </div>
+                    <div class="form-text">Where encoded files are saved.</div>
                 </div>
-                <div class="form-text">Where encoded files are saved.</div>
-            </div>
 
-            <div class="mb-3">
-                <label for="@(formPrefix)EncodeDirectory" class="form-label"><i class="fas fa-hdd me-1"></i> Local Transcode Scratch Directory</label>
-                <div class="input-group">
-                    <input type="text" class="form-control" id="@(formPrefix)EncodeDirectory" name="EncodeDirectory" placeholder="Leave blank to encode in place">
-                    <button class="btn btn-outline-secondary folder-picker-btn" type="button" data-target="@(formPrefix)EncodeDirectory" title="Browse folders">
-                        <i class="fas fa-folder-open"></i>
-                    </button>
+                <div class="col-md-6">
+                    <label for="@(formPrefix)EncodeDirectory" class="form-label"><i class="fas fa-hdd me-1"></i> Local Transcode Scratch Directory</label>
+                    <div class="input-group">
+                        <input type="text" class="form-control" id="@(formPrefix)EncodeDirectory" name="EncodeDirectory" placeholder="Leave blank to encode in place">
+                        <button class="btn btn-outline-secondary folder-picker-btn" type="button" data-target="@(formPrefix)EncodeDirectory" title="Browse folders">
+                            <i class="fas fa-folder-open"></i>
+                        </button>
+                    </div>
+                    <div class="form-text">Optional: encode to a fast local disk, then copy result back.</div>
                 </div>
-                <div class="form-text">Optional: encode to a fast local disk, then copy result back.</div>
             </div>
         </div>
     </div>

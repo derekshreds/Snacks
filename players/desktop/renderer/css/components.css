@@ -1578,7 +1578,7 @@ html[data-motion="reduced"] .osk-key::after { transform: none; }
   z-index: 2;
 }
 .card--landscape .card-actions-box { aspect-ratio: var(--landscape-ratio); }
-.card--square .card-actions-box { aspect-ratio: 1; }
+.card--square .card-actions-box, .card--artist .card-actions-box { aspect-ratio: 1; }
 .card-actions-box .card-actions { position: relative; inset: auto; width: 100%; padding: var(--space-2); }
 
 /* Episode rows rendered as buttons */

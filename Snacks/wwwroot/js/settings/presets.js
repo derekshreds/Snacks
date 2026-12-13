@@ -41,7 +41,7 @@ export const BUILTIN_PRESETS = [
         key:  'space-saver',
         name: 'Space Saver',
         icon: 'fa-piggy-bank',
-        desc: 'Smallest files that still look good on a TV. Slower encodes.',
+        desc: 'Smaller files for TV viewing. Slower encodes.',
         spec: 'H.265 · MKV · 2500 kbps · slow',
         options: { Format: 'mkv', Codec: 'h265', TargetBitrate: 2500, FourKBitrateMultiplier: 3, FfmpegQualityPreset: 'slow' },
     },
@@ -50,7 +50,7 @@ export const BUILTIN_PRESETS = [
         name: 'Balanced',
         icon: 'fa-scale-balanced',
         badge: 'Recommended',
-        desc: 'The defaults — great quality-per-gigabyte for a Plex library.',
+        desc: 'A balance of picture quality and file size.',
         spec: 'H.265 · MKV · 3500 kbps · medium',
         options: { Format: 'mkv', Codec: 'h265', TargetBitrate: 3500, FourKBitrateMultiplier: 4, FfmpegQualityPreset: 'medium' },
     },
@@ -58,7 +58,7 @@ export const BUILTIN_PRESETS = [
         key:  'quality-first',
         name: 'Quality First',
         icon: 'fa-gem',
-        desc: 'Near-transparent quality for home-theater setups. Bigger files.',
+        desc: 'High fidelity for home theaters. Larger files.',
         spec: 'H.265 · MKV · 6000 kbps · slow',
         options: { Format: 'mkv', Codec: 'h265', TargetBitrate: 6000, FourKBitrateMultiplier: 4, FfmpegQualityPreset: 'slow' },
     },
@@ -66,7 +66,7 @@ export const BUILTIN_PRESETS = [
         key:  'max-compat',
         name: 'Max Compatibility',
         icon: 'fa-plug',
-        desc: 'H.264 in MP4 — direct-plays on almost anything, including old TVs.',
+        desc: 'Direct play on most devices, including older TVs.',
         spec: 'H.264 · MP4 · 4500 kbps · medium',
         options: { Format: 'mp4', Codec: 'h264', TargetBitrate: 4500, FourKBitrateMultiplier: 4, FfmpegQualityPreset: 'medium' },
     },
@@ -74,7 +74,7 @@ export const BUILTIN_PRESETS = [
         key:  'ipod-classic',
         name: 'iPod Classic',
         icon: 'fa-music',
-        desc: '640×480 H.264 Baseline for older iPods (Classic, 5th Gen, Nano). AAC stereo at 48 kHz.',
+        desc: 'Classic, 5th Gen and Nano. Stereo at 48 kHz.',
         spec: 'H.264 Baseline L3.0 · MP4 · 640×480 · 1500 kbps · AAC 160k',
         options: {
             Format: 'mp4',
@@ -184,11 +184,28 @@ function presetMatchesForm(preset) {
     });
 }
 
+/** Describe the same global video defaults as the preset picker, without
+ * reading any credentials or saving the form. Per-file overrides can differ. */
+export function describeVideoDefaults() {
+    const format = formValue('Format')?.toUpperCase();
+    const mode = formValue('EncodingMode');
+    if (getAdvancedVideoOptions().enabled) return 'Advanced video policies enabled';
+    if (mode === 'MuxOnly') return `Mux only · ${format} · Original video`;
+    const preset = BUILTIN_PRESETS.find(presetMatchesForm)?.name ?? 'Custom';
+    const codec = format === 'WEBM' ? 'AV1'
+        : ({ h265: 'H.265', h264: 'H.264', av1: 'AV1' })[formValue('Codec')];
+    const rate = Number(formValue('TargetBitrate'));
+    return [preset, mode === 'Hybrid' && 'Hybrid', codec, format, rate && `${rate.toLocaleString()} kbps`]
+        .filter(Boolean).join(' · ');
+}
+
 /** Re-highlights whichever built-in card (if any) matches the current form. */
 export function syncActivePresetCard() {
     document.querySelectorAll('[data-preset-key]').forEach(card => {
         const preset = BUILTIN_PRESETS.find(p => p.key === card.dataset.presetKey);
-        card.classList.toggle('active', !!preset && presetMatchesForm(preset));
+        const active = !!preset && presetMatchesForm(preset);
+        card.classList.toggle('active', active);
+        card.setAttribute('aria-pressed', String(active));
     });
 }
 
@@ -201,18 +218,13 @@ function renderBuiltins() {
     const row = document.getElementById('presetBuiltinRow');
     if (!row) return;
     row.innerHTML = BUILTIN_PRESETS.map(p => `
-        <div class="col-12 col-md-6 col-xl-3">
-            <button type="button" class="card w-100 h-100 text-start preset-card" data-preset-key="${p.key}">
-                <div class="card-body p-2">
-                    <div class="d-flex align-items-center justify-content-between">
-                        <div class="fw-bold"><i class="fas ${p.icon} me-2 text-primary"></i>${p.name}</div>
-                        ${p.badge ? `<span class="badge bg-primary" style="font-size: 0.65rem;">${p.badge}</span>` : ''}
-                    </div>
-                    <div class="small text-muted mt-1" style="min-height: 2.5em;">${p.desc}</div>
-                    <div class="small text-info mt-1">${p.spec}</div>
-                </div>
-            </button>
-        </div>`).join('');
+        <button type="button" class="preset-card" data-preset-key="${p.key}">
+            <span class="preset-icon"><i class="fas ${p.icon}"></i></span>
+            <span class="preset-name">${p.name}</span>
+            ${p.badge ? `<span class="preset-recommend">${p.badge}</span>` : ''}
+            <span class="preset-desc">${p.desc}</span>
+            <span class="preset-spec">${p.spec}</span>
+        </button>`).join('');
     syncActivePresetCard();
 }
 

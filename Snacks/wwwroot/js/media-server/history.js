@@ -150,7 +150,7 @@ function renderRows(items) {
         $('mediaServerHistoryEmptyTitle').textContent = filtered ? 'No plays match these filters' : 'Nothing played yet';
         $('mediaServerHistoryEmptyText').textContent  = filtered
             ? 'Try another profile, device or date range, or clear the filters.'
-            : 'Each playback in the Snacks Player is recorded here when it ends, with the profile, device, how it was delivered and how much was watched.';
+            : 'Each playback in the snacks Player is recorded here when it ends, with the profile, device, how it was delivered and how much was watched.';
     }
     $('mediaServerHistoryRows').innerHTML = items.map(rowHtml).join('');
     const first = items.length ? skip + 1 : 0;

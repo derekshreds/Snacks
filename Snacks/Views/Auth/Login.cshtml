@@ -1,5 +1,5 @@
 @{
-    ViewData["Title"] = "Sign In — Snacks";
+    ViewData["Title"] = "Sign in";
     ViewData["Page"]  = "login";
     Layout = "~/Views/Shared/_Layout.cshtml";
     var returnUrl = ViewData["ReturnUrl"] as string ?? "/";
@@ -7,7 +7,7 @@
 }
 
 <div class="row justify-content-center mt-5">
-    <div class="col-md-5 col-lg-4">
+    <div class="login-form">
         <div class="card">
             <div class="card-header">
                 <h5 class="mb-0"><i class="fas fa-lock me-2"></i>Sign In</h5>
@@ -20,12 +20,12 @@
                 <form method="post" action="/Auth/Login">
                     <input type="hidden" name="returnUrl" value="@returnUrl" />
                     <div class="mb-3">
-                        <label class="form-label">Username</label>
-                        <input type="text" name="username" class="form-control" autocomplete="username" autofocus required>
+                        <label class="form-label" for="username">Username</label>
+                        <input type="text" name="username" id="username" class="form-control" autocomplete="username" autofocus required>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label">Password</label>
-                        <input type="password" name="password" class="form-control" autocomplete="current-password" required>
+                        <label class="form-label" for="password">Password</label>
+                        <input type="password" name="password" id="password" class="form-control" autocomplete="current-password" required>
                     </div>
                     <button type="submit" class="btn btn-primary w-100">
                         <i class="fas fa-sign-in-alt me-1"></i> Sign In

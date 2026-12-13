@@ -78,7 +78,7 @@ export class UpdateNotice {
                 key:  `installing:${desktop.version}`,
                 tone: 'info',
                 icon: 'fa-circle-arrow-up',
-                html: `<strong>Installing Snacks v${escapeHtml(desktop.version)}.</strong> Snacks restarts in a moment.`,
+                html: `<strong>Installing snacks v${escapeHtml(desktop.version)}.</strong> snacks restarts in a moment.`,
             };
         }
 
@@ -103,7 +103,7 @@ export class UpdateNotice {
                     key:     `winding:${desktop.version}`,
                     tone:    'info',
                     icon:    'fa-hourglass-half',
-                    html:    `<strong>Update ready: ${finishing}.</strong> New encodes wait until Snacks restarts.${windows}`,
+                    html:    `<strong>Update ready: ${finishing}.</strong> New encodes wait until snacks restarts.${windows}`,
                     actions: parts.length && desktop.restartMode !== 'force'
                         ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-update-restart="force" data-update-running="${encodes}">Restart now</button>`
                         : '',
@@ -116,7 +116,7 @@ export class UpdateNotice {
                     key:     `declined:${desktop.version}`,
                     tone:    'warning',
                     icon:    'fa-shield-halved',
-                    html:    `<strong>Snacks v${v} is ready, but Windows did not get an administrator's OK.</strong> Snacks kept running. Click Restart and approve the prompt.`,
+                    html:    `<strong>snacks v${v} is ready, but Windows did not get an administrator's OK.</strong> snacks kept running. Click Restart and approve the prompt.`,
                     actions: restartButtons,
                 };
             }
@@ -125,7 +125,7 @@ export class UpdateNotice {
                     key:     `ready:${desktop.version}`,
                     tone:    'info',
                     icon:    'fa-circle-arrow-up',
-                    html:    `<strong>Snacks v${v} is ready.</strong> On Windows a worker installs only after a click here: Windows asks for an administrator's OK.`,
+                    html:    `<strong>snacks v${v} is ready.</strong> On Windows a worker installs only after a click here: Windows asks for an administrator's OK.`,
                     actions: restartButtons,
                 };
             }
@@ -134,7 +134,7 @@ export class UpdateNotice {
                     key:  `ready:${desktop.version}`,
                     tone: 'info',
                     icon: 'fa-circle-arrow-up',
-                    html: `<strong>Snacks v${v} is ready.</strong> This worker installs it when no transcode is running (managed by the master).`,
+                    html: `<strong>snacks v${v} is ready.</strong> This worker installs it when no transcode is running (managed by the master).`,
                 };
             }
             if (desktop.restartMode) {
@@ -143,8 +143,8 @@ export class UpdateNotice {
                     tone: 'info',
                     icon: 'fa-circle-arrow-up',
                     html: desktop.busy || desktop.restartMode === 'idle'
-                        ? `<strong>Snacks v${v} is ready.</strong> Restarting when no transcode is running…`
-                        : `<strong>Snacks v${v} is ready.</strong> Restarting…`,
+                        ? `<strong>snacks v${v} is ready.</strong> Restarting when no transcode is running…`
+                        : `<strong>snacks v${v} is ready.</strong> Restarting…`,
                 };
             }
             const busyNote = desktop.busy ? ' <span class="text-muted">A transcode is running.</span>' : '';
@@ -152,7 +152,7 @@ export class UpdateNotice {
                 key:     `ready:${desktop.version}`,
                 tone:    'info',
                 icon:    'fa-circle-arrow-up',
-                html:    `<strong>Update ready — Snacks v${v}.</strong>${busyNote}${notes}`,
+                html:    `<strong>Update ready — snacks v${v}.</strong>${busyNote}${notes}`,
                 actions: restartButtons,
             };
         }
@@ -163,7 +163,7 @@ export class UpdateNotice {
                 key:  `downloading:${desktop.version}`,
                 tone: 'info',
                 icon: 'fa-circle-arrow-down',
-                html: `Downloading Snacks v${escapeHtml(desktop.version)}…${pct}`,
+                html: `Downloading snacks v${escapeHtml(desktop.version)}…${pct}`,
             };
         }
 
@@ -174,7 +174,7 @@ export class UpdateNotice {
                 key:  `needs-image:${desktop.version}`,
                 tone: 'info',
                 icon: 'fa-circle-arrow-up',
-                html: `<strong>Snacks v${escapeHtml(desktop.version)} needs a new image.</strong>${why} ${this._howTo({ ...s, desktop: null })}${notes}`,
+                html: `<strong>snacks v${escapeHtml(desktop.version)} needs a new image.</strong>${why} ${this._howTo({ ...s, desktop: null })}${notes}`,
             };
         }
         if (desktop && desktop.state === 'rolled-back' && desktop.version) {
@@ -182,7 +182,7 @@ export class UpdateNotice {
                 key:  `rolled-back:${desktop.version}`,
                 tone: 'warning',
                 icon: 'fa-rotate-left',
-                html: `<strong>The update to Snacks v${escapeHtml(desktop.version)} did not start.</strong> Snacks went back to v${escapeHtml(s.currentVersion)} and keeps running.`,
+                html: `<strong>The update to snacks v${escapeHtml(desktop.version)} did not start.</strong> snacks went back to v${escapeHtml(s.currentVersion)} and keeps running.`,
             };
         }
         if (desktop && desktop.state === 'updated') {
@@ -190,7 +190,7 @@ export class UpdateNotice {
                 key:  `updated:${s.currentVersion}`,
                 tone: 'info',
                 icon: 'fa-circle-check',
-                html: `<strong>Snacks was updated to v${escapeHtml(s.currentVersion)}.</strong>${desktop.reason ? ` <span class="text-muted">(${escapeHtml(desktop.reason)})</span>` : ''}${notes}`,
+                html: `<strong>snacks was updated to v${escapeHtml(s.currentVersion)}.</strong>${desktop.reason ? ` <span class="text-muted">(${escapeHtml(desktop.reason)})</span>` : ''}${notes}`,
             };
         }
 
@@ -199,11 +199,11 @@ export class UpdateNotice {
         const t = escapeHtml(target);
         let lead;
         if (!worker) {
-            lead = `<strong>Snacks v${t} is available.</strong> You have v${escapeHtml(s.currentVersion)}.`;
+            lead = `<strong>snacks v${t} is available.</strong> You have v${escapeHtml(s.currentVersion)}.`;
         } else if (s.behindMaster) {
-            lead = `<strong>The master runs Snacks v${escapeHtml(s.masterVersion || target)}.</strong> This worker runs v${escapeHtml(s.currentVersion)}.`;
+            lead = `<strong>The master runs snacks v${escapeHtml(s.masterVersion || target)}.</strong> This worker runs v${escapeHtml(s.currentVersion)}.`;
         } else {
-            lead = `<strong>Snacks v${t} is available.</strong> This worker runs v${escapeHtml(s.currentVersion)}; the master${s.masterHostname ? ` (${escapeHtml(s.masterHostname)})` : ''} manages its updates.`;
+            lead = `<strong>snacks v${t} is available.</strong> This worker runs v${escapeHtml(s.currentVersion)}; the master${s.masterHostname ? ` (${escapeHtml(s.masterHostname)})` : ''} manages its updates.`;
         }
         return {
             key:  `available:${target}`,
@@ -223,8 +223,8 @@ export class UpdateNotice {
             key:  'sandbox-note',
             tone: 'info',
             icon: 'fa-shield-halved',
-            html: '<strong>Snacks is running without Chromium’s sandbox</strong> because this system blocks it for AppImages. '
-                + 'Install the .deb, or allow the AppImage with AppArmor (see “Linux: AppImage and AppArmor” in the Snacks README), to run it sandboxed.',
+            html: '<strong>snacks is running without Chromium’s sandbox</strong> because this system blocks it for AppImages. '
+                + 'Install the .deb, or allow the AppImage with AppArmor (see “Linux: AppImage and AppArmor” in the snacks README), to run it sandboxed.',
         };
     }
 

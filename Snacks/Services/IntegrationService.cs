@@ -692,11 +692,13 @@ public sealed class IntegrationService
     }
 
     /// <summary>
-    ///     Called after Sonarr or Radarr renamed a file Snacks replaced: the original's path as Snacks knew it, then the
-    ///     renamed file's path as Snacks sees it. Snacks moves its record of the encode there, so the renamed file is
-    ///     not taken for a new one. Set once by the transcoder.
+    ///     Called after Sonarr or Radarr renamed a replacement. The transcoder tracks the original path,
+    ///     the library tracks the placed path (possibly a new container), and both need the final name.
     /// </summary>
-    public Func<string, string, Task>? FileRenamed { get; set; }
+    public Func<string, string, string, Task>? FileRenamed { get; set; }
+
+    /// <summary>Holds the affected paths out of library scans while the rename command runs.</summary>
+    internal Func<string[], IDisposable?>? BeginRename { get; set; }
     private readonly Dictionary<string, RescanState> _rescanStates = new();
     private readonly object _rescanLock = new();
     private long _rescanTicketSeq;
@@ -1056,7 +1058,7 @@ public sealed class IntegrationService
             }
 
             var fileIdName = isSeries ? "episodeFileId" : "movieFileId";
-            var renames    = new List<(int FileId, string Original, string Renamed, string From, string To)>();
+            var renames    = new List<(int FileId, string Original, string Placed, string Renamed, string From, string To)>();
             foreach (var entry in entries.EnumerateArray())
             {
                 if (!entry.TryGetProperty(fileIdName, out var idEl) || !idEl.TryGetInt32(out var fileId)) continue;
@@ -1066,7 +1068,8 @@ public sealed class IntegrationService
                 foreach (var original in originals)
                 {
                     if (RenamedSnacksPath(original, from, to) is not { } renamed) continue;
-                    renames.Add((fileId, original, renamed, from, to));
+                    var placed = Path.ChangeExtension(original, Path.GetExtension(from));
+                    renames.Add((fileId, original, placed, renamed, from, to));
                     break;
                 }
             }
@@ -1081,6 +1084,7 @@ public sealed class IntegrationService
             object command = isSeries
                 ? new { name = "RenameFiles", seriesId = itemId, files = fileIds }
                 : new { name = "RenameFiles", movieId  = itemId, files = fileIds };
+            using var writing = BeginRename?.Invoke(renames.SelectMany(r => new[] { r.Placed, r.Renamed }).ToArray());
             var posted = await PostArrCommandAsync(target, command, "rename");
             if (posted?.id is not int commandId) return;
 
@@ -1094,7 +1098,7 @@ public sealed class IntegrationService
             foreach (var r in renames)
             {
                 Log.Information($"{target.Flavor}: renamed '{r.From}' to '{r.To}' in '{target.Scope}'");
-                if (FileRenamed is { } renamed) await renamed(r.Original, r.Renamed);
+                if (FileRenamed is { } renamed) await renamed(r.Original, r.Placed, r.Renamed);
             }
         }
         catch (Exception ex)

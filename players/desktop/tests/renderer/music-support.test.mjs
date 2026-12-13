@@ -60,6 +60,19 @@ function catalog() {
   return { resolver: createResolver({ loadItem }), calls };
 }
 
+test('queueing a song keeps just that song, and albums and top songs keep their order', async () => {
+  const { resolver, calls } = catalog();
+  const song = { id: 102, type: 'track', parent: { id: 10, title: 'Album' } };
+  assert.deepEqual(await resolver.forQueue(song), [song]);
+  assert.deepEqual(await resolver.forQueue({ ...song, available: false }), []);
+  const tracks = [song, { ...song, id: 103, available: false }, { ...song, id: 104 }];
+  assert.deepEqual(await resolver.forQueue({ type: 'album', id: 10, tracks }), [song, tracks[2]]);
+  assert.deepEqual(await resolver.forQueue({ type: 'artist', id: 20, topTracks: [], albums: [{ id: 10 }] }), []);
+  assert.deepEqual(calls, [], 'a loaded selection needs no extra request');
+  assert.deepEqual((await resolver.forQueue({ id: 10, type: 'album' })).map(t => t.id), [101, 102, 103]);
+  assert.deepEqual((await resolver.forQueue({ id: 20, type: 'artist' })).map(t => t.id), [102, 901]);
+});
+
 test('a track resolves to its album, starting at that track', async () => {
   const { resolver } = catalog();
   const result = await resolver.forItem({ id: 102, type: 'track', parent: { id: 10 } });

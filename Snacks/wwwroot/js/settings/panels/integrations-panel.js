@@ -226,7 +226,7 @@ function renderLunaStatus(status) {
         ? status.lastError
         : status.connected
             ? formatLunaCapabilitySummary(status.capabilities)
-            : 'Your password is never stored by Snacks.';
+            : 'Your password is never stored by snacks.';
     detail.className = 'small ' + (status.lastError ? 'text-danger' : 'text-muted');
     const disconnect = document.getElementById('disconnectLuna');
     if (disconnect) disconnect.disabled = !status.connected;
@@ -262,7 +262,7 @@ async function connectLuna() {
         await integrationsApi.saveConfig(buildConfig());
         const status = await integrationsApi.connectLuna(lunaServiceUrl, val('lunaEmail'), passwordValue);
         renderLunaStatus(status);
-        showToast('Snacks is connected to Luna', 'success');
+        showToast('snacks is connected to Luna', 'success');
     } catch (e) {
         showToast('Luna connection failed: ' + e.message, 'danger');
         await loadLunaStatus();
