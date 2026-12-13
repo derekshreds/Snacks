@@ -1034,37 +1034,47 @@ html { scroll-padding-block: calc(var(--bar-height) + 1rem) calc(var(--tab-heigh
 .savings-legend { flex-wrap: wrap; gap: .25rem 1rem; padding-inline: .25rem; justify-content: space-between; }
 .savings-legend span { font-size: .8rem; }
 .dash-tooltip { z-index: 1022; }
-.dash-table-wrap { container-type: inline-size; }
-@container (min-width: 671px) {
+/* Keep table formatting independent of the scrolling area. Its scrollbar and
+   zoom rounding must never switch individual rows into the phone layout. */
+@media (width >= 736px) {
     #recentTable { table-layout: fixed; }
     #recentTable :is(th,td) { padding-inline: .48rem; }
     #recentTable th:nth-child(2) { width: 9rem; }
     #recentTable th:nth-child(3) { width: 5.5rem; }
     #recentTable th:nth-child(4) { width: 5.1rem; }
     #recentTable th:nth-child(5) { width: 5.7rem; }
-    #recentTable th:nth-child(6) { width: 4.5rem; }
-    #recentTable :is(.device-chip,.dash-codec,.dash-when,.dash-size,.dash-saved) { white-space: normal; overflow-wrap: anywhere; }
+    #recentTable th:nth-child(6) { width: 6.25rem; }
+    #recentTable :is(.device-chip,.dash-codec,.dash-size,.dash-saved) { white-space: normal; overflow-wrap: anywhere; }
     #recentTable .codec-pill { font-size: .68rem; padding-inline: .33rem; }
     #recentTable .dash-arrow { margin-inline: .12rem; }
     #recentTable .device-chip { max-width: 100%; }
 }
-@container (min-width: 410px) {
+@media (width >= 460px) {
     #topSavingsTable { table-layout: fixed; }
     #topSavingsTable :is(th,td) { padding-inline: .55rem; }
     #topSavingsTable th:nth-child(2) { width: 9.5rem; }
     #topSavingsTable th:nth-child(3) { width: 5rem; }
     #topSavingsTable .dash-saved { white-space: normal; }
+    /* Use the two lines already occupied by the savings figures. */
+    #topSavingsTable .dash-filename {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        line-height: 1.35;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
 }
-@container (max-width: 409px) {
+@media (width < 460px) {
     #topSavingsTable, #topSavingsTable tbody { display: block; }
     #topSavingsTable thead { display: none; }
     #topSavingsTable tr { display: flex; flex-wrap: wrap; align-items: center; padding: 1rem; gap: .65rem 1rem; border-bottom: 1px solid var(--border-color); }
     #topSavingsTable td { border: 0; padding: 0; min-width: 0; }
     #topSavingsTable .dash-file, #topSavingsTable [colspan] { width: 100%; max-width: 100%; }
-    #topSavingsTable .dash-filename { white-space: normal; overflow-wrap: anywhere; }
+    #topSavingsTable .dash-filename { white-space: normal; overflow-wrap: anywhere; font-weight: 600; }
     #topSavingsTable .dash-saved strong::before { content: 'Saved '; }
 }
-@container (max-width: 670px) {
+@media (width < 736px) {
     :is(#recentTable, #healthTableWrap .dash-table),
     :is(#recentTable, #healthTableWrap .dash-table) tbody {
         display: block;
@@ -1088,7 +1098,7 @@ html { scroll-padding-block: calc(var(--bar-height) + 1rem) calc(var(--tab-heigh
         overflow-wrap: anywhere;
     }
     :is(#recentTable, #healthTableWrap .dash-table) :is(.dash-file, [colspan]) { width: 100%; }
-    .dash-filename { white-space: normal; font-weight: 600; }
+    :is(#recentTable, #healthTableWrap) .dash-filename { white-space: normal; font-weight: 600; }
     #recentTable .dash-saved strong::before { content: 'Saved '; }
     #healthTableBody td:last-child > div { flex-wrap: wrap; }
     #healthTableBody .btn { min-width: 40px; }

@@ -17,9 +17,17 @@ try {
     const $ = selector => page.locator(selector);
     page.setDefaultTimeout(8000);
     page.on('pageerror', error => errors.push(error.message));
+    const encodes = Array.from({length: 25}, (_, i) => ({
+        fileName: i % 2 ? 'A short movie.mkv' : 'LongSeriesName'.repeat(8) + ' - Part 2 (2025).mkv',
+        originalSizeBytes: 32000000000, encodedSizeBytes: 12100000000, bytesSaved: 19900000000,
+        originalCodec: 'h264', encodedCodec: 'hevc', deviceId: 'nvidia', completedAt: '2025-11-29T12:00:00Z',
+    }));
     await page.route('**/api/**', route => {
         const request = route.request();
-        if (request.method() === 'GET' && new URL(request.url()).pathname === '/api/notifications/config') {
+        const path = new URL(request.url()).pathname;
+        if (request.method() === 'GET' && path === '/api/dashboard/top-savings') return route.fulfill({json: encodes.slice(0, 10)});
+        if (request.method() === 'GET' && path === '/api/dashboard/recent') return route.fulfill({json: encodes});
+        if (request.method() === 'GET' && path === '/api/notifications/config') {
             const url = 'https://example.invalid/webhooks/' + '1234567890'.repeat(16);
             return route.fulfill({ json: { destinations: [
                 { type: 'webhook', name: 'Discord', url, enabled: true, hasSecret: true },
@@ -29,7 +37,7 @@ try {
             ] } });
         }
         if (request.method() === 'GET') return route.continue();
-        writes.push(request.method() + ' ' + new URL(request.url()).pathname);
+        writes.push(request.method() + ' ' + path);
         return route.abort();
     });
     await page.goto(base.origin);
@@ -69,6 +77,35 @@ try {
             await $('#savingsChart').waitFor();
             assert.equal(await $('.dashboard-hero .hero-card').count(), 4);
             assert.equal(await $('.dashboard-hero .hero-spark').count(), 4);
+            // A narrow desktop column still has one full-width row per file. Hovering a
+            // row, including after scrolling past the sticky header, must not reflow it.
+            const table = $('#topSavingsTable');
+            const rows = table.locator('tbody tr');
+            await rows.nth(9).waitFor();
+            await page.evaluate(() => document.fonts.ready);
+            const layout = () => table.evaluate(t => [...t.tBodies[0].rows].map(row =>
+                [row.offsetTop, row.offsetWidth, row.offsetHeight, ...[...row.cells].map(cell => cell.offsetLeft)]));
+            for (const width of [1200, 1360, 390, 1280]) {
+                await page.setViewportSize({width, height: 844});
+                await page.mouse.move(1, 1);
+                const before = await layout();
+                assert.equal(await table.locator('thead').isVisible(), width >= 460, 'savings header at ' + width);
+                assert(await table.evaluate(t => [...t.tBodies[0].rows].every(row => {
+                    if (Math.abs(row.offsetWidth - t.clientWidth) > 1) return false;
+                    if (!t.tHead.offsetHeight) return true;
+                    return [...row.cells].every((cell, i) => Math.abs(cell.offsetLeft - t.tHead.rows[0].cells[i].offsetLeft) <= 1);
+                })), 'savings rows must match the table at ' + width);
+                for (const index of [0, 4, 9]) {
+                    await rows.nth(index).evaluate(r => r.scrollIntoView({block: 'center', behavior: 'instant'}));
+                    await rows.nth(index).hover();
+                    assert.deepEqual(await layout(), before, 'hover moved savings rows at ' + width);
+                }
+                if (width >= 736) assert(await $('#recentTable .dash-when').first().evaluate(cell => {
+                    const range = document.createRange();
+                    range.selectNodeContents(cell);
+                    return range.getClientRects().length === 1;
+                }), 'recent encode dates stay on one line');
+            }
         }
         await $('.page-heading h1').waitFor();
         assert.equal(await $('.bar-tools #openLibraryBtn:visible').count(), 1);
