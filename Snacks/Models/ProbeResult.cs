@@ -42,6 +42,10 @@ public sealed class Tags
     [JsonProperty("artist")]
     public string? Artist { get; set; }
 
+    /// <summary> Individual performers when the tagger also supplied a formatted artist credit. </summary>
+    [JsonProperty("artists")]
+    public string? Artists { get; set; }
+
     /// <summary> Album title (music tag <c>album</c>). </summary>
     [JsonProperty("album")]
     public string? Album { get; set; }
@@ -53,6 +57,14 @@ public sealed class Tags
     /// <summary> Album artist under the alternate Vorbis-comment key <c>albumartist</c>. </summary>
     [JsonProperty("albumartist")]
     public string? AlbumArtistAlternate { get; set; }
+
+    /// <summary> Individual album artists in credit order. </summary>
+    [JsonProperty("albumartists")]
+    public string? AlbumArtists { get; set; }
+
+    /// <summary> Alternate spelling of the individual album artists. </summary>
+    [JsonProperty("album_artists")]
+    public string? AlbumArtistsAlternate { get; set; }
 
     /// <summary> Track number, possibly with a total (e.g., "3" or "3/12"; tag <c>track</c>). </summary>
     [JsonProperty("track")]

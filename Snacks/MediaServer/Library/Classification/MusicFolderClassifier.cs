@@ -23,6 +23,9 @@ public sealed record MusicTrackInput(string Path, MusicTrackTags? Tags, double? 
 /// <param name="MusicBrainzId"> MusicBrainz artist id, if tagged. </param>
 public sealed record MusicArtistRef(string Name, string? MusicBrainzId)
 {
+    /// <summary> Original joined value when a tagged id identifies its lead performer. </summary>
+    internal string? JoinedCredit { get; init; }
+
     /// <summary> Preferred root key: <c>artist:mb:…</c> when tagged, else <c>artist:name:…</c> (<see cref="IdentityKeys.Artist"/>). </summary>
     public string Key => IdentityKeys.Artist(Name, MusicBrainzId);
 
@@ -117,7 +120,7 @@ public sealed record MusicAlbumClassification
     /// <summary> Album artist ("Various Artists" for compilations). </summary>
     public required MusicArtistRef AlbumArtist { get; init; }
 
-    /// <summary> Compilation: a <c>TCMP</c>/<c>cpil</c> flag, a "Various Artists" album artist, or differing track artists without an album-artist tag. </summary>
+    /// <summary> Compilation: a <c>TCMP</c>/<c>cpil</c> flag, a "Various Artists" album artist, or no common lead across the tracks. </summary>
     public bool IsCompilation { get; init; }
 
     /// <summary> Album year (most common track year; ties → earliest). </summary>
@@ -179,8 +182,8 @@ public sealed record MusicFolderClassification(string DiscRoot, IReadOnlyList<Mu
 ///         tagged album, else form an album named after the folder. A group whose tracks carry different
 ///         MusicBrainz release ids is split by release id.</item>
 ///         <item>Album artist: "Various Artists" when any track has the compilation flag or a VA
-///         album-artist tag; else the most common <c>album_artist</c> tag; else the track artist when all
-///         tracks agree (featured artists ignored); else — the album tag is shared but artists differ —
+///         album-artist tag; else the prevailing <c>album_artist</c> credit; else a lead performer shared
+///         across the tracks, including duets; else — the album tag is shared but artists differ —
 ///         "Various Artists"; else the artist folder above the album folder; else "Unknown Artist".</item>
 ///         <item>Disc sub-folders (<c>Disc 1</c>, <c>CD2</c>) roll up into the disc root's album and supply
 ///         the disc number when the tag is missing.</item>
@@ -212,10 +215,6 @@ public static partial class MusicFolderClassifier
     /// <summary> <c>03 - Title</c>, <c>03. Title</c>, <c>03 Title</c>, <c>101 Title</c>. </summary>
     [GeneratedRegex(@"^(?<track>\d{1,3})(?:\s*[-._)]\s*|\s+)(?<rest>.*)$|^(?<track>\d{1,3})$")]
     private static partial Regex TrackName();
-
-    /// <summary> Featured-artist separators inside one artist value. </summary>
-    [GeneratedRegex(@"\s*(?:[(\[]\s*)?\b(?:feat\.?|ft\.|featuring)\s+", RegexOptions.IgnoreCase)]
-    private static partial Regex Featuring();
 
     /// <summary> Album folder: <c>2019 - Album</c>, <c>[2019] Album</c>, <c>(2019) Album</c>. </summary>
     [GeneratedRegex(@"^(?:[(\[]\s*(?<year>\d{4})\s*[)\]]\s*[-–.]?\s*|(?<year>\d{4})\s*[-–.]\s+)(?<rest>.+)$")]
@@ -503,9 +502,14 @@ public static partial class MusicFolderClassifier
         var releaseId = releaseIds.Count == 1 ? releaseIds[0] : null;
         var releaseGroupId = MostCommon(group.Select(track => track.Tags.MusicBrainzReleaseGroupId));
 
-        var (albumArtist, isCompilation) = DecideAlbumArtist(group, folder);
+        var names = group.SelectMany(track => track.Tags.AlbumArtists.Concat(Performers(track)));
+        var credits = new MusicArtistCredits(folder.ArtistName == null ? names : names.Append(folder.ArtistName));
+        var credited = group.Select(track => new CreditedTrack(track,
+            credits.Resolve(track.Tags.AlbumArtists, track.Tags.MusicBrainzAlbumArtistIds),
+            credits.Resolve(Performers(track), track.Tags.MusicBrainzArtistIds))).ToList();
+        var (albumArtist, isCompilation) = DecideAlbumArtist(credited, folder);
 
-        var tracks = group.Select(track => BuildTrack(track, albumArtist))
+        var tracks = credited.Select(track => BuildTrack(track, albumArtist))
                           .OrderBy(track => track.Disc)
                           .ThenBy(track => track.Number ?? int.MaxValue)
                           .ThenBy(track => track.Identity.NormalizedTitle, StringComparer.Ordinal)
@@ -539,64 +543,55 @@ public static partial class MusicFolderClassifier
         };
     }
 
-    private static (MusicArtistRef Artist, bool IsCompilation) DecideAlbumArtist(List<PreparedTrack> group, FolderInfo folder)
+    private sealed record CreditedTrack(PreparedTrack Track, IReadOnlyList<MusicArtistRef> AlbumArtists, IReadOnlyList<MusicArtistRef> Artists);
+
+    private static IReadOnlyList<string> Performers(PreparedTrack track)
+        => track.Tags.Artists.Count > 0 ? track.Tags.Artists : track.NameArtist != null ? [track.NameArtist] : [];
+
+    private static (MusicArtistRef Artist, bool IsCompilation) DecideAlbumArtist(List<CreditedTrack> group, FolderInfo folder)
     {
-        var albumArtistTags = group.Select(track => track.Tags.AlbumArtists.FirstOrDefault()).Where(name => name != null).Cast<string>().ToList();
-        var flagged = group.Any(track => track.Tags.Compilation == true)
-                      || albumArtistTags.Any(IdentityKeys.IsVariousArtists)
-                      || group.Any(track => track.Tags.MusicBrainzAlbumArtistIds.FirstOrDefault() == IdentityKeys.VariousArtistsMusicBrainzId);
-        if (flagged) return (MusicArtistRef.VariousArtists, true);
+        if (group.Any(c => c.Track.Tags.Compilation == true || c.AlbumArtists.FirstOrDefault()?.IsVariousArtists == true
+                           || c.Track.Tags.MusicBrainzAlbumArtistIds.FirstOrDefault() == IdentityKeys.VariousArtistsMusicBrainzId))
+            return (MusicArtistRef.VariousArtists, true);
 
-        if (albumArtistTags.Count > 0)
+        var tagged = group.Where(c => c.AlbumArtists.Count > 0).Select(c => c.AlbumArtists).ToList();
+        var credits = tagged.Count > 0 ? tagged : group.Where(c => c.Artists.Count > 0).Select(c => c.Artists).ToList();
+        if (credits.Count == 0)
+            return (folder.ArtistName != null ? new MusicArtistRef(folder.ArtistName, null) : MusicArtistRef.Unknown, false);
+
+        // Prefer one lead across the record even when a duet lists the other singer first.
+        // A common guest who never leads a song cannot turn a compilation into their album.
+        var leads = credits.Select(list => list[0]).ToList();
+        var distinct = leads.Select(a => TitleNormalizer.Normalize(a.Name)).Distinct(StringComparer.Ordinal).ToList();
+        if (distinct.Count > 1)
         {
-            var name = MostCommonByNormalized(albumArtistTags)!;
-            var normalized = TitleNormalizer.Normalize(name);
-            var id = MostCommon(group.Where(track => track.Tags.AlbumArtists.Count > 0
-                                                     && TitleNormalizer.Normalize(track.Tags.AlbumArtists[0]) == normalized)
-                                     .Select(track => track.Tags.MusicBrainzAlbumArtistIds.FirstOrDefault()));
-            return (new MusicArtistRef(name, id), false);
+            var shared = distinct.Where(name => credits.All(list => list.Any(a => TitleNormalizer.Normalize(a.Name) == name))).ToList();
+            if (shared.Count == 1) leads = leads.Where(a => TitleNormalizer.Normalize(a.Name) == shared[0]).ToList();
+            else if (tagged.Count == 0) return (MusicArtistRef.VariousArtists, true);
         }
 
-        // No album-artist tag: the primary track artist when every tagged track agrees.
-        var primaries = group.Select(track => PrimaryArtist(track))
-                             .Where(artist => artist != null)
-                             .Cast<(string Name, string? Id)>()
-                             .ToList();
-        var distinct = primaries.Select(artist => TitleNormalizer.Normalize(artist.Name)).Distinct(StringComparer.Ordinal).Count();
-        if (distinct == 1)
-        {
-            var name = MostCommonByNormalized(primaries.Select(artist => artist.Name))!;
-            var id = MostCommon(primaries.Select(artist => artist.Id));
-            return (new MusicArtistRef(name, id), false);
-        }
-        if (distinct > 1) return (MusicArtistRef.VariousArtists, true);
-
-        return (folder.ArtistName != null ? new MusicArtistRef(folder.ArtistName, null) : MusicArtistRef.Unknown, false);
+        var name = MostCommonByNormalized(leads.Select(a => a.Name))!;
+        var normalized = TitleNormalizer.Normalize(name);
+        var matches = leads.Where(a => TitleNormalizer.Normalize(a.Name) == normalized).ToList();
+        var id = MostCommon(matches.Select(a => a.MusicBrainzId));
+        var lead = matches.FirstOrDefault(a => a.MusicBrainzId == id && a.JoinedCredit != null)
+                   ?? matches.First(a => a.MusicBrainzId == id);
+        return (lead with { Name = name }, false);
     }
 
-    /// <summary> First tagged performer without featured artists, else the file-name artist. </summary>
-    private static (string Name, string? Id)? PrimaryArtist(PreparedTrack track)
+    private static MusicTrackClassification BuildTrack(CreditedTrack credit, MusicArtistRef albumArtist)
     {
-        var tagged = track.Tags.Artists.FirstOrDefault();
-        if (tagged != null)
-        {
-            var main = Featuring().Split(tagged)[0].Trim().TrimEnd('(', '[').Trim();
-            return (main.Length > 0 ? main : tagged, track.Tags.MusicBrainzArtistIds.FirstOrDefault());
-        }
-        return track.NameArtist != null ? (track.NameArtist, null) : null;
-    }
-
-    private static MusicTrackClassification BuildTrack(PreparedTrack track, MusicArtistRef albumArtist)
-    {
+        var track = credit.Track;
         var tags = track.Tags;
         var title = tags.Title ?? track.NameTitle;
         var number = tags.Track ?? track.NameTrack;
         var disc = tags.Disc ?? track.FolderDisc ?? track.NameDisc ?? 1;
 
-        var artists = TrackArtists(tags, track.NameArtist);
-        var artistName = tags.Artists.Count > 0 ? string.Join(", ", tags.Artists)
-                         : track.NameArtist ?? albumArtist.Name;
-        if (artists.Count == 0 && !albumArtist.IsVariousArtists) artists = [albumArtist];
+        var artists = credit.Artists;
+        if (artists.Count == 0 && !albumArtist.IsVariousArtists)
+            artists = credit.AlbumArtists.Count > 0 ? credit.AlbumArtists : [albumArtist];
+        var artistName = tags.ArtistCredit ?? (tags.Artists.Count > 0 ? string.Join(", ", tags.Artists)
+                         : track.NameArtist ?? (credit.AlbumArtists.Count > 1 ? string.Join(", ", tags.AlbumArtists) : albumArtist.Name));
 
         var normalizedTitle = TitleNormalizer.Normalize(title);
         if (normalizedTitle.Length == 0) normalizedTitle = TitleNormalizer.Normalize(LibraryPaths.GetFileName(track.Input.Path));
@@ -616,30 +611,6 @@ public static partial class MusicFolderClassifier
         };
     }
 
-    /// <summary> Every tagged performer, then featured artists named inside a value ("A feat. B" → A, B). </summary>
-    private static IReadOnlyList<MusicArtistRef> TrackArtists(MusicTrackTags tags, string? nameArtist)
-    {
-        var result = new List<MusicArtistRef>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var alignedIds = tags.MusicBrainzArtistIds.Count == tags.Artists.Count;
-        for (var i = 0; i < tags.Artists.Count; i++)
-        {
-            var pieces = Featuring().Split(tags.Artists[i])
-                                    .Select(piece => piece.Trim().Trim('(', ')', '[', ']').Trim())
-                                    .Where(piece => piece.Length > 0)
-                                    .ToList();
-            for (var j = 0; j < pieces.Count; j++)
-            {
-                string? id = null;
-                if (j == 0 && alignedIds) id = tags.MusicBrainzArtistIds[i];
-                else if (j == 0 && i == 0 && tags.MusicBrainzArtistIds.Count >= 1 && tags.Artists.Count == 1) id = tags.MusicBrainzArtistIds[0];
-                var artist = new MusicArtistRef(pieces[j], id);
-                if (seen.Add(artist.Key)) result.Add(artist);
-            }
-        }
-        if (result.Count == 0 && nameArtist != null) result.Add(new MusicArtistRef(nameArtist, null));
-        return result;
-    }
 
     /******************************************************************
      *  Cover art

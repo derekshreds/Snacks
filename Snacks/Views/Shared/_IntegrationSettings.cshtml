@@ -4,29 +4,18 @@
         <div class="text-muted text-center py-2"><small>No destinations configured</small></div>
     </div>
 
-    <div class="row g-2 mb-3">
-        <div class="col-md-3">
-            <input type="text" class="form-control form-control-sm" id="newNotifName" placeholder="Name">
-        </div>
-        <div class="col-md-3">
-            <select class="form-select form-select-sm" id="newNotifType">
-                <option value="webhook">Webhook</option>
-                <option value="ntfy">ntfy</option>
-                <option value="apprise">Apprise</option>
-            </select>
-        </div>
-        <div class="col-md-4">
-            <input type="text" class="form-control form-control-sm" id="newNotifUrl" placeholder="https://…">
-        </div>
-        <div class="col-md-2">
-            <button class="btn btn-sm btn-outline-primary w-100" id="addNotifDestination">
-                <i class="fas fa-plus"></i> Add
-            </button>
-        </div>
-        <div class="col-md-6">
-            <input type="password" class="form-control form-control-sm" id="newNotifSecret" placeholder="Secret (optional — signs webhook POSTs with HMAC-SHA256)">
-        </div>
+    <div class="notification-add">
+        <input type="text" class="form-control form-control-sm" id="newNotifName" placeholder="Name" aria-label="Destination name">
+        <select class="form-select form-select-sm" id="newNotifType" aria-label="Destination type">
+            <option value="webhook">Webhook</option>
+            <option value="ntfy">ntfy</option>
+            <option value="apprise">Apprise</option>
+        </select>
+        <input type="text" class="form-control form-control-sm" id="newNotifUrl" placeholder="https://…" aria-label="Destination URL">
+        <input type="password" class="form-control form-control-sm" id="newNotifSecret" placeholder="Secret (optional)" aria-label="Webhook secret" aria-describedby="newNotifSecretHelp" autocomplete="new-password">
+        <button type="button" class="btn btn-sm btn-outline-primary" id="addNotifDestination"><i class="fas fa-plus"></i> Add</button>
     </div>
+    <div id="newNotifSecretHelp" class="form-text">A secret signs webhook requests with HMAC-SHA256.</div>
 
     <h6 class="fw-semibold mt-3">Events</h6>
     <div class="row g-2">

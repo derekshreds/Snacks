@@ -251,7 +251,19 @@ public static class ItemSummaries
 
         var states = await UserStates.ReadAsync(db, principal, rows.Select(row => (row.Id, row.Type)).ToList(), cancellationToken);
 
-        return rows.Select(row => Summary(row, refs, genres, states, tokens)).ToList();
+        // Availability on the artist row rolls up from albums. A guest found through search can
+        // still play and queue songs from albums owned by someone else.
+        var guests = rows.Where(row => row.Type == CatalogItemType.Artist && !row.IsAvailable).Select(row => row.Id).ToArray();
+        var playableGuests = guests.Length == 0 ? null : await (
+            from credit in db.TrackArtists
+            where guests.Contains(credit.ArtistId)
+            join track in PlayerPolicy.Items(db, principal, requireAvailable: true) on credit.TrackId equals track.Id
+            select credit.ArtistId).Distinct().ToHashSetAsync(cancellationToken);
+        return rows.Select(row =>
+        {
+            var item = Summary(row, refs, genres, states, tokens);
+            return playableGuests?.Contains(row.Id) == true ? item with { Available = true } : item;
+        }).ToList();
     }
 
     /******************************************************************

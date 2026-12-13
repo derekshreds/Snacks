@@ -265,6 +265,46 @@
 }
 #mediaServerSaveStatus { flex: 1 1 12rem; }
 #mediaServerSaveStatus:empty { display: none; }
+
+/* A long address or a full-width password field must never squeeze the destination name. */
+.notification-dest-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "toggle name actions" "toggle address actions";
+    align-items: center;
+    gap: .18rem .8rem;
+    padding: .65rem .8rem;
+    border: 1px solid var(--border-color);
+    border-radius: .55rem;
+    background: var(--bg-input);
+}
+.notification-dest-row + .notification-dest-row { margin-top: .5rem; }
+.notification-dest-row:has(.dest-secret) {
+    grid-template-columns: auto minmax(0, 1fr) 16rem auto;
+    grid-template-areas: "toggle name secret actions" "toggle address secret actions";
+}
+.dest-switch { grid-area: toggle; display: flex; align-items: center; min-height: 2.5rem; cursor: pointer; }
+#settingsModal .dest-switch .form-check-input { align-self: center; }
+.dest-name { grid-area: name; }
+.dest-address { grid-area: address; min-width: 0; display: flex; align-items: center; gap: .5rem; }
+.dest-address .badge { flex: none; }
+.dest-url { min-width: 0; font-size: .85rem; }
+.dest-secret { grid-area: secret; min-width: 0; }
+.dest-actions { grid-area: actions; display: flex; gap: .45rem; }
+.dest-actions .btn { min-width: 2.35rem; }
+.notification-add {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 8.5rem minmax(0, 1.5fr) minmax(10rem, 1fr) auto;
+    gap: .5rem;
+}
+.notification-add > * { min-width: 0; }
+
+/* Keep the action at its natural size when a service returns a long error. */
+#integrationsTab [id$="TestResult"] { flex: 1 1 0; min-width: 0; }
+#integrationsTab .btn:has(+ [id$="TestResult"]) { align-self: flex-start; white-space: nowrap; }
+#settingsModal .scheduling-node-section > summary { flex-wrap: wrap; }
+#settingsModal .scheduling-node-section .node-role-badge { flex: none; white-space: nowrap; }
+
 .policy-jumps {
     display: flex;
     flex-wrap: wrap;
@@ -305,12 +345,29 @@
     #settingsModal #advancedVideoBody details .row:has(#advancedVideoValidate) > div { width: 25%; }
     #settingsModal #advancedVideoBody details .row.align-items-end > div:has(#advancedVideoValidate) { width: 100%; }
 }
+@container (max-width: 46rem) {
+    .notification-add { grid-template-columns: minmax(0, 1fr) 8.5rem; }
+    #newNotifUrl { grid-column: 1 / -1; }
+}
+@container (max-width: 23rem) {
+    .notification-add { grid-template-columns: minmax(0, 1fr); }
+}
 @container (max-width: 630px) {
+    .notification-dest-row, .notification-dest-row:has(.dest-secret) {
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        grid-template-areas: "toggle name actions" "address address address";
+        gap: .45rem .6rem;
+        padding: .5rem .65rem .7rem;
+    }
+    .notification-dest-row:has(.dest-secret) {
+        grid-template-areas: "toggle name actions" "address address address" "secret secret secret";
+    }
+    .dest-actions .btn { min-width: 40px; }
     .preset-grid { grid-template-columns: minmax(0, 1fr); }
     .preset-grid .preset-card { padding: .75rem; }
     #settingsModal .encoder-panel .row > :is(.col-md-3, .col-md-4, .col-md-6, .col-md-2) { width: 100%; }
     #settingsModal #advancedVideoBody details .row.align-items-end > div { width: 50%; }
-    #settingsModal .scheduling-node-section > summary { flex-wrap: wrap; }
+    #settingsModal #advancedVideoBody details .row:has(#advancedVideoValidate) > div { width: 50%; }
     #settingsModal .scheduling-rows, #settingsModal .scheduling-rows + div { padding-left: 0 !important; }
 }
 @media (max-width: 991.98px) {

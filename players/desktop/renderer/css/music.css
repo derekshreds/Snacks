@@ -145,7 +145,7 @@ snacks-track-list { display: block; }
 .track-list-body {
   --track-num-w: 40px;
   --track-row-h: round(up, 3.5rem, 2px);
-  --track-more-w: var(--control-h-sm);
+  --track-more-w: calc(3 * var(--control-h-sm) + 2 * var(--space-1));
   position: relative; /* the row fill's offset parent */
 }
 .track-disc {
@@ -163,7 +163,7 @@ snacks-track-list { display: block; }
 .track-disc:first-of-type { margin-top: 0; }
 .track-disc .icon { width: var(--icon-inline); height: var(--icon-inline); }
 .track-rows { display: flex; flex-direction: column; }
-/* The row button and its pointer-only "more" button share one grid cell (no positioned row, so the rows
+/* The row button and its pointer actions share one grid cell (no positioned row, so the rows
    are the fill's offset children and the fill covers the whole row). */
 .track-row { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; }
 .track-row > * { grid-area: 1 / 1; }
@@ -249,9 +249,11 @@ html:not([data-music-state="playing"]) .track-row[data-playing] .track-main[data
 .track-album { font-size: var(--fs-body-sm); }
 .track-duration { font-size: var(--fs-body-sm); font-variant-numeric: tabular-nums; }
 .track-row[data-unavailable] .track-main { opacity: 0.45; }
-/* Pointer-only "more" (keyboard: the context-menu key; remote: long-press OK). */
+/* Reserve room for the actions so durations stay aligned as the pointer moves. */
 .track-more {
-  --btn-h: var(--control-h-sm);
+  display: flex;
+  gap: var(--space-1);
+  transition: opacity var(--t-label) var(--ease-out);
   position: relative;
   z-index: 2;
   justify-self: end;
@@ -259,6 +261,7 @@ html:not([data-music-state="playing"]) .track-row[data-playing] .track-main[data
   opacity: 0;
   pointer-events: none;
 }
+.track-more .btn { --btn-h: var(--control-h-sm); }
 html[data-input="pointer"] .track-row[data-has-current] .track-more { opacity: 1; pointer-events: auto; }
 html[data-tv] .track-more { display: none; }
 /* TV: no "more" column at all (no trailing gap), so the duration sits at the row's edge like everything else. */

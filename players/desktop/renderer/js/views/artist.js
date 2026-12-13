@@ -20,7 +20,7 @@ import { errorState } from '../components/empty-state.js';
 import { skeletonLines } from '../components/skeleton.js';
 import { albumCard, coverImage, heroCoverBox, redrawOnResize } from '../components/album-card.js';
 import { playItem, playTracks } from '../music/player.js';
-import { openArtistMenu } from '../music/menus.js';
+import { openArtistMenu, openQueueMenu } from '../music/menus.js';
 import '../components/track-list.js';
 import '../components/shelf.js';
 
@@ -66,6 +66,8 @@ function hero(artist) {
             ${icon('play')}<span>Play</span></button>
           <button class="btn btn-secondary btn-lg" data-look="platter" data-focus-key="artist:shuffle" ?disabled=${!top.length && !albums.length}
               @click=${() => playItem(artist, { shuffle: true })}>${icon('shuffle')}<span>Shuffle</span></button>
+          <button class="btn btn-secondary btn-lg" data-look="platter" data-focus-key="artist:queue" aria-haspopup="menu" ?disabled=${!top.length}
+              @click=${(event) => openQueueMenu(artist, event.currentTarget)}>${icon('queue')}<span>Queue</span>${icon('chevron-down')}</button>
           <button class="btn btn-secondary btn-lg btn-icon" data-look="platter" data-focus-key="artist:more" aria-label="More options" aria-haspopup="menu"
               @click=${(event) => openArtistMenu(artist, event.currentTarget)}>${icon('more')}</button>
         </div>

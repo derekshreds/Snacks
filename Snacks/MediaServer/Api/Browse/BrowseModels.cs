@@ -210,7 +210,7 @@ public record ItemSummaryView
     /// <summary> When the item was added. </summary>
     public DateTime AddedAt { get; init; }
 
-    /// <summary> Whether an available file backs it (or a descendant). </summary>
+    /// <summary> Whether an available file backs it, a descendant or a song credited to the artist. </summary>
     public bool Available { get; init; }
 
     /// <summary> The profile's state. </summary>

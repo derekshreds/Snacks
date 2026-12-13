@@ -170,6 +170,11 @@ export function artistCard(item, opts = {}) {
   const title = item.title || 'Unknown artist';
   const subtitle = opts.subtitle ?? '';
   const menu = menuHandler(item, openArtistMenu);
+  const more = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    openArtistMenu(item, event.currentTarget);
+  };
   return html`<article class="card card--artist artist-card" data-context @contextmenu=${menu} @snacks-context=${menu}>
     <a class="card-link" data-look="tile" href=${opts.href ?? `#/artist/${item.id}`} data-focus-key=${opts.focusKey ?? `item-${item.id}`}
         aria-label=${joinMeta([title, subtitle], ', ')}>
@@ -181,6 +186,10 @@ export function artistCard(item, opts = {}) {
         ${subtitle ? html`<div class="card-subtitle">${subtitle}</div>` : nothing}
       </div>
     </a>
+    <div class="card-actions-box"><div class="card-actions">
+      <button class="btn btn-secondary btn-icon" tabindex="-1" data-focus-skip aria-haspopup="menu"
+          aria-label="More options for ${title}" @click=${more}>${icon('more')}</button>
+    </div></div>
   </article>`;
 }
 

@@ -76,6 +76,7 @@ import com.snacks.player.tv.ui.PlayGlyph
 import com.snacks.player.tv.ui.PosterCard
 import com.snacks.player.tv.ui.ProgressLine
 import com.snacks.player.tv.ui.Screen
+import com.snacks.player.tv.ui.SnacksIcon
 import com.snacks.player.tv.ui.initialFocus
 import com.snacks.player.tv.ui.returnFocus
 import com.snacks.player.tv.ui.player.clock
@@ -105,8 +106,9 @@ fun AlbumBody(
     // Back from Now Playing opened from a song: focus goes back to that song (Play stands aside).
     val opener = com.snacks.player.tv.ui.LocalOpener.current
     val returning = com.snacks.player.tv.ui.returningToOpener()
-    val play: (Int) -> Unit = { index ->
+    val play: (Int) -> Unit = play@{ index ->
         val (queue, start) = MusicRules.queue(album.tracks, album.tracks.getOrNull(index)?.id)
+        if (queue.isEmpty()) return@play
         graph.music.play(album, queue, start)
         navigator.push(Screen.NowPlaying)
     }
@@ -140,7 +142,7 @@ fun AlbumBody(
                         style = MaterialTheme.typography.bodyMedium, color = Palette.Text2,
                     )
                     Spacer(Modifier.height(20.dp))
-                    // Play (btn-lg, primary), Shuffle, and More (⋯) with the artist's page (album.js actions).
+                    // Album transport, queue actions, and the artist's page.
                     var more by remember { mutableStateOf(false) }
                     // Down from the top bar comes back here, to the button that was current.
                     Row(Modifier.focusHandle(pageTop).buttonRow(), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -152,6 +154,7 @@ fun AlbumBody(
                                 navigator.push(Screen.NowPlaying)
                             }
                         }, large = true, icon = "shuffle")
+                        if (album.tracks.any { it.available }) QueueButton(graph.music, album)
                         album.artist?.let { artist ->
                             // Its menu is a window of its own: when it closes (a choice or Back), focus comes back to More,
                             // asked again until it has landed (as the title page's More).
@@ -185,9 +188,11 @@ fun AlbumBody(
         }
         itemsIndexed(album.tracks, key = { _, track -> track.id }) { index, track ->
             com.snacks.player.tv.ui.PageItem(scroll, index + 1, kind = com.snacks.player.tv.ui.PageScrollPolicy.Kind.Row, tag = "album-tracks") {
+            val actions = remember(track.id) { QueueAnchor() }
             FocusSurface(
                 onClick = { opener?.opening("track:${track.id}"); play(index) },
-                modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp).returnFocus("track:${track.id}"),
+                onLongClick = actions::show,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp).returnFocus("track:${track.id}").then(actions.modifier),
                 focusedScale = 1f,
                 container = androidx.compose.ui.graphics.Color.Transparent,
                 // The current song brightens on a soft platter; its text stays light (no white box).
@@ -204,6 +209,8 @@ fun AlbumBody(
                 ) {
                     Text((track.index ?: (index + 1)).toString(), Modifier.width(22.dp), style = MaterialTheme.typography.bodyMedium, color = Palette.Text2)
                     CutText(track.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = Palette.Text, maxLines = 1)
+                    if (actions.focused) QueueHint()
+                    actions.Popup(graph.music, track, source = album)
                     // (The title takes what is left after the time and the row's gap: the two never touch.)
                     track.durationSeconds?.let {
                         Spacer(Modifier.width(com.snacks.player.tv.ui.ROW_TRAILING_GAP))
@@ -236,8 +243,10 @@ fun ArtistBody(
         val tracks = artist.topTracks
         if (tracks.isNotEmpty()) {
             val (queue, start) = MusicRules.queue(tracks, tracks.getOrNull(index)?.id)
-            if (shuffle) graph.music.play(null, queue.shuffled(), 0, from = artist) else graph.music.play(null, queue, start, from = artist)
-            navigator.push(Screen.NowPlaying)
+            if (queue.isNotEmpty()) {
+                if (shuffle) graph.music.play(null, queue.shuffled(), 0, from = artist) else graph.music.play(null, queue, start, from = artist)
+                navigator.push(Screen.NowPlaying)
+            }
         }
     }
     // The desktop artist page (artist.js:48-88, music.css:311-399): the portrait (or a 2 × 2 mosaic of the albums) over a
@@ -285,6 +294,7 @@ fun ArtistBody(
                         Row(Modifier.focusHandle(pageTop).buttonRow(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                             PillButton("Play", onClick = { playTop(0, false) }, primary = true, large = true, icon = "play", modifier = Modifier.initialFocus(!returning))
                             PillButton("Shuffle", onClick = { playTop(0, true) }, large = true, icon = "shuffle")
+                            if (artist.topTracks.any { it.available }) QueueButton(graph.music, artist)
                         }
                     }
                 }
@@ -300,9 +310,11 @@ fun ArtistBody(
             at += artist.topTracks.take(5).size
             itemsIndexed(artist.topTracks.take(5), key = { _, track -> "top:${track.id}" }) { index, track ->
                 com.snacks.player.tv.ui.PageItem(scroll, songsFrom + index, first = artist.topTracks.isEmpty(), kind = com.snacks.player.tv.ui.PageScrollPolicy.Kind.Row) {
+                val actions = remember(track.id) { QueueAnchor() }
                 FocusSurface(
                     onClick = { opener?.opening("song:${track.id}"); playTop(index, false) },
-                    modifier = Modifier.padding(horizontal = 48.dp).fillMaxWidth().padding(vertical = 1.dp).returnFocus("song:${track.id}").debugFocus { "song ${track.title}" },
+                    onLongClick = actions::show,
+                    modifier = Modifier.padding(horizontal = 48.dp).fillMaxWidth().padding(vertical = 1.dp).returnFocus("song:${track.id}").debugFocus { "song ${track.title}" }.then(actions.modifier),
                     focusedScale = 1f,
                     container = androidx.compose.ui.graphics.Color.Transparent,
                     focusedContainer = Palette.RowCurrent,
@@ -317,6 +329,8 @@ fun ArtistBody(
                     ) {
                         Text("${index + 1}", Modifier.width(22.dp), style = MaterialTheme.typography.bodyMedium, color = Palette.Text2)
                         CutText(track.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = Palette.Text, maxLines = 1)
+                        if (actions.focused) QueueHint()
+                        actions.Popup(graph.music, track, source = artist)
                         // (The title takes what is left after the album, the time and the row's gaps: none of them touch.)
                         track.album?.title?.let {
                             Spacer(Modifier.width(com.snacks.player.tv.ui.ROW_TRAILING_GAP))
@@ -363,7 +377,15 @@ fun ArtistBody(
     }
 }
 
-/** What plays: the cover, the track, the album's queue, and Previous / Play-Pause / Next (the media keys work anywhere). */
+@Composable
+private fun QueueHint() {
+    Row(Modifier.padding(start = 12.dp).rowTrailing(), verticalAlignment = Alignment.CenterVertically) {
+        SnacksIcon("queue", Palette.Accent, 13.dp)
+        Text("Hold OK to queue", Modifier.padding(start = 5.dp), style = MaterialTheme.typography.labelMedium, color = Palette.Text2)
+    }
+}
+
+/** The current track, its cover, the queue in play order, and the transport. */
 @Composable
 fun NowPlayingScreen(graph: AppGraph, navigator: Navigator) {
     val state by graph.music.state.collectAsState()
@@ -469,7 +491,7 @@ fun NowPlayingScreen(graph: AppGraph, navigator: Navigator) {
                     )
                 }
                 CutText(
-                    listOfNotNull(track.artistName ?: state.album?.artist?.title ?: track.artist?.title, albumTitle).joinToString("  ·  "),
+                    listOfNotNull(track.artistName ?: track.artist?.title ?: track.grandparent?.title ?: state.album?.artist?.title ?: state.album?.artistName, albumTitle).joinToString("  ·  "),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium), color = Palette.Text2, maxLines = 1,
                 )
                 Spacer(Modifier.height(24.dp))
@@ -516,9 +538,15 @@ fun NowPlayingScreen(graph: AppGraph, navigator: Navigator) {
             ) {
                 // Down on the queue's last row stays on it (as Up on its first and the far edge sideways do): it never drops to
                 // the controls below and to the left of the queue.
+                val playingPosition = remember(state.order, state.index) { state.order.indexOf(state.index).coerceAtLeast(0) }
+                val queueScroll = androidx.compose.foundation.lazy.rememberLazyListState(playingPosition)
+                var browsing by remember { mutableStateOf(false) }
+                androidx.compose.runtime.LaunchedEffect(playingPosition) {
+                    if (!browsing) queueScroll.scrollToItem(playingPosition)
+                }
                 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
                 LazyColumn(
-                    Modifier.testTag("now-playing-queue")
+                    Modifier.testTag("now-playing-queue").onFocusChanged { browsing = it.hasFocus }
                         .focusProperties {
                             exit = { direction ->
                                 if (direction == androidx.compose.ui.focus.FocusDirection.Down) androidx.compose.ui.focus.FocusRequester.Cancel
@@ -526,14 +554,17 @@ fun NowPlayingScreen(graph: AppGraph, navigator: Navigator) {
                             }
                         }
                         .focusGroup(),
+                    state = queueScroll,
                 ) {
-                    itemsIndexed(state.queue, key = { _, item -> item.id }) { index, item ->
+                    itemsIndexed(state.order, key = { _, index -> state.entries[index].key }) { position, index ->
+                        val entry = state.entries[index]
+                        val item = entry.track
                         val current = index == state.index
-                        val place = (if (current) Modifier.focusHandle(playingRow) else Modifier).then(if (index == 0) Modifier.focusHandle(firstRow) else Modifier)
-                        if (index == 0 || index == state.index || index == state.index + 1) {
-                            val heading = if (current) "NOW PLAYING" else if (index == state.index + 1) "UP NEXT" else null
+                        val place = (if (current) Modifier.focusHandle(playingRow) else Modifier).then(if (position == 0) Modifier.focusHandle(firstRow) else Modifier)
+                        if (current || position == playingPosition + 1) {
+                            val heading = if (current) "NOW PLAYING" else "UP NEXT"
                             // The menus' caps label.
-                            heading?.let { Text(it, Modifier.padding(start = 6.dp, top = if (current) 0.dp else 12.dp, bottom = 6.dp), style = com.snacks.player.tv.ui.MenuHeaderTextStyle, color = Palette.Text3) }
+                            Text(heading, Modifier.padding(start = 6.dp, top = if (current) 0.dp else 12.dp, bottom = 6.dp), style = com.snacks.player.tv.ui.MenuHeaderTextStyle, color = Palette.Text3)
                         }
                         FocusSurface(
                             onClick = { graph.music.skipTo(index) },
@@ -552,15 +583,15 @@ fun NowPlayingScreen(graph: AppGraph, navigator: Navigator) {
                             Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(32.dp).clip(RoundedCornerShape(3.dp)).background(Palette.Surface4)) {
                                     // The album's cover, else the track's own or its album's; with none, the cards' own art under it.
-                                    val art = cover(state.album) ?: MusicRules.albumCover(item) ?: com.snacks.player.tv.ui.posterPath(item)
-                                    com.snacks.player.tv.ui.FallbackArt(state.album?.title ?: item.album?.title ?: item.parent?.title ?: item.title, Modifier.fillMaxSize(), showTitle = false, glyph = "music")
+                                    val art = cover(entry.album) ?: MusicRules.albumCover(item) ?: com.snacks.player.tv.ui.posterPath(item)
+                                    com.snacks.player.tv.ui.FallbackArt(entry.album?.title ?: item.album?.title ?: item.parent?.title ?: item.title, Modifier.fillMaxSize(), showTitle = false, glyph = "music")
                                     AsyncImage(model = Artwork.url(base, art, 92), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                     if (current) PlayingBars(state.playing, Modifier.fillMaxSize())
                                 }
                                 Spacer(Modifier.width(8.dp))
                                 Column(Modifier.weight(1f)) {
                                     CutText(item.title, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = Palette.Text, maxLines = 1)
-                                    (item.artistName ?: state.album?.artist?.title)?.let { CutText(it, style = MaterialTheme.typography.labelMedium, color = Palette.Text2, maxLines = 1) }
+                                    (item.artistName ?: item.artist?.title ?: item.grandparent?.title ?: entry.album?.artist?.title ?: entry.album?.artistName)?.let { CutText(it, style = MaterialTheme.typography.labelMedium, color = Palette.Text2, maxLines = 1) }
                                 }
                                 // (The title takes what is left after the time and the row's gap: the two never touch.)
                                 item.durationSeconds?.let {

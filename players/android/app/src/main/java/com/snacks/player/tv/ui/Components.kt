@@ -1640,9 +1640,12 @@ fun PosterCard(item: Item, base: String?, width: Dp, onClick: () -> Unit, onFocu
     // Albums, artists and tracks have square covers; video has 2:3 posters. An artist is a tile like any other (the 02:16
     // look): its picture in the card's rounded square, else the designed card with its name.
     val square = isSquareCard(item)
+    val music = if (square && item.available) com.snacks.player.tv.ui.music.LocalMusic.current else null
+    val queue = if (music != null) remember(item.id) { com.snacks.player.tv.ui.music.QueueAnchor() } else null
     FocusSurface(
         onClick = onClick,
-        modifier = modifier.width(width).aspectRatio(if (square) 1f else 2f / 3f).onFocusChanged { if (it.isFocused) onFocused() },
+        onLongClick = queue?.let { it::show },
+        modifier = modifier.then(queue?.modifier ?: Modifier).width(width).aspectRatio(if (square) 1f else 2f / 3f).onFocusChanged { if (it.isFocused) onFocused() },
         shape = CardShape,
     ) {
         Box(Modifier.fillMaxSize()) {
@@ -1664,6 +1667,7 @@ fun PosterCard(item: Item, base: String?, width: Dp, onClick: () -> Unit, onFocu
             Catalog.progress(item)?.let { fraction ->
                 ProgressLine(fraction, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(8.dp))
             }
+            if (music != null && queue != null) queue.Popup(music, item)
         }
     }
 }

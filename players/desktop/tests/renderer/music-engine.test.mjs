@@ -477,6 +477,27 @@ test('enqueue starts an empty queue and "next" inserts after the current track',
   assert.equal(engine.track.id, 5, 'adding never interrupts');
 });
 
+test('Play next updates the preload without disturbing the paused song or the rest of the queue', async () => {
+  const { a, b, engine } = setup();
+  await engine.playTracks([track(1), track(2, 40), track(3)], { startIndex: 1 });
+  const current = engine.activeElement;
+  const standby = current === a ? b : a;
+  current.ready(40);
+  current.advance(13);
+  engine.pause();
+  const position = current.currentTime;
+  assert.match(standby.src, /items\/3\//);
+  await engine.enqueue([track(2)]);
+  await engine.enqueue([track(4), track(5)], { next: true });
+  assert.deepEqual(engine.queue.entries.map(entry => entry.track.id), [1, 2, 4, 5, 3, 2]);
+  assert.equal(engine.activeElement, current);
+  assert.equal(current.currentTime, position);
+  assert.equal(current.paused, true);
+  assert.match(standby.src, /items\/4\//);
+  await engine.next();
+  assert.equal(engine.track.id, 4);
+});
+
 test('stop keeps the queue and releases media ownership', async () => {
   const { engine, hub } = setup();
   await engine.playTracks([track(1), track(2)]);

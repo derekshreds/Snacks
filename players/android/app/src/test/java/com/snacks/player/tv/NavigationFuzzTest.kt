@@ -6096,6 +6096,107 @@ class NavigationFuzzTest {
     }
 
     @Test
+    fun musicQueueEditsKeepTheCurrentSongAndFollowTheDisplayedOrderEvenOnShuffle() {
+        val (graph, _) = launch(Start.HOME)
+        val music = graph.music
+        val tracks = (1..6).map { com.snacks.player.tv.api.Item(900 + it, type = "track", title = "Song $it", durationSeconds = 180.0) }
+        val album = com.snacks.player.tv.api.Item(600, type = "album", title = "First")
+        val other = album.copy(id = 601, title = "Second")
+        compose.runOnUiThread {
+            music.play(album, tracks, 1)
+            music.pause()
+            music.toggleShuffle()
+            music.cycleRepeat()
+            val playing = music.state.value.current
+            val remaining = music.state.value.order.drop(2).map { tracks[it].id }
+            music.enqueue(other, listOf(tracks[3], tracks[4].copy(available = false), tracks[5]), next = true)
+            music.enqueue(album, listOf(tracks[1]), next = false)
+            val s = music.state.value
+            assertEquals(listOf(901, 902, 904, 906) + remaining + 902, s.order.map { s.entries[it].track.id })
+            assertEquals(9, s.entries.map { it.key }.distinct().size)
+            assertEquals(playing, s.current)
+            assertTrue(s.shuffle)
+            assertEquals(androidx.media3.common.Player.REPEAT_MODE_ALL, s.repeat)
+            assertFalse(music.playRequested)
+            music.next()
+            assertEquals(904, music.state.value.current?.id)
+            assertEquals("Second", music.state.value.album?.title)
+            music.next()
+            assertEquals(906, music.state.value.current?.id)
+            for (id in remaining + listOf(902, 901)) {
+                music.next()
+                assertEquals(id, music.state.value.current?.id)
+                assertEquals("First", music.state.value.album?.title)
+            }
+            music.toggleShuffle()
+            assertEquals(s.entries.indices.toList(), music.state.value.order)
+            assertFalse(music.playRequested)
+            music.stop()
+        }
+    }
+
+    // Hold the stream open so Media3 doesn't skip past a missing track while the menu is open.
+    private fun holdMusicStream(fake: FakeSnacks) {
+        val answer = fake.media
+        fake.media = { request ->
+            if (request.path.substringBefore('?').endsWith("/stream"))
+                okhttp3.mockwebserver.MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE)
+            else answer?.invoke(request)
+        }
+    }
+
+    @Test
+    fun theRemoteMenuQueuesAnAlbumFromItsCardWithoutLeavingTheArtist() {
+        val (graph, _) = launch(Start.ARTIST, server = ::holdMusicStream)
+        loaded()
+        repeat(8) { if (!focusLabel().startsWith("card ")) key(AndroidKeyEvent.KEYCODE_DPAD_DOWN) }
+        assertEquals("card First Album", focusLabel())
+        val card = requireNotNull(focusedNode()).fetchSemanticsNode().id
+        key(AndroidKeyEvent.KEYCODE_MENU)
+        assertTrue("menu on Play next: ${focusedText()}", focusedText().contains("Play next"))
+        key(AndroidKeyEvent.KEYCODE_DPAD_DOWN)
+        key(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals("focus returns to the same album", card, focusedNode()?.fetchSemanticsNode()?.id)
+        assertEquals(listOf(41, 42, 43, 44), graph.music.state.value.entries.map { it.track.id })
+        assertEquals("First Album", graph.music.state.value.from?.title)
+        assertTrue(graph.music.playRequested)
+        compose.runOnUiThread { graph.music.stop() }
+    }
+
+    @Test
+    fun holdingASongQueuesJustThatSongAndTheAlbumButtonAppendsTheWholeAlbum() {
+        val (graph, _) = launch(Start.ALBUM, server = ::holdMusicStream)
+        loaded()
+        val music = graph.music
+        val first = com.snacks.player.tv.api.Item(920, type = "track", title = "First song")
+        compose.runOnUiThread {
+            music.enqueue(null, listOf(first, first.copy(id = 921)), next = false)
+            assertTrue(music.playRequested)
+            music.pause()
+        }
+        compose.onNode(hasText("Opening") and hasClickAction()).requestFocus()
+        settle(200)
+        hold(AndroidKeyEvent.KEYCODE_DPAD_CENTER, 3)
+        settle(600)
+        assertTrue("queue menu opens on Play next: ${focusedText()}", focusedText().contains("Play next"))
+        key(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(listOf(920, 41, 921), music.state.value.entries.map { it.track.id })
+        assertFalse(music.playRequested)
+        assertTrue("focus returns to the song", focusedText().contains("Opening"))
+        key(AndroidKeyEvent.KEYCODE_DPAD_UP)
+        repeat(3) { if (focusLabel() != "Queue") key(AndroidKeyEvent.KEYCODE_DPAD_RIGHT) }
+        assertEquals("queue button focused", "Queue", focusLabel())
+        key(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
+        assertTrue("queue opened: ${focusedText()}", focusedText().contains("Play next"))
+        key(AndroidKeyEvent.KEYCODE_DPAD_DOWN)
+        assertTrue("append focused: ${focusedText()}", focusedText().contains("Add to queue"))
+        key(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(listOf(920, 41, 921, 41, 42, 43, 44), music.state.value.entries.map { it.track.id })
+        assertFalse(music.playRequested)
+        compose.runOnUiThread { music.stop() }
+    }
+
+    @Test
     fun anAlbumThatPlayedToItsEndStartsAgainFromItsFirstTrack() {
         val (graph, _) = launch(Start.HOME)
         val tracks = (1..3).map { com.snacks.player.tv.api.Item(id = 900 + it, type = "track", title = "Song $it", durationSeconds = 30.0) }

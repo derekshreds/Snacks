@@ -79,6 +79,7 @@ fun SnacksTvApp(graph: AppGraph) {
       @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
       // Settings › Text size: every word but the subtitles at its scale (TextScaled).
       CompositionLocalProvider(
+          com.snacks.player.tv.ui.music.LocalMusic provides graph.music,
           LocalReduceMotion provides settings.reduceMotion, androidx.compose.foundation.LocalOverscrollConfiguration provides null,
           LocalTextScale provides com.snacks.player.tv.data.SettingsOptions.textScale(settings.textSize),
       ) { TextScaled {
@@ -103,7 +104,10 @@ fun SnacksTvApp(graph: AppGraph) {
                 auth.serverUrl == null -> ScopedViewModels("connect") { BackAsksExit { ConnectScreen(graph) } }
                 !auth.signedIn || auth.addingAccount -> ScopedViewModels("sign-in") { SignInScreen(graph) }
                 active == null -> ScopedViewModels("profiles") { BackAsksExit { ProfilesScreen(graph) } }
-                else -> key(active.id) { Browse(graph) }
+                else -> key(active.id) {
+                    Browse(graph)
+                    com.snacks.player.tv.ui.music.QueueNotice(graph.music, Modifier.align(androidx.compose.ui.Alignment.BottomCenter))
+                }
             }
             // The screen changed to is composed (with its Back handlers): a Back waiting for it goes now (MainActivity).
             androidx.compose.runtime.SideEffect { ScreenChanges.shown = ScreenChanges.count }

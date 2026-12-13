@@ -19,6 +19,7 @@ import { emptyState, errorState } from '../components/empty-state.js';
 import { skeletonShelf } from '../components/skeleton.js';
 import { searchKeypad } from '../components/search-keypad.js';
 import { musicCard } from '../components/album-card.js';
+import { openTrackMenu } from '../music/menus.js';
 import { focusFirst } from '../core/focus.js';
 import { isTv } from '../core/ui-prefs.js';
 import '../components/shelf.js';
@@ -118,7 +119,7 @@ function createSearch(ctx) {
   const cardOptions = (type) => {
     if (!optionsByType.has(type)) {
       optionsByType.set(type, type === 'album' || type === 'artist' || type === 'track'
-        ? { onPlay: (item) => playMusic(item) }
+        ? { onPlay: (item) => playMusic(item), onMenu: type === 'track' ? openTrackMenu : undefined }
         : {
           onToggleList: type === 'episode' ? null : toggleMyList,
           onMenu: (item, anchor) => openItemMenu(item, anchor, { onPlay: (_target, menuItem) => playItem(menuItem), list: type !== 'episode' }),

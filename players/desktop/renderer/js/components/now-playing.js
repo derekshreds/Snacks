@@ -217,7 +217,7 @@ class SnacksNowPlaying extends Component {
       <header class="np-header" data-focus-zone="row" data-focus-zone-key="np-header" data-focus-down=${hasByline ? 'np-byline' : 'np-scrubber'}>
         <button class="btn btn-secondary btn-icon np-close" data-look="platter" data-focus-key="np:close" aria-label="Close Now Playing"
             @click=${() => this.onClose?.()}>${icon('chevron-down')}</button>
-        <div class="np-context">${contextLink(queue.context)}</div>
+        <div class="np-context">${contextLink(queue.context ?? album)}</div>
         <button class="btn btn-secondary np-visual-toggle" data-look="platter" data-focus-key="np:visual" aria-haspopup="menu"
             @click=${(event) => this.#openVisualMenu(event.currentTarget)}>${icon('sparkles')}<span>Visualizer</span></button>
         <button class="btn btn-secondary np-queue-toggle" data-look="platter" data-focus-key="np:queue-toggle" aria-pressed=${this.queueOpen ? 'true' : 'false'}

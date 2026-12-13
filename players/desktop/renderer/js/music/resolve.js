@@ -74,5 +74,15 @@ export function createResolver({ loadItem }) {
     }
   }
 
-  return { forItem, album };
+  /** Queue a song by itself. Only a normal Play expands a song into its album. */
+  async function forQueue(item, { signal } = {}) {
+    if (!item || typeof item.id !== 'number' || item.available === false) return [];
+    if (item.type === 'track') return [item];
+    if (item.type !== 'album' && item.type !== 'artist') return [];
+    const field = item.type === 'album' ? 'tracks' : 'topTracks';
+    const detail = Array.isArray(item[field]) ? item : await loadItem(item.id, signal);
+    return (detail?.[field] ?? []).filter((track) => track.available !== false);
+  }
+
+  return { forItem, forQueue, album };
 }

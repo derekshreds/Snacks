@@ -103,8 +103,8 @@ public static class PlayerPolicy
     ///     any library (its library was deleted; a played or listed title is never purged) leaves them, and stays only in
     ///     Continue watching, My List and History. Leaves look at their own files, seasons and albums at their children's, shows
     ///     and artists at their grandchildren's; available items never reach the subqueries (<c>IsAvailable</c> first). An
-    ///     artist also at the tracks it is credited on (<see cref="TrackArtist"/>: a "feat." guest has no
-    ///     album of its own, and left browse and search although its tracks are in a library).
+    ///     artist also at the tracks it is credited on (<see cref="TrackArtist"/>), so a guest without albums
+    ///     can be found in search. The artist browser separately requires an album.
     /// </summary>
     /// <param name="db"> The context the items come from. </param>
     public static Expression<Func<CatalogItem, bool>> InSomeLibrary(MediaServerDbContext db)
@@ -152,7 +152,11 @@ public static class PlayerPolicy
         {
             var allowed     = policy.LibraryIds.ToArray();
             var memberships = db.CatalogItemLibraries;
-            items = items.Where(item => memberships.Any(member => member.CatalogItemId == item.Id && allowed.Contains(member.LibraryId)));
+            // Artist memberships roll up from albums. A guest can also be reached through a track
+            // in an allowed library, even if the guest owns no albums in that library.
+            items = items.Where(item => memberships.Any(member => member.CatalogItemId == item.Id && allowed.Contains(member.LibraryId))
+                || (item.Type == CatalogItemType.Artist && db.TrackArtists.Any(credit => credit.ArtistId == item.Id
+                    && memberships.Any(member => member.CatalogItemId == credit.TrackId && allowed.Contains(member.LibraryId)))));
         }
         return items;
     }

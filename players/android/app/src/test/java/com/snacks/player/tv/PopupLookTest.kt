@@ -602,6 +602,25 @@ class PopupLookTest {
     }
 
     @Test
+    fun aSongAndAnAlbumOfferTheSameQueueChoices() {
+        launch(item = 40)
+        quiet()
+        for ((target, name) in listOf("Queue" to "album-queue", "Opening" to "song-queue")) {
+            assertTrue("focus on $target", focusOnText(target))
+            if (target == "Queue") key(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
+            else hold(AndroidKeyEvent.KEYCODE_DPAD_CENTER, 3)
+            settle(500)
+            menuShape("menu-panel")
+            val choices = compose.onAllNodes(hasAnyAncestor(hasTestTag("menu-panel")) and hasClickAction())
+                .fetchSemanticsNodes().sortedBy { it.boundsInRoot.top }
+                .map { it.config[SemanticsProperties.Text].joinToString { text -> text.text } }
+            assertEquals(listOf("Play next", "Add to queue"), choices)
+            shot(name)
+            back()
+        }
+    }
+
+    @Test
     fun theTitleAndAlbumMoreMenus() {
         launch(item = 1)
         repeat(8) { if (focusLabel() != "More") key(AndroidKeyEvent.KEYCODE_DPAD_RIGHT) }

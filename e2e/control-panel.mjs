@@ -19,6 +19,15 @@ try {
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/api/**', route => {
         const request = route.request();
+        if (request.method() === 'GET' && new URL(request.url()).pathname === '/api/notifications/config') {
+            const url = 'https://example.invalid/webhooks/' + '1234567890'.repeat(16);
+            return route.fulfill({ json: { destinations: [
+                { type: 'webhook', name: 'Discord', url, enabled: true, hasSecret: true },
+                { type: 'webhook', name: 'Long'.repeat(40), url, enabled: false },
+                { type: 'ntfy', name: 'Updates', url, enabled: true },
+                { type: 'apprise', name: '', url, enabled: true },
+            ] } });
+        }
         if (request.method() === 'GET') return route.continue();
         writes.push(request.method() + ' ' + new URL(request.url()).pathname);
         return route.abort();
@@ -106,6 +115,35 @@ try {
         await $('#settingsPicker').selectOption(id);
         await $('#' + id + '.active').waitFor();
         if (id === 'mediaServerTab') await $('#mediaServerSettingsPanel').waitFor();
+        if (id === 'integrationsTab') {
+            const rows = $('#notificationDestinations .notification-dest-row');
+            await $('#integrationsTab details:has(#notificationDestinations) > summary').tap();
+            await rows.last().waitFor();
+            assert.equal(await rows.count(), 4);
+            assert.equal(await rows.locator('[data-secret]').count(), 2);
+            assert.equal(await rows.first().locator('.dest-name').innerText(), 'Discord');
+            await $('#plexTestResult').evaluate(el => {
+                el.closest('details').open = true;
+                el.textContent = 'Connection failed at https://example.invalid/' + 'x'.repeat(150);
+            });
+            for (const width of [320, 390, 768, 992, 1024, 1360]) {
+                await page.setViewportSize({ width, height: 844 });
+                assert(await rows.evaluateAll(items => items.every((row, i) => {
+                    const name = row.querySelector('.dest-name');
+                    const secret = row.querySelector('[data-secret]');
+                    return row.scrollWidth <= row.clientWidth + 1
+                        && name.offsetHeight <= parseFloat(getComputedStyle(name).lineHeight) + 1
+                        && (i === 1 || name.scrollWidth <= name.clientWidth + 1)
+                        && row.querySelector('.dest-url').clientWidth > 80
+                        && (!secret || secret.clientWidth >= 180)
+                        && [...row.querySelectorAll('button')].every(b => b.offsetWidth >= 32);
+                })), 'destination labels and controls at ' + width);
+                assert(await $('#testPlex').evaluate(b => b.offsetHeight < 50 && b.scrollWidth <= b.clientWidth + 1),
+                    'a long connection error must leave the Test button intact at ' + width);
+            }
+            await page.setViewportSize(phone);
+            await $('#integrationsTab details[open]').evaluateAll(details => details.forEach(d => { d.open = false; }));
+        }
         assert(await $('#settingsModal .tab-content').evaluate(el => el.scrollWidth <= el.clientWidth + 1), id);
     }
 
