@@ -74,6 +74,7 @@ public sealed class EncoderOptionsJsonContractTests
     // Output / scratch
     [InlineData("DeleteOriginalFile")]
     [InlineData("RetryOnFail")]
+    [InlineData("JobWatchdog")]
     [InlineData("CheckOutputDuration")]
     [InlineData("CheckOutputSize")]
     [InlineData("MinOutputSizePercent")]
@@ -286,6 +287,17 @@ public sealed class EncoderOptionsJsonContractTests
         parsed.PreserveOriginalAudio.Should().BeTrue();
         parsed.AudioOutputs.Should().BeEmpty();
         parsed.AdvancedVideo.Enabled.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Settings_saved_without_the_job_watchdog_keep_it_on_and_an_off_choice_round_trips()
+    {
+        JsonSerializer.Deserialize<EncoderOptions>("""{ "RetryOnFail": true }""", Opts)!
+            .JobWatchdog.Should().BeTrue("settings written before the option existed keep the watchdog");
+
+        var off  = new EncoderOptions { JobWatchdog = false };
+        var back = JsonSerializer.Deserialize<EncoderOptions>(JsonSerializer.Serialize(off, Opts), Opts)!;
+        back.JobWatchdog.Should().BeFalse();
     }
 
     [Fact]

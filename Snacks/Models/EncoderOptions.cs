@@ -279,6 +279,14 @@ public sealed class EncoderOptions
     /// <summary> When <see langword="true"/>, failed items are automatically re-queued once. </summary>
     public bool RetryOnFail { get; set; } = true;
 
+    /// <summary>
+    ///     When <see langword="true"/>, a job that shows no sign of life (no log line, status change or progress
+    ///     tick) for 15 minutes is aborted and failed, and the cluster master requeues a node's job that has been
+    ///     silent for 10. Off for hardware so slow that one step can outlast that: a job that truly hangs then runs
+    ///     until it is cancelled. A node that drops out is still caught by the heartbeat either way.
+    /// </summary>
+    public bool JobWatchdog { get; set; } = true;
+
     /// <summary> Percentage above target bitrate at which an already-efficient file is skipped. </summary>
     public int SkipPercentAboveTarget { get; set; } = 20;
 
@@ -446,6 +454,7 @@ public sealed class EncoderOptions
         RemoveBlackBorders         = RemoveBlackBorders,
         DeleteOriginalFile         = DeleteOriginalFile,
         RetryOnFail                = RetryOnFail,
+        JobWatchdog                = JobWatchdog,
         SkipPercentAboveTarget     = SkipPercentAboveTarget,
         CheckOutputDuration        = CheckOutputDuration,
         CheckOutputSize            = CheckOutputSize,

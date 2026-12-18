@@ -2573,6 +2573,14 @@ public class TranscodingService : IDisposable
     }
 
     /// <summary>
+    ///     Whether the per-job watchdog may abort a job: <see cref="EncoderOptions.JobWatchdog"/> from the live
+    ///     settings, so turning it off also spares a job already running, or from the job's own options before
+    ///     any settings are loaded.
+    /// </summary>
+    /// <param name="jobOptions"> The options the job runs with. </param>
+    private bool JobWatchdogOn(EncoderOptions jobOptions) => (_lastOptions ?? jobOptions).JobWatchdog;
+
+    /// <summary>
     ///     Records a Failed outcome for a job aborted by the per-job watchdog.
     ///     A watchdog cancel raises the same OperationCanceledException as a
     ///     user cancel, but nobody has set a terminal status — without this the
@@ -3710,7 +3718,8 @@ public class TranscodingService : IDisposable
             // Per-job watchdog: aborts the job if no log line, status change, or progress
             // tick has refreshed LastUpdatedAt for 15 minutes. Defends against hangs in
             // pre-encode stages (hardware-accel detection, FFprobe, crop-detect) that
-            // wouldn't be caught by FFmpeg's own no-output stall detection.
+            // wouldn't be caught by FFmpeg's own no-output stall detection. Holds off while
+            // JobWatchdog is off, for hardware so slow a step can outlast it.
             using var watchdogCts = new CancellationTokenSource();
             var watchdogTask = Task.Run(async () =>
             {
@@ -3719,6 +3728,7 @@ public class TranscodingService : IDisposable
                     while (!watchdogCts.IsCancellationRequested)
                     {
                         await Task.Delay(TimeSpan.FromSeconds(30), watchdogCts.Token);
+                        if (!JobWatchdogOn(options)) continue;
                         if ((DateTime.UtcNow - workItem.LastUpdatedAt) > TimeSpan.FromMinutes(15))
                         {
                             await LogAsync(workItem.Id, "Watchdog: no progress for 15 min — aborting job");
@@ -3978,6 +3988,7 @@ public class TranscodingService : IDisposable
                     workItem.Length = _ffprobeService.DurationStringToSeconds(workItem.Probe.Format.Duration);
             }
 
+            // Same per-job watchdog as ProcessWorkItemAsync, held off by JobWatchdog.
             using var watchdogCts = new CancellationTokenSource();
             var watchdogTask = Task.Run(async () =>
             {
@@ -3986,6 +3997,7 @@ public class TranscodingService : IDisposable
                     while (!watchdogCts.IsCancellationRequested)
                     {
                         await Task.Delay(TimeSpan.FromSeconds(30), watchdogCts.Token);
+                        if (!JobWatchdogOn(options)) continue;
                         if ((DateTime.UtcNow - workItem.LastUpdatedAt) > TimeSpan.FromMinutes(15))
                         {
                             await LogAsync(workItem.Id, "Watchdog: no music progress for 15 min — aborting job");

@@ -334,6 +334,7 @@ export function getEncoderOptions(prefix = 'settings', persist = true) {
         RemoveBlackBorders:     bool('RemoveBlackBorders'),
         DeleteOriginalFile:     bool('DeleteOriginalFile'),
         RetryOnFail:            bool('RetryOnFail', true),
+        JobWatchdog:            bool('JobWatchdog', true),
         CheckOutputDuration:    bool('CheckOutputDuration', true),
         CheckOutputSize:        bool('CheckOutputSize'),
         MinOutputSizePercent:   Math.max(0, num('MinOutputSizePercent', 5)),
@@ -604,6 +605,7 @@ export function applyEncoderOptionsToForm(prefix, saved) {
         set('RemoveBlackBorders',     pick('RemoveBlackBorders'));
         set('DeleteOriginalFile',     pick('DeleteOriginalFile'));
         set('RetryOnFail',            pick('RetryOnFail'));
+        set('JobWatchdog',            pick('JobWatchdog'));
         set('CheckOutputDuration',    pick('CheckOutputDuration'));
         set('CheckOutputSize',        pick('CheckOutputSize'));
         set('MinOutputSizePercent',   pick('MinOutputSizePercent'));

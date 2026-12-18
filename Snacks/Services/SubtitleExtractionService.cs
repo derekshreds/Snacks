@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Snacks.Services.Ocr;
 
 namespace Snacks.Services;
@@ -81,6 +80,7 @@ public sealed class SubtitleExtractionService
 
         // Disambiguate same-language tracks by suffixing .2, .3, … on collision.
         var langCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var clock      = ReadClock.For(workItem.Probe);
 
         // Acquired lazily on the first bitmap stream and released after the loop,
         // so two parallel encodes don't drive the shared Tesseract engines at the
@@ -110,13 +110,13 @@ public sealed class SubtitleExtractionService
                         ocrSlot ??= await _ocr.AcquireOcrSlotAsync(
                             Path.GetFileName(inputPath), log, ct);
                         var produced = await _ocr.ConvertBitmapToSrtAsync(
-                            inputPath, spec.StreamIndex, spec.Lang, spec.CodecName, outPath, log, ct);
+                            inputPath, spec.StreamIndex, spec.Lang, spec.CodecName, outPath, log, ct, clock);
                         if (!string.IsNullOrEmpty(produced))
                             written.Add(produced);
                     }
                     else
                     {
-                        await ExtractTextStreamAsync(inputPath, spec.StreamIndex, outFmt, outPath, log, ct);
+                        await ExtractTextStreamAsync(inputPath, spec.StreamIndex, outFmt, outPath, clock, log, ct);
                         if (File.Exists(outPath)) written.Add(outPath);
                     }
                 }
@@ -178,6 +178,7 @@ public sealed class SubtitleExtractionService
         Directory.CreateDirectory(tmpDir);
         var results    = new List<OcrMuxResult>();
         var langCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var clock      = ReadClock.For(workItem.Probe);
 
         // Held for the entire bitmap pass so a parallel encode's OCR work waits
         // until this movie's tracks are all done.
@@ -194,7 +195,7 @@ public sealed class SubtitleExtractionService
             try
             {
                 var produced = await _ocr.ConvertBitmapToSrtAsync(
-                    inputPath, spec.StreamIndex, spec.Lang, spec.CodecName, outPath, log, ct);
+                    inputPath, spec.StreamIndex, spec.Lang, spec.CodecName, outPath, log, ct, clock);
                 if (!string.IsNullOrEmpty(produced))
                     results.Add(new OcrMuxResult(produced, spec.Lang, spec.Title));
             }
@@ -223,6 +224,7 @@ public sealed class SubtitleExtractionService
         int               streamIndex,
         string            fmt,            // "srt" or "ass"
         string            outPath,
+        ReadClock?        clock,
         Func<string,Task> log,
         CancellationToken ct)
     {
@@ -231,44 +233,34 @@ public sealed class SubtitleExtractionService
 
         await log($"Extracting subtitle stream {streamIndex} → {Path.GetFileName(outPath)}");
 
-        // ArgumentList so quotes in filenames can't split/inject arguments.
-        var psi = new ProcessStartInfo(_ffmpegPath)
-        {
-            UseShellExecute        = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError  = true,
-            CreateNoWindow         = true,
-        };
-        foreach (var flag in new[] { "-y", "-i", inputPath, "-map", $"0:{streamIndex}", "-c:s", codec, outPath })
-            psi.ArgumentList.Add(flag);
-        using var proc = new Process { StartInfo = psi };
-        proc.Start();
-        // Drain streams to avoid deadlock on large stderr output.
-        var stdErrTask = proc.StandardError.ReadToEndAsync(ct);
-        _ = proc.StandardOutput.ReadToEndAsync(ct);
-
+        // ffmpeg reads the whole container to write one subtitle stream, so a large file on
+        // network storage can outlast the per-job watchdog; a read that is moving is logged to
+        // keep the job alive, one that is stuck is not.
+        int exitCode;
+        IReadOnlyList<string> errorTail;
         try
         {
-            await proc.WaitForExitAsync(ct);
+            (exitCode, errorTail) = await SubtitleStreamRead.RunAsync(
+                _ffmpegPath,
+                ["-y", "-i", inputPath, "-map", $"0:{streamIndex}", "-c:s", codec, outPath],
+                clock,
+                position => log($"Still extracting subtitle stream {streamIndex} (read to {position:h\\:mm\\:ss})"),
+                ct);
         }
-        catch (OperationCanceledException)
+        catch
         {
-            // WaitForExitAsync(ct) only cancels the wait — ffmpeg keeps writing to the sidecar
-            // and holds the file handle. Kill it and delete the partial output so we don't
-            // leave a half-written .srt next to the user's video.
-            try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+            // RunAsync has killed ffmpeg, which wrote with -y straight to the final sidecar
+            // location: delete the partial output so we don't leave a half-written .srt next
+            // to the user's video.
             try { if (File.Exists(outPath)) File.Delete(outPath); } catch { }
             throw;
         }
-        if (proc.ExitCode != 0)
+        if (exitCode != 0)
         {
-            // Same cleanup as the cancel path: ffmpeg ran with -y straight to the
-            // final sidecar location, so a failed extraction otherwise leaves a
+            // Same cleanup as the cancel path: a failed extraction otherwise leaves a
             // truncated .srt/.ass next to the video for Plex/Jellyfin to pick up.
             try { if (File.Exists(outPath)) File.Delete(outPath); } catch { }
-            var err = await stdErrTask;
-            var tail = string.Join("\n", err.Split('\n').TakeLast(10));
-            throw new Exception($"ffmpeg exit {proc.ExitCode}: {tail}");
+            throw new Exception($"ffmpeg exit {exitCode}: {string.Join("\n", errorTail)}");
         }
     }
 }

@@ -102,6 +102,8 @@ public sealed class NativeOcrService
     /// <param name="lang">        Two-letter ISO code used to pick a Tesseract language pack. </param>
     /// <param name="codecName">   Source codec (e.g. <c>hdmv_pgs_subtitle</c>, <c>dvd_subtitle</c>). </param>
     /// <param name="outputPath">  Target <c>.srt</c> path. </param>
+    /// <param name="clock">       The source's video stream to count the extraction's read by
+    ///                            (<see cref="ReadClock.For"/>), or <see langword="null"/>. </param>
     public async Task<string?> ConvertBitmapToSrtAsync(
         string            sourceFile,
         int               streamIndex,
@@ -109,7 +111,8 @@ public sealed class NativeOcrService
         string            codecName,
         string            outputPath,
         Func<string,Task> log,
-        CancellationToken ct)
+        CancellationToken ct,
+        ReadClock?        clock = null)
     {
         var tmpDir = Path.Combine(
             Environment.GetEnvironmentVariable("SNACKS_WORK_DIR")
@@ -123,7 +126,7 @@ public sealed class NativeOcrService
             await log($"OCR (stream {streamIndex}, {lang}, {codecName}) → {Path.GetFileName(outputPath)}");
 
             // Copy the subtitle stream out of the container into its native format.
-            var (rawPath, idxPath) = await ExtractRawStreamAsync(sourceFile, streamIndex, codecName, tmpDir, log, ct);
+            var (rawPath, idxPath) = await ExtractRawStreamAsync(sourceFile, streamIndex, codecName, tmpDir, clock, log, ct);
             if (rawPath == null || !File.Exists(rawPath))
             {
                 await log("OCR: ffmpeg failed to extract subtitle stream — skipping.");
@@ -302,7 +305,7 @@ public sealed class NativeOcrService
     ///     for any bitmap format FFmpeg can decode.
     /// </summary>
     private async Task<(string? raw, string? idx)> ExtractRawStreamAsync(
-        string sourceFile, int streamIndex, string codecName, string tmpDir,
+        string sourceFile, int streamIndex, string codecName, string tmpDir, ReadClock? clock,
         Func<string,Task> log, CancellationToken ct)
     {
         bool isPgs = codecName.Equals("hdmv_pgs_subtitle", StringComparison.OrdinalIgnoreCase)
@@ -327,53 +330,21 @@ public sealed class NativeOcrService
             subCodec = "dvdsub";
         }
 
-        // ArgumentList so quotes in filenames can't split/inject arguments.
-        var psi = new ProcessStartInfo(_ffmpegPath)
-        {
-            UseShellExecute        = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError  = true,
-            CreateNoWindow         = true,
-        };
-        foreach (var flag in new[] { "-y", "-i", sourceFile, "-map", $"0:{streamIndex}", "-c:s", subCodec, outPath })
-            psi.ArgumentList.Add(flag);
-        using var proc = new Process { StartInfo = psi };
-        proc.Start();
-        _ = proc.StandardOutput.ReadToEndAsync(ct);
+        // ffmpeg reads the whole container to copy one subtitle stream out, so a large file on
+        // network storage can outlast the per-job watchdog; a read that is moving is logged to keep
+        // the job alive, one that is stuck is not. RunAsync kills ffmpeg if this is cancelled, so it
+        // stops holding the tmp output open and the tmpDir cleanup can remove it.
+        var (exitCode, errorTail) = await SubtitleStreamRead.RunAsync(
+            _ffmpegPath,
+            ["-y", "-i", sourceFile, "-map", $"0:{streamIndex}", "-c:s", subCodec, outPath],
+            clock,
+            position => log($"OCR: still extracting stream {streamIndex} (read to {position:h\\:mm\\:ss})"),
+            ct,
+            tailLines: 5);
 
-        // ffmpeg reads the whole container to copy one subtitle stream out, so on network
-        // storage a large file can take longer than the per-job watchdog's 15 minutes with
-        // nothing logged. Its stats line says how far it has got: a position that has moved
-        // is logged (at most once a minute) to keep the job alive, and one that has stopped
-        // moving logs nothing, so a stuck read still trips the watchdog.
-        var progress   = new FfmpegReadProgress(ProgressLogInterval, DateTime.UtcNow);
-        var stdErrTail = new Queue<string>();
-        try
+        if (exitCode != 0)
         {
-            string? line;
-            while ((line = await proc.StandardError.ReadLineAsync(ct)) != null)
-            {
-                if (string.IsNullOrWhiteSpace(line)) continue;
-                stdErrTail.Enqueue(line);
-                if (stdErrTail.Count > 5) stdErrTail.Dequeue();
-
-                if (progress.Observe(line, DateTime.UtcNow) is TimeSpan position)
-                    await log($"OCR: still extracting stream {streamIndex} (read to {position:h\\:mm\\:ss})");
-            }
-            await proc.WaitForExitAsync(ct);
-        }
-        catch
-        {
-            // Cancelling (or a failed log write) only stops our side — the child keeps running
-            // and holds file handles on the tmp output, which breaks our tmpDir cleanup. Kill it.
-            try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
-            throw;
-        }
-
-        if (proc.ExitCode != 0)
-        {
-            var tail = string.Join(" ", stdErrTail);
-            await log($"ffmpeg stream copy exit {proc.ExitCode}: {tail}");
+            await log($"ffmpeg stream copy exit {exitCode}: {string.Join(" ", errorTail)}");
             return (null, null);
         }
 

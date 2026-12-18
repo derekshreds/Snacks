@@ -19,6 +19,17 @@
             <button data-settings-action class="btn btn-primary btn-sm" id="saveAdvancedCluster"><i class="fas fa-save me-1"></i>Save Timings</button>
         </div>
 
+        @* A node's jobs are watched by its master, so the switch is hidden there. *@
+        <div class="encoder-panel rounded" data-role-visible="master standalone">
+            <h6 class="fw-bold mb-3"><i class="fas fa-list-check me-2 text-success"></i>Jobs</h6>
+
+            <div class="form-check mb-3">
+                <input class="form-check-input" type="checkbox" id="settingsJobWatchdog" checked>
+                <label class="form-check-label" for="settingsJobWatchdog"><i class="fas fa-dog me-1"></i> Job Watchdog</label>
+                <div class="form-text">Stop a job that shows no progress for 15 minutes (10 minutes on a cluster node). Turn this off if your hardware is slow enough that one step can take longer; a job that truly hangs will then wait until you cancel it.</div>
+            </div>
+        </div>
+
         <div class="encoder-panel rounded">
             <h6 class="fw-bold mb-3"><i class="fas fa-file-lines me-2 text-secondary"></i>Logs</h6>
 

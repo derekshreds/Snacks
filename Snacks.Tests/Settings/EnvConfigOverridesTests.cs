@@ -31,7 +31,8 @@ public sealed class EnvConfigOverridesTests : IDisposable
         SetEnv(("SNACKS_SET_Codec", "av1"),
                ("SNACKS_SET_TargetBitrate", "2500"),
                ("SNACKS_SET_TonemapHdrToSdr", "yes"),
-               ("SNACKS_SET_RetryOnFail", "0"));
+               ("SNACKS_SET_RetryOnFail", "0"),
+               ("SNACKS_SET_JobWatchdog", "off"));
 
         var opts = EnvConfigOverrides.Apply(new EncoderOptions(), EnvConfigOverrides.SettingsPrefix);
 
@@ -39,6 +40,7 @@ public sealed class EnvConfigOverridesTests : IDisposable
         opts.TargetBitrate.Should().Be(2500);
         opts.TonemapHdrToSdr.Should().BeTrue();
         opts.RetryOnFail.Should().BeFalse();
+        opts.JobWatchdog.Should().BeFalse();
     }
 
     [Fact]

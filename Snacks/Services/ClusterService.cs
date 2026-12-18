@@ -3718,6 +3718,7 @@ public sealed class ClusterService : IHostedService, IDisposable
         var now            = DateTime.UtcNow;
         var orphanThreshold = TimeSpan.FromMinutes(5);
         var stalledThreshold = TimeSpan.FromMinutes(10);
+        bool? jobWatchdog    = null; // read from settings only when a stalled remote turns up
 
         // Snapshot all in-flight local encodes — multi-slot can have several
         // running concurrently
@@ -3765,10 +3766,16 @@ public sealed class ClusterService : IHostedService, IDisposable
 
             // (c) Stalled remote: tracked in _remoteJobs but no progress in 10 min.
             //     Delegate to HandleNodeFailureAsync which respects RemoteFailureCount < 3.
+            //     Skipped while JobWatchdog is off (hardware too slow for it): the job
+            //     then runs on. A job its node stops reporting is still requeued by the
+            //     heartbeat reconcile, and a node that leaves by (a).
             if (item.AssignedNodeId != null
                 && _remoteJobs.ContainsKey(item.Id)
                 && sinceUpdate >= stalledThreshold)
             {
+                jobWatchdog ??= LoadEncoderOptions().JobWatchdog;
+                if (!jobWatchdog.Value) continue;
+
                 Log.Information($"Cluster: Watchdog: {item.FileName} stalled on {item.AssignedNodeName} ({sinceUpdate.TotalMinutes:F0}min silent) — requeueing");
                 _log?.LogWarning(
                     "WatchdogAction case={Case} jobId={JobId} fileName={FileName} nodeName={NodeName} silentMinutes={SilentMinutes}",

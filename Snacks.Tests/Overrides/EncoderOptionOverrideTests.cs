@@ -413,4 +413,15 @@ public sealed class EncoderOptionOverrideTests
         clone.SidecarLanguageTag.Should().Be("TwoLetter");
         clone.SkipExistingSidecars.Should().BeTrue();
     }
+
+    [Fact]
+    public void Per_job_options_carry_the_job_watchdog_choice()
+    {
+        var global = BaseOptions();
+        global.JobWatchdog = false;
+
+        global.Clone().JobWatchdog.Should().BeFalse();
+        EncoderOptionsOverride.ApplyOverrides(global, new EncoderOptionsOverride { RetryOnFail = false }, null)
+            .JobWatchdog.Should().BeFalse("an override that does not touch it keeps the global choice");
+    }
 }
