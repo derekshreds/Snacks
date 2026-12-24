@@ -8880,11 +8880,14 @@ public class TranscodingService : IDisposable
             var file    = new FileInfo(renamed);
             if (!file.Exists)
             {
-                Log.Warning($"Renamed file not found at '{renamed}'; its record stays at '{originalPath}'");
+                Log.Warning($"Renamed file not found at '{renamed}'; its record stays at '{placedPath}'");
                 return;
             }
             RaiseFileEvent(e => e.ReplacementRenamed(originalPath, placedPath, renamed));
-            if (!await _mediaFileRepo.MovePathAsync(Path.GetFullPath(originalPath), renamed, file.Length, file.LastWriteTimeUtc.Ticks))
+            // The record is at the placed path since the replacement; at the original's when that could not be recorded.
+            var mtime = file.LastWriteTimeUtc.Ticks;
+            if (!await _mediaFileRepo.MovePathAsync(Path.GetFullPath(placedPath), renamed, file.Length, mtime)
+                && !await _mediaFileRepo.MovePathAsync(Path.GetFullPath(originalPath), renamed, file.Length, mtime))
                 Log.Information($"No record of '{originalPath}' was moved to the renamed '{renamed}'");
         }
         catch (Exception ex)
@@ -9348,6 +9351,7 @@ public class TranscodingService : IDisposable
             catch (Exception restoreEx) { await LogAsync(workItem.Id, $"Restore failed: {restoreEx.Message}"); }
             throw;
         }
+        await RecordReplacementAsync(workItem, finalPath);
         // The encode is in place from here on: even if the cleanup below throws (and the job is
         // reported as failed), the file on disk was replaced, so the event is still raised.
         ReplacementVersions versions = default;
@@ -9369,6 +9373,80 @@ public class TranscodingService : IDisposable
             RaiseFileEvent(e => e.FileReplaced(workItem.Path, finalPath, versions));
             NotifyFilePlaced(workItem, finalPath, FileReplacedNotice.Replaced);
         }
+    }
+
+    /// <summary>
+    ///     Makes the original's record describe the output that just replaced it, so the next scan finds the file known,
+    ///     unchanged and completed (see <see cref="MediaFileRepository.RecordReplacementAsync"/>). Done right after the swap,
+    ///     before the cleanup, to leave a crash little time to requeue our own output. Never throws: the file is already in place.
+    /// </summary>
+    private async Task RecordReplacementAsync(WorkItem workItem, string finalPath)
+    {
+        try
+        {
+            var output = await DescribeOutputAsync(Path.GetFullPath(finalPath), workItem.Kind);
+            await _mediaFileRepo.RecordReplacementAsync(Path.GetFullPath(workItem.Path), output, DateTime.UtcNow);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning($"Could not record that '{finalPath}' replaced '{workItem.Path}'; the next scan may take it for a changed file: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    ///     A record of the output at <paramref name="path"/> with the facts a scan stores (<see cref="AddFileAsync"/>,
+    ///     <see cref="AddMusicFileAsync"/>). <see cref="MediaFile.Codec"/> stays empty when it could not be probed.
+    /// </summary>
+    private async Task<MediaFile> DescribeOutputAsync(string path, MediaKind kind)
+    {
+        var file   = new FileInfo(path);
+        var record = new MediaFile
+        {
+            FilePath  = path,
+            Directory = Path.GetDirectoryName(path) ?? "",
+            FileName  = Path.GetFileName(path),
+            BaseName  = Path.GetFileNameWithoutExtension(path),
+            Kind      = kind,
+            FileSize  = file.Length,
+            FileMtime = file.LastWriteTimeUtc.Ticks,
+        };
+
+        ProbeResult probe;
+        try { probe = await _ffprobeService.ProbeAsync(path); }
+        catch (Exception ex)
+        {
+            Log.Warning($"Could not probe the output '{path}' for its record: {ex.Message}");
+            return record;
+        }
+
+        if (kind == MediaKind.Music)
+        {
+            if (probe.Streams.All(s => s.CodecType != "audio")) return record;
+            record.Codec    = MusicEncoderArgs.GetSourceCodec(probe);
+            record.Bitrate  = MusicEncoderArgs.GetSourceBitrateKbps(probe);
+            record.Duration = FormatSeconds(probe) ?? 0;
+            return record;
+        }
+
+        if (probe.Streams.FirstOrDefault(s => s.CodecType == "video") is not { } video) return record;
+        record.Codec           = video.CodecName ?? "unknown";
+        record.Duration        = _ffprobeService.GetVideoDuration(probe);
+        record.Width           = video.Width;
+        record.Height          = video.Height;
+        record.PixelFormat     = video.PixFmt;
+        record.IsHevc          = video.CodecName == "hevc";
+        record.IsHdr           = FfprobeService.IsHdr(probe);
+        record.Is4K            = probe.Streams.Any(s => s.CodecType == "video" && s.Width > 1920);
+        record.AudioStreams    = MuxStreamSummary.Serialize(ProjectAudioSummaries(probe));
+        record.SubtitleStreams = MuxStreamSummary.Serialize(ProjectSubtitleSummaries(probe));
+        if (record.Duration > 0)
+        {
+            // The video's own bitrate where it can be sampled, as a scan records it near the target; else the whole file's.
+            record.Bitrate = (long)(file.Length * 8 / record.Duration / 1000);
+            var sampled = record.Duration > 5 ? await MeasureVideoBitrateAsync(new WorkItem { Path = path, Length = record.Duration }) : 0;
+            if (sampled > 0 && sampled <= record.Bitrate) record.Bitrate = sampled;
+        }
+        return record;
     }
 
     /// <summary>

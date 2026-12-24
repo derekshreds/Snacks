@@ -549,7 +549,10 @@ public sealed class AutoScanService : IHostedService, IDisposable
                                         ? Math.Abs(1.0 - (double)fi.Length / info.FileSize)
                                         : 0;
 
-                                    if (sizeDelta > 0.10)
+                                    // The records were read before this file was looked at: an encode that replaced
+                                    // it in between has recorded the new size since, and is no outside change.
+                                    if (sizeDelta > 0.10
+                                        && (await _mediaFileRepo.GetByPathAsync(normalizedPath))?.FileSize != fi.Length)
                                     {
                                         Log.Information(
                                             $"AutoScan: File changed on disk: {Path.GetFileName(file)} ({sizeDelta:P0} size change) — re-queuing");

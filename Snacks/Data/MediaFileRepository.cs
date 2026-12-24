@@ -173,7 +173,7 @@ public class MediaFileRepository
         ///     unchanged, and skips it without probing, instead of taking it for a new or changed file. A record already at the
         ///     new path that a scan only saw (<see cref="MediaFileStatus.Unseen" />) gives way; any other is left alone.
         /// </summary>
-        /// <param name="normalizedPath"> The record's current path (the original Snacks replaced). </param>
+        /// <param name="normalizedPath"> The record's current path (where Snacks placed its output). </param>
         /// <param name="newNormalizedPath"> The renamed file's normalized absolute path. </param>
         /// <param name="fileSize"> The renamed file's size in bytes. </param>
         /// <param name="fileMtimeTicks"> The renamed file's last write time (UTC ticks). </param>
@@ -202,6 +202,73 @@ public class MediaFileRepository
             file.FileMtime = fileMtimeTicks;
             await SaveChangesWithRetryAsync(context);
             return true;
+        }
+
+        /// <summary>
+        ///     Turns the record of a file Snacks just replaced into the record of the output that took its place: the output's
+        ///     path (a new container is a new path), size, modification time and stream facts, completed, with no remote
+        ///     assignment left. A scan goes by the recorded path and size, so a record still describing the original makes it
+        ///     take our own output for a new or changed file and encode it again. History (priority, failures, creation) is kept.
+        /// </summary>
+        /// <param name="normalizedPath"> The replaced original's normalized absolute path. </param>
+        /// <param name="output"> The output as it is on disk; an empty <see cref="MediaFile.Codec" /> means it could not be probed, and leaves the recorded stream facts alone. </param>
+        /// <param name="completedAt"> When the encode finished (UTC). </param>
+        public async Task RecordReplacementAsync(string normalizedPath, MediaFile output, DateTime completedAt)
+        {
+            using var context = await _contextFactory.CreateDbContextAsync();
+            var file = await context.MediaFiles.FirstOrDefaultAsync(f => f.FilePath == normalizedPath);
+
+            // Whatever was recorded at the output's path described a file the output has now overwritten.
+            var there = string.Equals(normalizedPath, output.FilePath, StringComparison.Ordinal)
+                ? null
+                : await context.MediaFiles.FirstOrDefaultAsync(f => f.FilePath == output.FilePath);
+            if (file == null)
+            {
+                // The original's record can be gone: a prune that ran during the swap found no file at its path.
+                file = there ?? output;
+                if (there == null) context.MediaFiles.Add(output);
+            }
+            else if (there != null)
+            {
+                context.MediaFiles.Remove(there);
+                await SaveChangesWithRetryAsync(context);
+            }
+
+            file.FilePath      = output.FilePath;
+            file.Directory     = output.Directory;
+            file.FileName      = output.FileName;
+            file.BaseName      = output.BaseName;
+            file.Kind          = output.Kind;
+            file.FileSize      = output.FileSize;
+            file.FileMtime     = output.FileMtime;
+            file.LastScannedAt = completedAt;
+            if (output.Codec != "")
+            {
+                file.Codec           = output.Codec;
+                file.Bitrate         = output.Bitrate;
+                file.Duration        = output.Duration;
+                file.Width           = output.Width;
+                file.Height          = output.Height;
+                file.PixelFormat     = output.PixelFormat;
+                file.IsHevc          = output.IsHevc;
+                file.IsHdr           = output.IsHdr;
+                file.Is4K            = output.Is4K;
+                file.AudioStreams    = output.AudioStreams;
+                file.SubtitleStreams = output.SubtitleStreams;
+            }
+
+            file.Status             = MediaFileStatus.Completed;
+            file.CompletedAt        = completedAt;
+            file.LastEncodedAt      = completedAt;
+            file.ForceMux           = false;
+            file.RemoteWorkItemId   = null;
+            file.AssignedNodeId     = null;
+            file.AssignedNodeName   = null;
+            file.AssignedNodeIp     = null;
+            file.AssignedNodePort   = null;
+            file.RemoteJobPhase     = null;
+            file.DispatchedDeviceId = null;
+            await SaveChangesWithRetryAsync(context);
         }
 
         /// <summary>
